@@ -1,0 +1,15 @@
+# Personal data and secrets must never be committed
+instance/
+*.local
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Build outputs / tooling
+/bin/
+/dist/
+node_modules/
+coverage.out
+.DS_Store
