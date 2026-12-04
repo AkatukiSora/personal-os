@@ -82,4 +82,4 @@ AI が推定した値そのものはテストしません。ただし、AI が�
 
 OpenAI OAuth や Android のバックグラウンド動作など、実環境でしか確認できない項目は CI に無理に入れず、PoC・手動検証として管理します（`planning/poc-backlog.md`）。
 
-現在の CI はドキュメント（markdownlint・リンク検査）のみです。コードの CI は、実装の開始時に追加します。
+コード CI では `gofmt`・`go vet`・`golangci-lint`・`go test -race`・`go build` を実行します。ドキュメント CI では markdownlint と相対リンク検査を実行します。
