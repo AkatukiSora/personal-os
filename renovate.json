@@ -10,14 +10,28 @@
   "prConcurrentLimit": 5,
   "labels": ["dependencies"],
   "postUpdateOptions": ["gomodTidy"],
+  "minimumReleaseAge": "3 days",
+  "platformAutomerge": true,
+  "automergeType": "pr",
+  "automergeStrategy": "merge-commit",
   "packageRules": [
+    {
+      "description": "major 以外（minor / patch / digest / pin）は必須チェック成功後に自動 merge する",
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
+      "automerge": true
+    },
+    {
+      "description": "major は人が確認する",
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    },
     {
       "description": "GitHub Actions はまとめて 1 PR にする",
       "matchManagers": ["github-actions"],
       "groupName": "github-actions"
     },
     {
-      "description": "Go の依存は minor/patch をまとめる。major は個別に確認する",
+      "description": "Go の依存は minor/patch をまとめる",
       "matchManagers": ["gomod"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "go-modules"
