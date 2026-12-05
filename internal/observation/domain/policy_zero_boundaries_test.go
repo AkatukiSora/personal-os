@@ -41,7 +41,7 @@ func TestPolicyZeroReferencesFailBeforePersistence(t *testing.T) {
 	if kind, err := ParseCollectionKind("invalid/kind"); !errors.Is(err, foundation.ErrInvalid) || !kind.IsZero() {
 		t.Fatalf("ParseCollectionKind invalid=(%q, %v), want zero and ErrInvalid", kind.String(), err)
 	}
-	if policy, err := NewObservationPolicy(id, owner, agent, []CollectionKind{CollectionKind{}}, time.Hour, created); !errors.Is(err, foundation.ErrInvalid) || !isZeroPolicy(policy) {
+	if policy, err := NewObservationPolicy(id, owner, agent, []CollectionKind{{}}, time.Hour, created); !errors.Is(err, foundation.ErrInvalid) || !isZeroPolicy(policy) {
 		t.Fatalf("NewObservationPolicy(zero kind)=(%+v, %v), want zero and ErrInvalid", policy, err)
 	}
 
