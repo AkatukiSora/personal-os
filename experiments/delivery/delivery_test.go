@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	stdsql "database/sql"
@@ -262,9 +263,12 @@ func publishEvent(t *testing.T, publisher *watermillsql.Publisher, tables waterm
 }
 
 type testChild struct {
-	ready <-chan error
-	wait  func() error
-	cmd   *exec.Cmd
+	ready             <-chan error
+	wait              func() error
+	cmd               *exec.Cmd
+	stdoutDiagnostics *bytes.Buffer
+	stderrDiagnostics *bytes.Buffer
+	connectionURL     string
 }
 
 func startTestChild(t *testing.T, environment []string) testChild {
@@ -276,18 +280,30 @@ func startTestChild(t *testing.T, environment []string) testChild {
 	if err != nil {
 		t.Fatalf("test child stdout setup failed: %v", err)
 	}
-	cmd.Stderr = io.Discard
+	var stderrDiagnostics bytes.Buffer
+	cmd.Stderr = &stderrDiagnostics
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("test child startup failed: %v", err)
 	}
+	var connectionURL string
+	for _, entry := range environment {
+		name, value, ok := strings.Cut(entry, "=")
+		if ok && name == "POC_CHILD_DSN" {
+			connectionURL = value
+			break
+		}
+	}
+	var stdoutDiagnostics bytes.Buffer
 	ready := make(chan error, 1)
 	go func() {
 		scanner := bufio.NewScanner(stdout)
 		for scanner.Scan() {
-			if scanner.Text() == "POC_READY" {
+			line := scanner.Text()
+			if line == "POC_READY" {
 				ready <- nil
 				return
 			}
+			fmt.Fprintln(&stdoutDiagnostics, line)
 		}
 		if err := scanner.Err(); err != nil {
 			ready <- err
@@ -307,7 +323,40 @@ func startTestChild(t *testing.T, environment []string) testChild {
 		}
 		_ = wait()
 	})
-	return testChild{ready: ready, wait: wait, cmd: cmd}
+	return testChild{
+		ready:             ready,
+		wait:              wait,
+		cmd:               cmd,
+		stdoutDiagnostics: &stdoutDiagnostics,
+		stderrDiagnostics: &stderrDiagnostics,
+		connectionURL:     connectionURL,
+	}
+}
+
+func redactConnectionSecrets(diagnostic, connectionURL string) string {
+	if connectionURL == "" {
+		return diagnostic
+	}
+	diagnostic = strings.ReplaceAll(diagnostic, connectionURL, "[redacted PostgreSQL DSN]")
+	parsed, err := url.Parse(connectionURL)
+	if err != nil || parsed.User == nil {
+		return diagnostic
+	}
+	password, ok := parsed.User.Password()
+	if !ok || password == "" {
+		return diagnostic
+	}
+	for _, secret := range []string{password, url.QueryEscape(password), url.PathEscape(password)} {
+		if secret != "" {
+			diagnostic = strings.ReplaceAll(diagnostic, secret, "[redacted]")
+		}
+	}
+	return diagnostic
+}
+
+func (child testChild) diagnostic() string {
+	diagnostic := strings.TrimSpace(child.stdoutDiagnostics.String() + "\n" + child.stderrDiagnostics.String())
+	return redactConnectionSecrets(diagnostic, child.connectionURL)
 }
 
 func waitForChildReady(t *testing.T, child testChild) {
@@ -315,10 +364,21 @@ func waitForChildReady(t *testing.T, child testChild) {
 	select {
 	case err := <-child.ready:
 		if err != nil {
-			t.Fatalf("test child did not reach the failure-injection point: %v", err)
+			_ = child.cmd.Process.Kill()
+			waitErr := child.wait()
+			if diagnostic := child.diagnostic(); diagnostic != "" {
+				t.Fatalf("test child did not reach the failure-injection point: %v; child output: %s (exit: %v)", err, diagnostic, waitErr)
+			}
+			t.Fatalf("test child did not reach the failure-injection point: %v (exit: %v)", err, waitErr)
 		}
 	case <-time.After(15 * time.Second):
-		t.Fatal("test child did not reach the failure-injection point")
+		_ = child.cmd.Process.Kill()
+		<-child.ready // Drain stdout before Cmd.Wait closes the pipe.
+		waitErr := child.wait()
+		if diagnostic := child.diagnostic(); diagnostic != "" {
+			t.Fatalf("test child timed out before the failure-injection point; child output: %s (exit: %v)", diagnostic, waitErr)
+		}
+		t.Fatalf("test child timed out before the failure-injection point (exit: %v)", waitErr)
 	}
 }
 
@@ -656,11 +716,14 @@ func TestDBOSSleepAndStableWorkflowIDSurviveRuntimeRestart(t *testing.T) {
 	startDBOS(t, firstRuntime)
 	firstHandle, err := dbos.RunWorkflow(firstRuntime, sleepAndRecordWorkflow, "stable-event", dbos.WithWorkflowID(workflowID))
 	if err != nil {
-		t.Fatal("DBOS workflow start failed")
+		t.Fatalf("DBOS workflow start failed: %s", redactConnectionSecrets(err.Error(), dsn))
 	}
 	firstResult, err := firstHandle.GetResult()
-	if err != nil || firstResult != 1 {
-		t.Fatal("DBOS sleep workflow did not complete exactly once")
+	if err != nil {
+		t.Fatalf("DBOS sleep workflow result failed: %s", redactConnectionSecrets(err.Error(), dsn))
+	}
+	if firstResult != 1 {
+		t.Fatalf("DBOS sleep workflow completed %d times, want exactly once", firstResult)
 	}
 	closeFirst()
 
@@ -669,11 +732,14 @@ func TestDBOSSleepAndStableWorkflowIDSurviveRuntimeRestart(t *testing.T) {
 	startDBOS(t, secondRuntime)
 	secondHandle, err := dbos.RunWorkflow(secondRuntime, sleepAndRecordWorkflow, "stable-event", dbos.WithWorkflowID(workflowID))
 	if err != nil {
-		t.Fatal("DBOS stable workflow replay failed")
+		t.Fatalf("DBOS stable workflow replay failed: %s", redactConnectionSecrets(err.Error(), dsn))
 	}
 	secondResult, err := secondHandle.GetResult()
-	if err != nil || secondResult != 1 {
-		t.Fatal("DBOS restart changed the recorded workflow result")
+	if err != nil {
+		t.Fatalf("DBOS stable workflow replay result failed: %s", redactConnectionSecrets(err.Error(), dsn))
+	}
+	if secondResult != 1 {
+		t.Fatalf("DBOS restart returned workflow result %d, want 1", secondResult)
 	}
 	var executions int
 	if err := db.QueryRow(`SELECT executions FROM delivery_effects WHERE event_id = $1`, "stable-event").Scan(&executions); err != nil {
@@ -694,14 +760,17 @@ func TestDBOSEventWaitReceivesDurableSend(t *testing.T) {
 	startDBOS(t, runtime)
 	handle, err := dbos.RunWorkflow(runtime, receiveEventWorkflow, "delivery-ready", dbos.WithWorkflowID("event-wait-workflow"))
 	if err != nil {
-		t.Fatal("DBOS event receiver start failed")
+		t.Fatalf("DBOS event receiver start failed: %s", redactConnectionSecrets(err.Error(), dsn))
 	}
 	if err := dbos.Send(runtime, handle.GetWorkflowID(), "synthetic-payload", "delivery-ready"); err != nil {
-		t.Fatal("DBOS event send failed")
+		t.Fatalf("DBOS event send failed: %s", redactConnectionSecrets(err.Error(), dsn))
 	}
 	result, err := handle.GetResult()
-	if err != nil || result != "synthetic-payload" {
-		t.Fatal("DBOS event receiver did not return the sent payload")
+	if err != nil {
+		t.Fatalf("DBOS event receiver result failed: %s", redactConnectionSecrets(err.Error(), dsn))
+	}
+	if result != "synthetic-payload" {
+		t.Fatalf("DBOS event receiver returned %q, want the sent payload", result)
 	}
 }
 
@@ -715,25 +784,34 @@ func TestDBOSAttributeUpdateAndCancellation(t *testing.T) {
 	startDBOS(t, runtime)
 	handle, err := dbos.RunWorkflow(runtime, waitForEventWorkflow, "never-sent", dbos.WithWorkflowID("cancelled-delivery-workflow"))
 	if err != nil {
-		t.Fatal("DBOS waiting workflow start failed")
+		t.Fatalf("DBOS waiting workflow start failed: %s", redactConnectionSecrets(err.Error(), dsn))
 	}
 	if err := dbos.SetWorkflowAttributes(runtime, handle.GetWorkflowID(), map[string]any{"phase": "awaiting-event"}); err != nil {
-		t.Fatal("DBOS workflow attribute update failed")
+		t.Fatalf("DBOS workflow attribute update failed: %s", redactConnectionSecrets(err.Error(), dsn))
 	}
 	status, err := handle.GetStatus()
-	if err != nil || status.Attributes["phase"] != "awaiting-event" {
-		t.Fatal("DBOS workflow attribute update was not observable")
+	if err != nil {
+		t.Fatalf("DBOS workflow status query failed: %s", redactConnectionSecrets(err.Error(), dsn))
+	}
+	if status.Attributes["phase"] != "awaiting-event" {
+		t.Fatalf("DBOS workflow phase is %v, want awaiting-event", status.Attributes["phase"])
 	}
 	if err := dbos.CancelWorkflow(runtime, handle.GetWorkflowID()); err != nil {
-		t.Fatal("DBOS workflow cancellation request failed")
+		t.Fatalf("DBOS workflow cancellation request failed: %s", redactConnectionSecrets(err.Error(), dsn))
 	}
 	deadline := time.Now().Add(5 * time.Second)
+	var lastStatusErr error
 	for time.Now().Before(deadline) {
 		status, err = handle.GetStatus()
-		if err == nil && status.Status == dbos.WorkflowStatusCancelled {
+		if err != nil {
+			lastStatusErr = err
+		} else if status.Status == dbos.WorkflowStatusCancelled {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	if lastStatusErr != nil {
+		t.Fatalf("DBOS workflow status polling failed: %s", redactConnectionSecrets(lastStatusErr.Error(), dsn))
 	}
 	t.Fatal("DBOS workflow did not reach CANCELLED")
 }
@@ -786,10 +864,10 @@ func TestInboxCommitBeforeDBOSStartRecoversAcrossRestart(t *testing.T) {
 	}
 	firstHandle, err := dbos.RunWorkflow(firstRuntime, sleepAndRecordWorkflow, eventID, dbos.WithWorkflowID(workflowID))
 	if err != nil {
-		t.Fatal("DBOS recovery start failed")
+		t.Fatalf("DBOS recovery start failed: %s", redactConnectionSecrets(err.Error(), dsn))
 	}
 	if _, err := firstHandle.GetResult(); err != nil {
-		t.Fatal("DBOS recovery workflow did not complete")
+		t.Fatalf("DBOS recovery workflow result failed: %s", redactConnectionSecrets(err.Error(), dsn))
 	}
 	closeFirst()
 
@@ -798,10 +876,10 @@ func TestInboxCommitBeforeDBOSStartRecoversAcrossRestart(t *testing.T) {
 	startDBOS(t, secondRuntime)
 	secondHandle, err := dbos.RunWorkflow(secondRuntime, sleepAndRecordWorkflow, eventID, dbos.WithWorkflowID(workflowID))
 	if err != nil {
-		t.Fatal("DBOS repeated recovery start failed")
+		t.Fatalf("DBOS repeated recovery start failed: %s", redactConnectionSecrets(err.Error(), dsn))
 	}
 	if _, err := secondHandle.GetResult(); err != nil {
-		t.Fatal("DBOS repeated recovery did not return the existing result")
+		t.Fatalf("DBOS repeated recovery result failed: %s", redactConnectionSecrets(err.Error(), dsn))
 	}
 	if _, err := db.Exec(`UPDATE delivery_inbox SET started = true WHERE event_id = $1`, eventID); err != nil {
 		t.Fatalf("Inbox recovery marker update failed: %v", err)
