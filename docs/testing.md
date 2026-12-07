@@ -48,9 +48,11 @@ func TestLearnedValueOverridesDefault(t *testing.T) {
 | Unit | ドメイン不変条件・状態遷移・境界値 | Go 標準 `testing`、testify |
 | Property-based | 不変条件・状態遷移を多数の入力で検証 | Rapid（必要時） |
 | Fuzz | 入力の堅牢性 | Go 標準 Fuzz |
-| Integration | 実依存との連携 | Testcontainers、PostgreSQL、Atlas |
+| Integration | 実依存との連携 | PostgreSQL・Atlas。通常 CI は固定 PostgreSQL service の DSN、PoC・停止復旧検証は Docker 能力のある環境で Testcontainers |
 | Architecture | ARCH 不変条件（依存方向・Test Intent） | 静的検査 |
 | E2E | 全体の動作 | 可能な範囲。初期必須としない |
+
+通常 CI の統合テストは固定 PostgreSQL service に接続する。Testcontainers は Docker 能力を確認した CI の PoC・コンテナ停止復旧の検証に使う。Docker が使えるローカルでは、採用済み fixture と固定 image による再現経路を用意する。DSN・DB・daemon・必要権限の不在を skip や成功に置き換えず、供給方式を自動で切り替えない。POC-018 の Outbox・Workflow 起動の障害再現、権限・コマンド・観測結果の証明は service smoke で代替しない。方式の採用と実測結果は別に記録し、未検証の状態を採用済みと表示しない。
 
 - 目標は Unit Test と一定の Integration Test。厳密な E2E は可能なら行う。
 - Property-based Testing は不変条件・状態遷移（Capability の認可、Obligation の状態遷移など）に重点適用する。
@@ -75,7 +77,7 @@ AI が推定した値そのものはテストしません。ただし、AI が�
 |---|---|
 | Static Analysis | go vet・golangci-lint・依存方向・Test Intent |
 | Unit Test | 外部サービスなしで実行 |
-| Integration Test | Testcontainers |
+| Integration Test | 通常は固定 PostgreSQL service DSN。POC-018 等のコンテナ停止復旧は Docker 能力を確認した CI で Testcontainers。service smoke と PoC の証明は別に記録 |
 | Security Check | 依存関係の脆弱性・Secret Leak |
 | License Check | 依存ライセンスの検証 |
 | Build | 実行ファイル・コンテナイメージ |

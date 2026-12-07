@@ -1,0 +1,70 @@
+{
+  "reference": {
+    "file": "dispatcher-fixtures.json",
+    "pointer": "/runtime_role_fixtures",
+    "sha256": "df43a3cb78b8131fb91e2e0e7d1f2ade3d2120c443ac14d08279200ed3dde3db"
+  },
+  "kind": "synthetic_classifier_only_not_db_observations",
+  "baseline": {
+    "dsn_present": true,
+    "login_ok": true,
+    "session_user": "personal_os_ci_runtime",
+    "current_user": "personal_os_ci_runtime",
+    "rolcanlogin": true,
+    "rolsuper": false,
+    "rolbypassrls": false,
+    "rolcreatedb": false,
+    "rolcreaterole": false,
+    "rolreplication": false,
+    "rolinherit": false,
+    "memberships": [],
+    "server_version_num": 180007,
+    "existing_role": false
+  },
+  "cases": [
+    {
+      "id": "admin-as-test-dsn",
+      "patch": {
+        "session_user": "personal_os",
+        "current_user": "personal_os",
+        "rolsuper": true
+      },
+      "expected_exit": 69,
+      "why": "ADMIN_DSNのTEST_DSN誤供給を拒否する",
+      "risk": "管理接続をruntime検証として誤認する",
+      "contract": "ci-v1/rev3/runtime-role-boundary"
+    },
+    {
+      "id": "privileged-role",
+      "patch": {
+        "rolsuper": true
+      },
+      "expected_exit": 69,
+      "why": "特権roleをruntime接続として拒否する",
+      "risk": "認可検証が管理権限で通過する",
+      "contract": "ci-v1/rev3/runtime-role-boundary"
+    },
+    {
+      "id": "membership-forbidden",
+      "patch": {
+        "memberships": [
+          "personal_os"
+        ]
+      },
+      "expected_exit": 69,
+      "why": "他roleへのmembershipを拒否する",
+      "risk": "権限継承やSET ROLEで制限を迂回できる",
+      "contract": "ci-v1/rev3/runtime-role-boundary"
+    },
+    {
+      "id": "role-already-exists",
+      "patch": {
+        "existing_role": true
+      },
+      "expected_exit": 69,
+      "why": "予期しない既存CI roleを変更せず失敗する",
+      "risk": "bootstrapが未承認roleを修復・再利用する",
+      "contract": "ci-v1/rev3/runtime-role-bootstrap"
+    }
+  ]
+}
