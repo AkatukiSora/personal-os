@@ -80,4 +80,4 @@ AGPL / MPL / EPL の OSS は、独立プロセス + 公開 API で連携しま�
 
 ## テスト基盤
 
-[testing.md](testing.md) を参照してください。Go 標準 `testing`、testify、Rapid、Testcontainers を使います。
+[testing.md](testing.md) を参照してください。Go 標準 `testing`、testify、Rapid を使います。通常 CI の統合テストは固定 PostgreSQL service の DSN を使い、Testcontainers は Docker 能力のある環境で PoC・コンテナ停止復旧を検証するために使います。POC-018 の実測と方式の採用は別途記録し、service smoke をその証明としません。

@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "contract_sha256": "8df0c9f801a70b4a7933b38059d4a42cda26d5ff2e7372e072734e21176a9c2d",
+  "verified_artifacts": [
+    {
+      "name": "go-official-linux-amd64",
+      "url": "https://dl.google.com/go/go1.27.4.linux-amd64.tar.gz",
+      "sha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+    },
+    {
+      "name": "setup-go-linux-x64",
+      "url": "https://github.com/actions/go-versions/releases/download/1.27.4-42945153609/go-1.27.4-linux-x64.tar.gz",
+      "sha256": "dae9897ae6fceda276fdf32b0502125925a621af33044ef75074ded751c5a0b6"
+    },
+    {
+      "name": "atlas-community-executable",
+      "url": "https://atlasbinaries.com/atlas/atlas-community-linux-amd64-v1.4.0",
+      "sha256": "5f964b94afdb069661fb180fb07c2a536b8bccc6262296e3268411dfea3b95cc"
+    },
+    {
+      "name": "atlas-source-archive",
+      "url": "https://github.com/ariga/atlas/archive/refs/tags/v1.4.0.tar.gz",
+      "sha256": "572e85b029682e628475b4b8dfc330e10644810a4d7cba3daaa0cd7d7bdc8f34"
+    },
+    {
+      "name": "sqlc-linux-amd64-archive",
+      "url": "https://github.com/sqlc-dev/sqlc/releases/download/v1.31.1/sqlc_1.31.1_linux_amd64.tar.gz",
+      "sha256": "497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354"
+    },
+    {
+      "name": "dbos-go-module-zip",
+      "url": "https://proxy.golang.org/github.com/dbos-inc/dbos-transact-golang/@v/v1.10.0.zip",
+      "sha256": "89cc78f0996e23d9f60c35ab97478d2e618d35c6a3c573c59c828445b360dd7a"
+    },
+    {
+      "name": "golangci-lint-linux-amd64-archive",
+      "url": "https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-linux-amd64.tar.gz",
+      "sha256": "9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea"
+    },
+    {
+      "name": "postgres-18.7-bookworm-oci-index",
+      "url": "docker.io/library/postgres:18.7-bookworm",
+      "sha256": "e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35"
+    }
+  ],
+  "go": {
+    "version": "1.27.4",
+    "binary_sha256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+    "setup_go_release": "1.27.4-42945153609",
+    "setup_go_archive_sha256": "dae9897ae6fceda276fdf32b0502125925a621af33044ef75074ded751c5a0b6",
+    "archive_sha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840",
+    "source_url": "https://dl.google.com/go/go1.27.4.linux-amd64.tar.gz",
+    "setup_go_archive_url": "https://github.com/actions/go-versions/releases/download/1.27.4-42945153609/go-1.27.4-linux-x64.tar.gz",
+    "license": "BSD-3-Clause",
+    "owner": "C-platform"
+  },
+  "atlas": {
+    "version": "v1.4.0",
+    "edition": "community",
+    "url": "https://atlasbinaries.com/atlas/atlas-community-linux-amd64-v1.4.0",
+    "binary_sha256": "5f964b94afdb069661fb180fb07c2a536b8bccc6262296e3268411dfea3b95cc",
+    "source_archive_sha256": "572e85b029682e628475b4b8dfc330e10644810a4d7cba3daaa0cd7d7bdc8f34",
+    "license": "Apache-2.0",
+    "owner": "C-platform"
+  },
+  "sqlc": {
+    "version": "v1.31.1",
+    "url": "https://github.com/sqlc-dev/sqlc/releases/download/v1.31.1/sqlc_1.31.1_linux_amd64.tar.gz",
+    "archive_sha256": "497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354",
+    "binary_sha256": "0496fbc18f603e2fbd10c752942d1389a1fa9bc3d18de7243ec00cccd611575f",
+    "license": "MIT",
+    "owner": "C-platform"
+  },
+  "dbos": {
+    "module": "github.com/dbos-inc/dbos-transact-golang",
+    "version": "v1.10.0",
+    "source_commit": "9f5de5dcc6f7c31532933a12e29266e224dcb676",
+    "module_sum": "h1:Aa9kWC6taHHsu1dpGRC1+/RxAyyzLnN1bqf/OORUpTk=",
+    "go_mod_sum": "h1:Khazi13ysVF4Y7zfsERKk1u99Pu0RIawAoRC5OusAP8=",
+    "zip_sha256": "89cc78f0996e23d9f60c35ab97478d2e618d35c6a3c573c59c828445b360dd7a",
+    "license": "MIT",
+    "owner": "P-delivery"
+  },
+  "golangci_lint": {
+    "version": "v2.15.0",
+    "url": "https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-linux-amd64.tar.gz",
+    "archive_sha256": "9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea",
+    "license": "GPL-3.0-only (standalone CI development executable; not linked or redistributed in Core)",
+    "owner": "C-platform"
+  },
+  "postgres": {
+    "image": "docker.io/library/postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35",
+    "index_digest": "sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35",
+    "linux_amd64_digest": "sha256:e7213419f07ddec4185ba84d357ab644cf19c52e7ef95ac59ff37cb6c8e1c763",
+    "config_digest": "sha256:b13c09fd6715320d084ad6f6f91373d07129f4678d3776b63291f1354a838be3",
+    "server_version_num": "180007",
+    "license": "PostgreSQL (database); Debian/GNU components remain separate",
+    "owner": "C-platform"
+  },
+  "actions": {
+    "checkout": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "setup_go": "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+    "golangci_lint": "golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a",
+    "upload_artifact": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "suite": "runtime-smoke",
+  "cases": [
+    {
+      "case_id": "postgres-ready",
+      "why": "TEST_DSNの実ログイン。pg_isready単独は不可。",
+      "risk": "CI接続分離/DML/cleanupの未成立を合格にする",
+      "contract": "ci-v1/rev3/runtime-smoke/postgres-ready"
+    },
+    {
+      "case_id": "postgres-version",
+      "why": "TEST_DSNのSHOW server_version_num=180007。",
+      "risk": "CI接続分離/DML/cleanupの未成立を合格にする",
+      "contract": "ci-v1/rev3/runtime-smoke/postgres-version"
+    },
+    {
+      "case_id": "synthetic-write-read-cleanup",
+      "why": "admin所有schema/tableをbootstrapしてCONNECT/USAGE/INSERT/SELECTのみGRANT。TEST_DSNでINSERT/SELECTしci-runtime-smokeと照合。adminがcleanup。",
+      "risk": "CI接続分離/DML/cleanupの未成立を合格にする",
+      "contract": "ci-v1/rev3/runtime-smoke/synthetic-write-read-cleanup"
+    },
+    {
+      "case_id": "missing-dsn-rejected",
+      "why": "既存caseを維持。DSNなしの実dispatcher subprocessは69。",
+      "risk": "CI接続分離/DML/cleanupの未成立を合格にする",
+      "contract": "ci-v1/rev3/runtime-smoke/missing-dsn-rejected"
+    },
+    {
+      "case_id": "zero-case-rejected",
+      "why": "既存caseを維持。空moduleの実dispatcher subprocessは65。",
+      "risk": "CI接続分離/DML/cleanupの未成立を合格にする",
+      "contract": "ci-v1/rev3/runtime-smoke/zero-case-rejected"
+    },
+    {
+      "case_id": "runtime-role-verified",
+      "why": "healthは維持するがpg_isreadyだけを実ログイン証明としない。TEST_DSNで実psql接続しsession_user=current_user=personal_os_ci_runtime、rolcanlogin=true、rolsuper/rolbypassrls/rolcreatedb/rolcreaterole/rolreplication/rolinherit=false、pg_auth_members.memberが対象roleの行ゼロを照合する。SHOW server_version_num=180007もTEST_DSNで確認する。admin所有の合成tableへTEST_DSNでINSERT/SELECTし値を照合する。管理接続からのSET ROLEで代替しない。",
+      "risk": "CI接続分離/DML/cleanupの未成立を合格にする",
+      "contract": "ci-v1/rev3/runtime-smoke/runtime-role-verified"
+    },
+    {
+      "case_id": "privileged-dsn-rejected",
+      "why": "ADMIN_DSNをTEST_DSNへ誤供給した実dispatcher subprocessが69。SET ROLEで回避しない。",
+      "risk": "CI接続分離/DML/cleanupの未成立を合格にする",
+      "contract": "ci-v1/rev3/runtime-smoke/privileged-dsn-rejected"
+    },
+    {
+      "case_id": "cleanup-schema-absent",
+      "why": "admin cleanup後にpg_namespaceの対象schema件数0を実確認。失敗時もcleanupし、失敗/残存は1。",
+      "risk": "CI接続分離/DML/cleanupの未成立を合格にする",
+      "contract": "ci-v1/rev3/runtime-smoke/cleanup-schema-absent"
+    }
+  ]
+}

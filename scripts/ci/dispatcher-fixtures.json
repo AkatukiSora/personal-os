@@ -1,0 +1,1173 @@
+{
+  "schema_version": 1,
+  "kind": "synthetic_reference_inputs_not_runtime_observations",
+  "baseline": {
+    "suite": "storage",
+    "known_suite": true,
+    "arguments_valid": true,
+    "files_present": true,
+    "tool_verified": true,
+    "db_required": true,
+    "dsn_present": true,
+    "db_ready": true,
+    "timed_out": false,
+    "command_exit": 0,
+    "valid_jsonl": true,
+    "expected": [
+      "fixture/persistence::TestRoundTrip"
+    ],
+    "events": [
+      {
+        "Action": "run",
+        "Package": "fixture/persistence",
+        "Test": "TestRoundTrip"
+      },
+      {
+        "Action": "pass",
+        "Package": "fixture/persistence",
+        "Test": "TestRoundTrip"
+      },
+      {
+        "Action": "pass",
+        "Package": "fixture/persistence"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "complete-pass",
+      "patch": {},
+      "expected_exit": 0,
+      "why": "完全な実行だけを成功にする",
+      "risk": "部分ログを成功と誤認する",
+      "contract": "ci-v1/result-validation"
+    },
+    {
+      "id": "zero-cases",
+      "patch": {
+        "expected": [],
+        "events": []
+      },
+      "expected_exit": 65,
+      "why": "未実装の空suiteを拒否する",
+      "risk": "何も検証せずCIが緑になる",
+      "contract": "ci-v1/zero-case"
+    },
+    {
+      "id": "missing-expected-case",
+      "patch": {
+        "expected": [
+          "fixture/persistence::TestRoundTrip",
+          "fixture/persistence::TestRollback"
+        ]
+      },
+      "expected_exit": 65,
+      "why": "期待した障害テストの消失を検出する",
+      "risk": "重要な失敗窓を未検証にする",
+      "contract": "ci-v1/expected-cases"
+    },
+    {
+      "id": "skip-case",
+      "patch": {
+        "events": [
+          {
+            "Action": "run",
+            "Package": "fixture/persistence",
+            "Test": "TestRoundTrip"
+          },
+          {
+            "Action": "skip",
+            "Package": "fixture/persistence",
+            "Test": "TestRoundTrip"
+          },
+          {
+            "Action": "pass",
+            "Package": "fixture/persistence"
+          }
+        ]
+      },
+      "expected_exit": 65,
+      "why": "依存不在のt.Skipを成功にしない",
+      "risk": "DB不在を見逃す",
+      "contract": "ci-v1/zero-skip"
+    },
+    {
+      "id": "nonzero-command",
+      "patch": {
+        "command_exit": 1
+      },
+      "expected_exit": 1,
+      "why": "teeや後段parserによる終了値の消失を防ぐ",
+      "risk": "テスト失敗を成功に変換する",
+      "contract": "ci-v1/pipefail"
+    },
+    {
+      "id": "missing-dsn",
+      "patch": {
+        "dsn_present": false
+      },
+      "expected_exit": 69,
+      "why": "DB必須suiteの前提欠落を拒否する",
+      "risk": "実DB検証を省略する",
+      "contract": "ci-v1/db-required"
+    },
+    {
+      "id": "unreachable-db",
+      "patch": {
+        "db_ready": false
+      },
+      "expected_exit": 69,
+      "why": "接続文字列の存在だけで接続確認を代替しない",
+      "risk": "停止DBで空実行する",
+      "contract": "ci-v1/db-readiness"
+    },
+    {
+      "id": "timeout",
+      "patch": {
+        "timed_out": true
+      },
+      "expected_exit": 124,
+      "why": "実行の途中停止を成功にしない",
+      "risk": "障害復旧完了を誤報する",
+      "contract": "ci-v1/timeout"
+    },
+    {
+      "id": "unknown-suite",
+      "patch": {
+        "known_suite": false
+      },
+      "expected_exit": 64,
+      "why": "タイプミスを空の成功にしない",
+      "risk": "意図したsuiteが実行されない",
+      "contract": "ci-v1/arguments"
+    },
+    {
+      "id": "invalid-poc-id",
+      "patch": {
+        "arguments_valid": false
+      },
+      "expected_exit": 64,
+      "why": "poc IDを許可集合に限定する",
+      "risk": "誤ったmoduleを検証する",
+      "contract": "ci-v1/poc-id"
+    },
+    {
+      "id": "missing-module",
+      "patch": {
+        "files_present": false
+      },
+      "expected_exit": 66,
+      "why": "未実装の実験を明示する",
+      "risk": "root ./...だけでPoC済みとする",
+      "contract": "ci-v1/poc-isolation"
+    },
+    {
+      "id": "checksum-mismatch",
+      "patch": {
+        "tool_verified": false
+      },
+      "expected_exit": 69,
+      "why": "検証対象toolの取り違えを拒否する",
+      "risk": "固定版でない結果を採用する",
+      "contract": "ci-v1/tool-pin"
+    },
+    {
+      "id": "truncated-jsonl",
+      "patch": {
+        "valid_jsonl": false
+      },
+      "expected_exit": 65,
+      "why": "切れたログを検証完了としない",
+      "risk": "失敗イベントが失われる",
+      "contract": "ci-v1/jsonl-completeness"
+    },
+    {
+      "id": "missing-package-terminal",
+      "patch": {
+        "events": [
+          {
+            "Action": "run",
+            "Package": "fixture/persistence",
+            "Test": "TestRoundTrip"
+          },
+          {
+            "Action": "pass",
+            "Package": "fixture/persistence",
+            "Test": "TestRoundTrip"
+          }
+        ]
+      },
+      "expected_exit": 65,
+      "why": "case後のTestMain失敗や中断を見逃さない",
+      "risk": "fixture cleanup失敗を合格にする",
+      "contract": "ci-v1/package-terminal"
+    },
+    {
+      "id": "pass-without-run",
+      "patch": {
+        "events": [
+          {
+            "Action": "pass",
+            "Package": "fixture/persistence",
+            "Test": "TestRoundTrip"
+          },
+          {
+            "Action": "pass",
+            "Package": "fixture/persistence"
+          }
+        ]
+      },
+      "expected_exit": 65,
+      "why": "実行開始のないcaseを件数にしない",
+      "risk": "不完全なログを受理する",
+      "contract": "ci-v1/run-pass"
+    },
+    {
+      "id": "unexpected-case",
+      "patch": {
+        "expected": [
+          "fixture/persistence::TestOther"
+        ]
+      },
+      "expected_exit": 65,
+      "why": "manifestと実テストの不一致を拒否する",
+      "risk": "意図していないテストだけで合格する",
+      "contract": "ci-v1/case-set"
+    },
+    {
+      "id": "duplicate-expected-case",
+      "patch": {
+        "expected": [
+          "fixture/persistence::TestRoundTrip",
+          "fixture/persistence::TestRoundTrip"
+        ]
+      },
+      "expected_exit": 65,
+      "why": "重複manifestで件数を水増ししない",
+      "risk": "欠落caseの数が隠れる",
+      "contract": "ci-v1/case-set"
+    },
+    {
+      "id": "subtest-skip",
+      "patch": {
+        "events": [
+          {
+            "Action": "run",
+            "Package": "fixture/persistence",
+            "Test": "TestRoundTrip"
+          },
+          {
+            "Action": "skip",
+            "Package": "fixture/persistence",
+            "Test": "TestRoundTrip/offline"
+          },
+          {
+            "Action": "pass",
+            "Package": "fixture/persistence",
+            "Test": "TestRoundTrip"
+          },
+          {
+            "Action": "pass",
+            "Package": "fixture/persistence"
+          }
+        ]
+      },
+      "expected_exit": 65,
+      "why": "トップレベルpassでもsubtestのskipを拒否する",
+      "risk": "必須障害シナリオが抜ける",
+      "contract": "ci-v1/zero-skip"
+    },
+    {
+      "id": "test-failure-event",
+      "patch": {
+        "events": [
+          {
+            "Action": "run",
+            "Package": "fixture/persistence",
+            "Test": "TestRoundTrip"
+          },
+          {
+            "Action": "fail",
+            "Package": "fixture/persistence",
+            "Test": "TestRoundTrip"
+          },
+          {
+            "Action": "pass",
+            "Package": "fixture/persistence"
+          }
+        ]
+      },
+      "expected_exit": 1,
+      "why": "失敗イベントを終了値0で隠せなくする",
+      "risk": "壊れたwrapperが失敗を隠す",
+      "contract": "ci-v1/failure-event"
+    },
+    {
+      "id": "missing-strict-suite",
+      "patch": {
+        "files_present": false,
+        "suite": "strict-wave1"
+      },
+      "expected_exit": 66,
+      "why": "strictの必須suite不足を成功にしない",
+      "risk": "Increment 1を未完成で受入れる",
+      "contract": "ci-v1/strict-wave1"
+    }
+  ],
+  "runtime_role_fixtures": {
+    "kind": "synthetic_classifier_only_not_db_observations",
+    "baseline": {
+      "dsn_present": true,
+      "login_ok": true,
+      "session_user": "personal_os_ci_runtime",
+      "current_user": "personal_os_ci_runtime",
+      "rolcanlogin": true,
+      "rolsuper": false,
+      "rolbypassrls": false,
+      "rolcreatedb": false,
+      "rolcreaterole": false,
+      "rolreplication": false,
+      "rolinherit": false,
+      "memberships": [],
+      "server_version_num": 180007,
+      "bootstrap_ok": true,
+      "insert_ok": true,
+      "select_value": "ci-runtime-smoke",
+      "cleanup_ok": true,
+      "schema_absent": true,
+      "valid_jsonl": true,
+      "events": [
+        {
+          "kind": "shell_case",
+          "case_id": "postgres-ready",
+          "action": "run"
+        },
+        {
+          "kind": "shell_case",
+          "case_id": "postgres-ready",
+          "action": "pass"
+        },
+        {
+          "kind": "shell_case",
+          "case_id": "postgres-version",
+          "action": "run"
+        },
+        {
+          "kind": "shell_case",
+          "case_id": "postgres-version",
+          "action": "pass"
+        },
+        {
+          "kind": "shell_case",
+          "case_id": "synthetic-write-read-cleanup",
+          "action": "run"
+        },
+        {
+          "kind": "shell_case",
+          "case_id": "synthetic-write-read-cleanup",
+          "action": "pass"
+        },
+        {
+          "kind": "shell_case",
+          "case_id": "missing-dsn-rejected",
+          "action": "run"
+        },
+        {
+          "kind": "shell_case",
+          "case_id": "missing-dsn-rejected",
+          "action": "pass"
+        },
+        {
+          "kind": "shell_case",
+          "case_id": "zero-case-rejected",
+          "action": "run"
+        },
+        {
+          "kind": "shell_case",
+          "case_id": "zero-case-rejected",
+          "action": "pass"
+        },
+        {
+          "kind": "shell_case",
+          "case_id": "runtime-role-verified",
+          "action": "run"
+        },
+        {
+          "kind": "shell_case",
+          "case_id": "runtime-role-verified",
+          "action": "pass"
+        },
+        {
+          "kind": "shell_case",
+          "case_id": "privileged-dsn-rejected",
+          "action": "run"
+        },
+        {
+          "kind": "shell_case",
+          "case_id": "privileged-dsn-rejected",
+          "action": "pass"
+        },
+        {
+          "kind": "shell_case",
+          "case_id": "cleanup-schema-absent",
+          "action": "run"
+        },
+        {
+          "kind": "shell_case",
+          "case_id": "cleanup-schema-absent",
+          "action": "pass"
+        }
+      ]
+    },
+    "cases": [
+      {
+        "id": "role-and-dml-pass",
+        "patch": {},
+        "expected_exit": 0,
+        "why": "非特権ログインとDML/cleanup/全イベントのみ合格",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "admin-as-test-dsn",
+        "patch": {
+          "session_user": "personal_os",
+          "current_user": "personal_os",
+          "rolsuper": true
+        },
+        "expected_exit": 69,
+        "why": "管理DSNの誤供給を前提失敗として拒否",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "login-unavailable",
+        "patch": {
+          "login_ok": false
+        },
+        "expected_exit": 69,
+        "why": "pg_isreadyだけで実ログインを代替しない",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "test-dsn-missing",
+        "patch": {
+          "dsn_present": false
+        },
+        "expected_exit": 69,
+        "why": "接続前提欠落をskipにしない",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "current-user-switched",
+        "patch": {
+          "current_user": "personal_os"
+        },
+        "expected_exit": 69,
+        "why": "SET ROLEで管理者へ切り替えない",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "version-mismatch",
+        "patch": {
+          "server_version_num": 180006
+        },
+        "expected_exit": 69,
+        "why": "固定DB版の不一致を拒否",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "membership-forbidden",
+        "patch": {
+          "memberships": [
+            "personal_os"
+          ]
+        },
+        "expected_exit": 69,
+        "why": "権限継承/SET ROLE経路を作らない",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "login-disabled",
+        "patch": {
+          "rolcanlogin": false
+        },
+        "expected_exit": 69,
+        "why": "LOGIN属性を実観測する",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "bootstrap-failure",
+        "patch": {
+          "bootstrap_ok": false
+        },
+        "expected_exit": 1,
+        "why": "合成fixture準備失敗を隠さない",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "runtime-insert-failure",
+        "patch": {
+          "insert_ok": false
+        },
+        "expected_exit": 1,
+        "why": "adminのDMLでruntime成功を代替しない",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "runtime-select-mismatch",
+        "patch": {
+          "select_value": "wrong"
+        },
+        "expected_exit": 1,
+        "why": "runtimeで値を照合する",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "cleanup-failure",
+        "patch": {
+          "cleanup_ok": false
+        },
+        "expected_exit": 1,
+        "why": "途中失敗を含めcleanup失敗を隠さない",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "schema-remains",
+        "patch": {
+          "schema_absent": false
+        },
+        "expected_exit": 1,
+        "why": "DROP終了値のみでcleanup成功としない",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "shell-jsonl-invalid",
+        "patch": {
+          "valid_jsonl": false
+        },
+        "expected_exit": 65,
+        "why": "不正イベントを拒否",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "shell-case-missing",
+        "patch": {
+          "events": [
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-ready",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-ready",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-version",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-version",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "synthetic-write-read-cleanup",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "synthetic-write-read-cleanup",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "missing-dsn-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "missing-dsn-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "zero-case-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "zero-case-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "runtime-role-verified",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "runtime-role-verified",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "privileged-dsn-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "privileged-dsn-rejected",
+              "action": "pass"
+            }
+          ]
+        },
+        "expected_exit": 65,
+        "why": "新caseの欠落を拒否",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "shell-case-duplicate",
+        "patch": {
+          "events": [
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-ready",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-ready",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-version",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-version",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "synthetic-write-read-cleanup",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "synthetic-write-read-cleanup",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "missing-dsn-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "missing-dsn-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "zero-case-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "zero-case-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "runtime-role-verified",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "runtime-role-verified",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "privileged-dsn-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "privileged-dsn-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "cleanup-schema-absent",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "cleanup-schema-absent",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-ready",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-ready",
+              "action": "pass"
+            }
+          ]
+        },
+        "expected_exit": 65,
+        "why": "重複イベントで水増ししない",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "shell-pass-without-run",
+        "patch": {
+          "events": [
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-ready",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-version",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-version",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "synthetic-write-read-cleanup",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "synthetic-write-read-cleanup",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "missing-dsn-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "missing-dsn-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "zero-case-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "zero-case-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "runtime-role-verified",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "runtime-role-verified",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "privileged-dsn-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "privileged-dsn-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "cleanup-schema-absent",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "cleanup-schema-absent",
+              "action": "pass"
+            }
+          ]
+        },
+        "expected_exit": 65,
+        "why": "開始のないpassを拒否",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "shell-unexpected-case",
+        "patch": {
+          "events": [
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-ready",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-ready",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-version",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-version",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "synthetic-write-read-cleanup",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "synthetic-write-read-cleanup",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "missing-dsn-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "missing-dsn-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "zero-case-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "zero-case-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "runtime-role-verified",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "runtime-role-verified",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "privileged-dsn-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "privileged-dsn-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "cleanup-schema-absent",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "cleanup-schema-absent",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "unknown",
+              "action": "run"
+            }
+          ]
+        },
+        "expected_exit": 65,
+        "why": "manifestとイベント集合を一致させる",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "shell-failure-event",
+        "patch": {
+          "events": [
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-ready",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-ready",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-version",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-version",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "synthetic-write-read-cleanup",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "synthetic-write-read-cleanup",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "missing-dsn-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "missing-dsn-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "zero-case-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "zero-case-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "runtime-role-verified",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "runtime-role-verified",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "privileged-dsn-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "privileged-dsn-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "cleanup-schema-absent",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "cleanup-schema-absent",
+              "action": "fail"
+            }
+          ]
+        },
+        "expected_exit": 1,
+        "why": "実処理の失敗は1",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "shell-order-invalid",
+        "patch": {
+          "events": [
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-ready",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-ready",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-version",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "postgres-version",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "synthetic-write-read-cleanup",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "synthetic-write-read-cleanup",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "missing-dsn-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "missing-dsn-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "zero-case-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "zero-case-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "runtime-role-verified",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "runtime-role-verified",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "privileged-dsn-rejected",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "privileged-dsn-rejected",
+              "action": "pass"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "cleanup-schema-absent",
+              "action": "run"
+            },
+            {
+              "kind": "shell_case",
+              "case_id": "cleanup-schema-absent",
+              "action": "pass"
+            }
+          ]
+        },
+        "expected_exit": 65,
+        "why": "終了が開始より前のイベントを拒否",
+        "risk": "接続分離や実行/cleanupの未成立を成功と誤認する",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "rolsuper-forbidden",
+        "patch": {
+          "rolsuper": true
+        },
+        "expected_exit": 69,
+        "why": "禁止role属性を個別に拒否する",
+        "risk": "権限のあるセッションを通常TEST_DSNとして認める",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "rolbypassrls-forbidden",
+        "patch": {
+          "rolbypassrls": true
+        },
+        "expected_exit": 69,
+        "why": "禁止role属性を個別に拒否する",
+        "risk": "権限のあるセッションを通常TEST_DSNとして認める",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "rolcreatedb-forbidden",
+        "patch": {
+          "rolcreatedb": true
+        },
+        "expected_exit": 69,
+        "why": "禁止role属性を個別に拒否する",
+        "risk": "権限のあるセッションを通常TEST_DSNとして認める",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "rolcreaterole-forbidden",
+        "patch": {
+          "rolcreaterole": true
+        },
+        "expected_exit": 69,
+        "why": "禁止role属性を個別に拒否する",
+        "risk": "権限のあるセッションを通常TEST_DSNとして認める",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "rolreplication-forbidden",
+        "patch": {
+          "rolreplication": true
+        },
+        "expected_exit": 69,
+        "why": "禁止role属性を個別に拒否する",
+        "risk": "権限のあるセッションを通常TEST_DSNとして認める",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      },
+      {
+        "id": "rolinherit-forbidden",
+        "patch": {
+          "rolinherit": true
+        },
+        "expected_exit": 69,
+        "why": "禁止role属性を個別に拒否する",
+        "risk": "権限のあるセッションを通常TEST_DSNとして認める",
+        "contract": "ci-v1/rev3/runtime-role-boundary"
+      }
+    ]
+  }
+}
