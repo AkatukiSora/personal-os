@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "suite": "poc:delivery",
+  "cases": [
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/delivery",
+      "test": "TestWatermillPublishRollbackDoesNotEscapeTransaction",
+      "why": "A published outbox row must roll back with the domain transaction.",
+      "risk": "A message could trigger a workflow for domain state that never committed.",
+      "contract": "POC-002; ADR-004 transactional outbox"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/delivery",
+      "test": "TestWatermillProcessKillBeforeAckRedelivers",
+      "why": "An unacknowledged committed event must be delivered after its consumer process dies.",
+      "risk": "A process stop before ACK could lose a committed event.",
+      "contract": "POC-002; POC-018; ADR-005 at-least-once delivery"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/delivery",
+      "test": "TestWatermillKeepsPublishOrderWhenAggregateSequenceArrivesReversed",
+      "why": "Transport order must not be mistaken for Aggregate sequence order.",
+      "risk": "Applying reversed Aggregate events could persist stale state.",
+      "contract": "POC-002; ARCH-005 sequence handling"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/delivery",
+      "test": "TestWatermillInboxDeduplicatesRepeatedEventID",
+      "why": "Two distinct transport messages for one logical event must produce only one Inbox effect.",
+      "risk": "A duplicate event publication could repeat a non-idempotent side effect.",
+      "contract": "POC-002; ADR-005 idempotent consumer"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/delivery",
+      "test": "TestServiceDSNRuntimeRoleAndWatermillRoundTrip",
+      "why": "The runtime role must exercise Watermill without schema ownership or elevated PostgreSQL privileges.",
+      "risk": "Admin credentials could hide runtime permission failures.",
+      "contract": "POC-018; ADR-0093 runtime validation boundary"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/delivery",
+      "test": "TestDBOSSleepAndStableWorkflowIDSurviveRuntimeRestart",
+      "why": "A completed workflow with a stable ID must return its persisted result after runtime recreation.",
+      "risk": "Restart could repeat a completed durable side effect.",
+      "contract": "POC-001; POC-018; ADR-045 DBOS Go SDK"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/delivery",
+      "test": "TestDBOSEventWaitReceivesDurableSend",
+      "why": "A DBOS receiver must return a signal sent while the workflow is waiting.",
+      "risk": "A send/wait race could drop a signal and strand a workflow.",
+      "contract": "POC-001 durable event wait"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/delivery",
+      "test": "TestDBOSAttributeUpdateAndCancellation",
+      "why": "Workflow attributes and cancellation must be visible through the DBOS client API.",
+      "risk": "An operator could believe a workflow stopped while it remained active.",
+      "contract": "POC-001 workflow update and cancel"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/delivery",
+      "test": "TestInboxCommitBeforeDBOSStartRecoversAcrossRestart",
+      "why": "A committed Inbox row must be recovered after the process dies before starting DBOS.",
+      "risk": "The event handoff could be permanently lost in the Inbox-commit/DBOS-start window.",
+      "contract": "POC-003; POC-018; ADR-007 process manager"
+    }
+  ]
+}
