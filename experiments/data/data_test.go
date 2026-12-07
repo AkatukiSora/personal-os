@@ -120,7 +120,7 @@ func createMigrationRole(t *testing.T, admin *pgx.Conn) (string, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var statement string
-	if err := admin.QueryRow(ctx, `SELECT format('CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT', $1, $2)`, role, password).Scan(&statement); err != nil {
+	if err := admin.QueryRow(ctx, `SELECT format('CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT', $1::text, $2::text)`, role, password).Scan(&statement); err != nil {
 		t.Fatal("migration role statement construction failed")
 	}
 	if _, err := admin.Exec(ctx, statement); err != nil {
@@ -242,7 +242,7 @@ func TestRuntimeRoleRLSIsolationAcrossPoolReuseAndConcurrency(t *testing.T) {
 		t.Fatal("runtime role owns the RLS fixture or migration ownership was not separated")
 	}
 	var migrationMembership bool
-	if err := pool.QueryRow(ctx, `SELECT pg_has_role(current_user, $1, 'MEMBER')`, role).Scan(&migrationMembership); err != nil || migrationMembership {
+	if err := pool.QueryRow(ctx, `SELECT pg_has_role(current_user, $1::name, 'MEMBER')`, role).Scan(&migrationMembership); err != nil || migrationMembership {
 		t.Fatal("runtime role inherits migration-role privileges")
 	}
 
