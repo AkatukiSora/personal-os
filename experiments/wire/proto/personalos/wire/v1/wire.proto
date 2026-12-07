@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package personalos.wire.v1;
+
+option go_package = "github.com/AkatukiSora/personal-os/experiments/wire/gen/go/personalos/wire/v1;wirev1";
+
+enum Classification {
+  CLASSIFICATION_UNSPECIFIED = 0;
+  CLASSIFICATION_PUBLIC = 1;
+  CLASSIFICATION_PERSONAL = 2;
+}
+
+message QueryRequest {
+  string aggregate_id = 1;
+  string correlation_id = 2;
+}
+
+message QueryResponse {
+  string aggregate_id = 1;
+  uint64 aggregate_version = 2;
+  string correlation_id = 3;
+}
+
+message CommandRequest {
+  string aggregate_id = 1;
+  uint64 expected_version = 2;
+  string idempotency_key = 3;
+  string correlation_id = 4;
+  string causation_id = 5;
+  string action = 6;
+}
+
+message CommandResponse {
+  uint64 aggregate_version = 1;
+  bool duplicate = 2;
+}
+
+message Observation {
+  string id = 1;
+  string source = 2;
+  string type = 3;
+  string subject = 4;
+  string time = 5;
+  string correlation_id = 6;
+  string causation_id = 7;
+  uint64 aggregate_version = 8;
+  Classification classification = 9;
+  string dataschema = 10;
+  bytes data = 11;
+}
+
+message ObserveRequest {
+  Observation observation = 1;
+}
+
+message ObserveResponse {
+  string id = 1;
+  uint64 aggregate_version = 2;
+}
+
+message EvolutionEvent {
+  string id = 1;
+  string source = 2;
+  Classification classification = 3;
+  string legacy_note = 4;
+}
+
+service WireService {
+  rpc Query(QueryRequest) returns (QueryResponse);
+  rpc Command(CommandRequest) returns (CommandResponse);
+  rpc Observe(ObserveRequest) returns (ObserveResponse);
+}
