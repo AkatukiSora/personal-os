@@ -34,7 +34,7 @@ func randomHex(t *testing.T, size int) string {
 	t.Helper()
 	bytes := make([]byte, size)
 	if _, err := rand.Read(bytes); err != nil {
-		t.Fatal("crypto/rand failed")
+		t.Fatalf("crypto/rand failed: %v", err)
 	}
 	return hex.EncodeToString(bytes)
 }
@@ -56,13 +56,14 @@ func testPostgres(t *testing.T) (*stdsql.DB, string) {
 		postgres.WithUsername("delivery_poc"),
 		postgres.WithPassword(password),
 		postgres.WithSQLDriver("pgx"),
+		postgres.BasicWaitStrategies(),
 	)
 	if container != nil {
 		t.Cleanup(func() {
 			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cleanupCancel()
 			if err := container.Terminate(cleanupCtx); err != nil {
-				t.Error("Testcontainers cleanup failed")
+				t.Errorf("Testcontainers cleanup failed: %v", err)
 			}
 		})
 	}
@@ -71,7 +72,7 @@ func testPostgres(t *testing.T) (*stdsql.DB, string) {
 	}
 	endpoint, err := container.PortEndpoint(ctx, "5432/tcp", "")
 	if err != nil {
-		t.Fatal("Testcontainers endpoint discovery failed")
+		t.Fatalf("Testcontainers endpoint discovery failed: %v", err)
 	}
 	connectionURL := url.URL{
 		Scheme: "postgres",
@@ -94,13 +95,27 @@ func openDatabase(t *testing.T, connectionURL string) *stdsql.DB {
 	}
 	t.Cleanup(func() {
 		if err := db.Close(); err != nil {
-			t.Error("PostgreSQL connection cleanup failed")
+			t.Errorf("PostgreSQL connection cleanup failed: %v", err)
 		}
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := db.PingContext(ctx); err != nil {
-		t.Fatal("PostgreSQL connection failed")
+	var lastErr error
+	for {
+		pingCtx, pingCancel := context.WithTimeout(ctx, 2*time.Second)
+		lastErr = db.PingContext(pingCtx)
+		pingCancel()
+		if lastErr == nil {
+			break
+		}
+
+		timer := time.NewTimer(500 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			t.Fatalf("PostgreSQL connection failed: %v", lastErr)
+		case <-timer.C:
+		}
 	}
 	return db
 }
@@ -140,9 +155,6 @@ func quoteIdentifier(value string) string {
 
 func createWatermillSchema(t *testing.T, db *stdsql.DB, tables watermillTables) {
 	t.Helper()
-	if _, err := db.Exec(`CREATE SCHEMA ` + quoteIdentifier(tables.schemaName)); err != nil {
-		t.Fatal("Watermill schema creation failed")
-	}
 	subscriber, err := watermillsql.NewSubscriber(watermillsql.BeginnerFromStdSQL(db), watermillsql.SubscriberConfig{
 		ConsumerGroup:    "schema-initializer",
 		SchemaAdapter:    tables.schema,
@@ -152,13 +164,13 @@ func createWatermillSchema(t *testing.T, db *stdsql.DB, tables watermillTables) 
 		ResendInterval:   10 * time.Millisecond,
 	}, watermill.NopLogger{})
 	if err != nil {
-		t.Fatal("Watermill subscriber initialization failed")
+		t.Fatalf("Watermill subscriber initialization failed: %v", err)
 	}
 	if err := subscriber.SubscribeInitialize(tables.topic); err != nil {
-		t.Fatal("Watermill table initialization failed")
+		t.Fatalf("Watermill table initialization failed: %v", err)
 	}
 	if err := subscriber.Close(); err != nil {
-		t.Fatal("Watermill initializer cleanup failed")
+		t.Fatalf("Watermill initializer cleanup failed: %v", err)
 	}
 }
 
@@ -169,11 +181,11 @@ func newWatermillPublisher(t *testing.T, db watermillsql.ContextExecutor, tables
 		AutoInitializeSchema: false,
 	}, watermill.NopLogger{})
 	if err != nil {
-		t.Fatal("Watermill publisher initialization failed")
+		t.Fatalf("Watermill publisher initialization failed: %v", err)
 	}
 	t.Cleanup(func() {
 		if err := publisher.Close(); err != nil {
-			t.Error("Watermill publisher cleanup failed")
+			t.Errorf("Watermill publisher cleanup failed: %v", err)
 		}
 	})
 	return publisher
@@ -193,14 +205,14 @@ func newWatermillSubscriber(t *testing.T, db watermillsql.Beginner, tables water
 		InitializeSchema: false,
 	}, watermill.NopLogger{})
 	if err != nil {
-		t.Fatal("Watermill subscriber initialization failed")
+		t.Fatalf("Watermill subscriber initialization failed: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	messages, err := subscriber.Subscribe(ctx, tables.topic)
 	if err != nil {
 		cancel()
 		_ = subscriber.Close()
-		t.Fatal("Watermill subscription failed")
+		t.Fatalf("Watermill subscription failed: %v", err)
 	}
 	t.Cleanup(func() {
 		cancel()
@@ -245,7 +257,7 @@ func publishEvent(t *testing.T, publisher *watermillsql.Publisher, tables waterm
 	msg.Metadata.Set("event_id", eventID)
 	msg.Metadata.Set("aggregate_sequence", sequence)
 	if err := publisher.Publish(tables.topic, msg); err != nil {
-		t.Fatal("Watermill publish failed")
+		t.Fatalf("Watermill publish failed: %v", err)
 	}
 }
 
@@ -262,11 +274,11 @@ func startTestChild(t *testing.T, environment []string) testChild {
 	cmd.Env = append(os.Environ(), environment...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		t.Fatal("test child stdout setup failed")
+		t.Fatalf("test child stdout setup failed: %v", err)
 	}
 	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {
-		t.Fatal("test child startup failed")
+		t.Fatalf("test child startup failed: %v", err)
 	}
 	ready := make(chan error, 1)
 	go func() {
@@ -303,7 +315,7 @@ func waitForChildReady(t *testing.T, child testChild) {
 	select {
 	case err := <-child.ready:
 		if err != nil {
-			t.Fatal("test child did not reach the failure-injection point")
+			t.Fatalf("test child did not reach the failure-injection point: %v", err)
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("test child did not reach the failure-injection point")
@@ -380,7 +392,7 @@ func waitForEventWorkflow(ctx dbos.Context, topic string) (string, error) {
 func prepareDBOSEffects(t *testing.T, db *stdsql.DB) {
 	t.Helper()
 	if _, err := db.Exec(`CREATE TABLE delivery_effects (event_id text PRIMARY KEY, executions integer NOT NULL)`); err != nil {
-		t.Fatal("DBOS effect fixture creation failed")
+		t.Fatalf("DBOS effect fixture creation failed: %v", err)
 	}
 }
 
@@ -391,21 +403,21 @@ func TestWatermillPublishRollbackDoesNotEscapeTransaction(t *testing.T) {
 	db, _ := testPostgres(t)
 	tables := newWatermillTables(t)
 	if _, err := db.Exec(`CREATE SCHEMA ` + quoteIdentifier(tables.schemaName)); err != nil {
-		t.Fatal("Watermill schema creation failed")
+		t.Fatalf("Watermill schema creation failed: %v", err)
 	}
 	createWatermillSchema(t, db, tables)
 	transaction, err := db.BeginTx(context.Background(), nil)
 	if err != nil {
-		t.Fatal("outbox transaction creation failed")
+		t.Fatalf("outbox transaction creation failed: %v", err)
 	}
 	publisher := newWatermillPublisher(t, watermillsql.TxFromStdSQL(transaction), tables)
 	publishEvent(t, publisher, tables, "rollback-event", "1")
 	if err := transaction.Rollback(); err != nil {
-		t.Fatal("outbox transaction rollback failed")
+		t.Fatalf("outbox transaction rollback failed: %v", err)
 	}
 	var count int
 	if err := db.QueryRow(`SELECT count(*) FROM ` + tables.messages).Scan(&count); err != nil {
-		t.Fatal("outbox row count query failed")
+		t.Fatalf("outbox row count query failed: %v", err)
 	}
 	if count != 0 {
 		t.Fatalf("rolled-back publish left %d message rows", count)
@@ -439,7 +451,7 @@ func TestWatermillProcessKillBeforeAckRedelivers(t *testing.T) {
 	db, dsn := testPostgres(t)
 	tables := newWatermillTables(t)
 	if _, err := db.Exec(`CREATE SCHEMA ` + quoteIdentifier(tables.schemaName)); err != nil {
-		t.Fatal("Watermill schema creation failed")
+		t.Fatalf("Watermill schema creation failed: %v", err)
 	}
 	createWatermillSchema(t, db, tables)
 	publisher := newWatermillPublisher(t, watermillsql.BeginnerFromStdSQL(db), tables)
@@ -473,7 +485,7 @@ func TestWatermillKeepsPublishOrderWhenAggregateSequenceArrivesReversed(t *testi
 	db, _ := testPostgres(t)
 	tables := newWatermillTables(t)
 	if _, err := db.Exec(`CREATE SCHEMA ` + quoteIdentifier(tables.schemaName)); err != nil {
-		t.Fatal("Watermill schema creation failed")
+		t.Fatalf("Watermill schema creation failed: %v", err)
 	}
 	createWatermillSchema(t, db, tables)
 	publisher := newWatermillPublisher(t, watermillsql.BeginnerFromStdSQL(db), tables)
@@ -498,23 +510,23 @@ func TestWatermillInboxDeduplicatesRepeatedEventID(t *testing.T) {
 	db, _ := testPostgres(t)
 	tables := newWatermillTables(t)
 	if _, err := db.Exec(`CREATE SCHEMA ` + quoteIdentifier(tables.schemaName)); err != nil {
-		t.Fatal("Watermill schema creation failed")
+		t.Fatalf("Watermill schema creation failed: %v", err)
 	}
 	createWatermillSchema(t, db, tables)
 	inboxTable := fmt.Sprintf(`%q.%q`, tables.schemaName, "application_inbox")
 	effectTable := fmt.Sprintf(`%q.%q`, tables.schemaName, "application_effects")
 	if _, err := db.Exec(`CREATE TABLE ` + inboxTable + ` (event_id text PRIMARY KEY, payload bytea NOT NULL)`); err != nil {
-		t.Fatal("Inbox fixture creation failed")
+		t.Fatalf("Inbox fixture creation failed: %v", err)
 	}
 	if _, err := db.Exec(`CREATE TABLE ` + effectTable + ` (event_id text PRIMARY KEY)`); err != nil {
-		t.Fatal("effect fixture creation failed")
+		t.Fatalf("effect fixture creation failed: %v", err)
 	}
 	publisher := newWatermillPublisher(t, watermillsql.BeginnerFromStdSQL(db), tables)
 	for i := 0; i < 2; i++ {
 		msg := message.NewMessage(randomHex(t, 16), message.Payload(`{"synthetic":true}`))
 		msg.Metadata.Set("event_id", "same-logical-event")
 		if err := publisher.Publish(tables.topic, msg); err != nil {
-			t.Fatal("duplicate event publication failed")
+			t.Fatalf("duplicate event publication failed: %v", err)
 		}
 	}
 	_, messages, _ := newWatermillSubscriber(t, watermillsql.BeginnerFromStdSQL(db), tables, "inbox-dedup")
@@ -533,35 +545,35 @@ func TestWatermillInboxDeduplicatesRepeatedEventID(t *testing.T) {
 		}
 		transaction, err := db.BeginTx(context.Background(), nil)
 		if err != nil {
-			t.Fatal("Inbox transaction creation failed")
+			t.Fatalf("Inbox transaction creation failed: %v", err)
 		}
 		result, err := transaction.Exec(`INSERT INTO `+inboxTable+` (event_id, payload) VALUES ($1, $2) ON CONFLICT (event_id) DO NOTHING`, msg.Metadata.Get("event_id"), msg.Payload)
 		if err != nil {
 			_ = transaction.Rollback()
-			t.Fatal("Inbox insert failed")
+			t.Fatalf("Inbox insert failed: %v", err)
 		}
 		inserted, err := result.RowsAffected()
 		if err != nil {
 			_ = transaction.Rollback()
-			t.Fatal("Inbox insert result unavailable")
+			t.Fatalf("Inbox insert result unavailable: %v", err)
 		}
 		if inserted == 1 {
 			if _, err := transaction.Exec(`INSERT INTO `+effectTable+` (event_id) VALUES ($1)`, msg.Metadata.Get("event_id")); err != nil {
 				_ = transaction.Rollback()
-				t.Fatal("logical effect insert failed")
+				t.Fatalf("logical effect insert failed: %v", err)
 			}
 		}
 		if err := transaction.Commit(); err != nil {
-			t.Fatal("Inbox transaction commit failed")
+			t.Fatalf("Inbox transaction commit failed: %v", err)
 		}
 		msg.Ack()
 	}
 	var inboxCount, effectCount int
 	if err := db.QueryRow(`SELECT count(*) FROM ` + inboxTable).Scan(&inboxCount); err != nil {
-		t.Fatal("Inbox count query failed")
+		t.Fatalf("Inbox count query failed: %v", err)
 	}
 	if err := db.QueryRow(`SELECT count(*) FROM ` + effectTable).Scan(&effectCount); err != nil {
-		t.Fatal("effect count query failed")
+		t.Fatalf("effect count query failed: %v", err)
 	}
 	if inboxCount != 1 || effectCount != 1 {
 		t.Fatalf("duplicate event produced inbox=%d effects=%d, want 1/1", inboxCount, effectCount)
@@ -578,21 +590,21 @@ func TestServiceDSNRuntimeRoleAndWatermillRoundTrip(t *testing.T) {
 	var user string
 	var superuser, createRole, createDatabase, replication, bypassRLS bool
 	if err := runtimeDB.QueryRow(`SELECT current_user, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&user, &superuser, &createRole, &createDatabase, &replication, &bypassRLS); err != nil {
-		t.Fatal("runtime role attribute query failed")
+		t.Fatalf("runtime role attribute query failed: %v", err)
 	}
 	if user != "personal_os_ci_runtime" || superuser || createRole || createDatabase || replication || bypassRLS {
 		t.Fatal("runtime DSN did not use the expected non-privileged role")
 	}
 	var serverVersion int
 	if err := runtimeDB.QueryRow(`SELECT current_setting('server_version_num')::int`).Scan(&serverVersion); err != nil {
-		t.Fatal("PostgreSQL version query failed")
+		t.Fatalf("PostgreSQL version query failed: %v", err)
 	}
 	if serverVersion != 180007 {
 		t.Fatalf("PostgreSQL server_version_num=%d, want 180007", serverVersion)
 	}
 	var canCreateSchema, canCreateDatabase bool
 	if err := runtimeDB.QueryRow(`SELECT has_schema_privilege(current_user, current_schema(), 'CREATE'), has_database_privilege(current_user, current_database(), 'CREATE')`).Scan(&canCreateSchema, &canCreateDatabase); err != nil {
-		t.Fatal("runtime privilege query failed")
+		t.Fatalf("runtime privilege query failed: %v", err)
 	}
 	if canCreateSchema || canCreateDatabase {
 		t.Fatal("runtime role unexpectedly has CREATE privilege")
@@ -600,13 +612,13 @@ func TestServiceDSNRuntimeRoleAndWatermillRoundTrip(t *testing.T) {
 
 	tables := newWatermillTables(t)
 	if _, err := adminDB.Exec(`CREATE SCHEMA ` + quoteIdentifier(tables.schemaName)); err != nil {
-		t.Fatal("admin Watermill schema creation failed")
+		t.Fatalf("admin Watermill schema creation failed: %v", err)
 	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if _, err := adminDB.ExecContext(ctx, `DROP SCHEMA IF EXISTS `+quoteIdentifier(tables.schemaName)+` CASCADE`); err != nil {
-			t.Error("service Watermill schema cleanup failed")
+			t.Errorf("service Watermill schema cleanup failed: %v", err)
 		}
 	})
 	createWatermillSchema(t, adminDB, tables)
@@ -617,7 +629,7 @@ func TestServiceDSNRuntimeRoleAndWatermillRoundTrip(t *testing.T) {
 		`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ` + quoteIdentifier(tables.schemaName) + ` TO personal_os_ci_runtime`,
 	} {
 		if _, err := adminDB.Exec(statement); err != nil {
-			t.Fatal("minimum Watermill runtime grants failed")
+			t.Fatalf("minimum Watermill runtime grants failed: %v", err)
 		}
 	}
 	publisher := newWatermillPublisher(t, watermillsql.BeginnerFromStdSQL(runtimeDB), tables)
@@ -664,8 +676,11 @@ func TestDBOSSleepAndStableWorkflowIDSurviveRuntimeRestart(t *testing.T) {
 		t.Fatal("DBOS restart changed the recorded workflow result")
 	}
 	var executions int
-	if err := db.QueryRow(`SELECT executions FROM delivery_effects WHERE event_id = $1`, "stable-event").Scan(&executions); err != nil || executions != 1 {
-		t.Fatal("DBOS replay repeated the workflow side effect")
+	if err := db.QueryRow(`SELECT executions FROM delivery_effects WHERE event_id = $1`, "stable-event").Scan(&executions); err != nil {
+		t.Fatalf("DBOS replay execution count query failed: %v", err)
+	}
+	if executions != 1 {
+		t.Fatalf("DBOS replay repeated the workflow side effect %d times", executions)
 	}
 }
 
@@ -731,14 +746,14 @@ func TestInboxCommitBeforeDBOSStartRecoversAcrossRestart(t *testing.T) {
 		db := openDatabase(t, os.Getenv("POC_CHILD_DSN"))
 		transaction, err := db.BeginTx(context.Background(), nil)
 		if err != nil {
-			t.Fatal("Inbox child transaction creation failed")
+			t.Fatalf("Inbox child transaction creation failed: %v", err)
 		}
 		if _, err := transaction.Exec(`INSERT INTO delivery_inbox (event_id, workflow_id) VALUES ($1, $2)`, "recovered-event", "workflow-recovered-event"); err != nil {
 			_ = transaction.Rollback()
-			t.Fatal("Inbox child insert failed")
+			t.Fatalf("Inbox child insert failed: %v", err)
 		}
 		if err := transaction.Commit(); err != nil {
-			t.Fatal("Inbox child commit failed")
+			t.Fatalf("Inbox child commit failed: %v", err)
 		}
 		fmt.Fprintln(os.Stdout, "POC_READY")
 		select {}
@@ -748,7 +763,7 @@ func TestInboxCommitBeforeDBOSStartRecoversAcrossRestart(t *testing.T) {
 	dbosTestDB = db
 	prepareDBOSEffects(t, db)
 	if _, err := db.Exec(`CREATE TABLE delivery_inbox (event_id text PRIMARY KEY, workflow_id text NOT NULL UNIQUE, started boolean NOT NULL DEFAULT false)`); err != nil {
-		t.Fatal("Inbox fixture creation failed")
+		t.Fatalf("Inbox fixture creation failed: %v", err)
 	}
 	child := startTestChild(t, []string{
 		"POC_INBOX_COMMIT_CHILD=1",
@@ -767,7 +782,7 @@ func TestInboxCommitBeforeDBOSStartRecoversAcrossRestart(t *testing.T) {
 	startDBOS(t, firstRuntime)
 	var eventID, workflowID string
 	if err := db.QueryRow(`SELECT event_id, workflow_id FROM delivery_inbox WHERE started = false`).Scan(&eventID, &workflowID); err != nil {
-		t.Fatal("unstarted Inbox row was not recoverable")
+		t.Fatalf("unstarted Inbox row was not recoverable: %v", err)
 	}
 	firstHandle, err := dbos.RunWorkflow(firstRuntime, sleepAndRecordWorkflow, eventID, dbos.WithWorkflowID(workflowID))
 	if err != nil {
@@ -789,14 +804,20 @@ func TestInboxCommitBeforeDBOSStartRecoversAcrossRestart(t *testing.T) {
 		t.Fatal("DBOS repeated recovery did not return the existing result")
 	}
 	if _, err := db.Exec(`UPDATE delivery_inbox SET started = true WHERE event_id = $1`, eventID); err != nil {
-		t.Fatal("Inbox recovery marker update failed")
+		t.Fatalf("Inbox recovery marker update failed: %v", err)
 	}
 	var executions int
-	if err := db.QueryRow(`SELECT executions FROM delivery_effects WHERE event_id = $1`, eventID).Scan(&executions); err != nil || executions != 1 {
-		t.Fatal("Inbox recovery repeated the logical side effect")
+	if err := db.QueryRow(`SELECT executions FROM delivery_effects WHERE event_id = $1`, eventID).Scan(&executions); err != nil {
+		t.Fatalf("Inbox recovery execution count query failed: %v", err)
+	}
+	if executions != 1 {
+		t.Fatalf("Inbox recovery repeated the logical side effect %d times", executions)
 	}
 	var started bool
-	if err := db.QueryRow(`SELECT started FROM delivery_inbox WHERE event_id = $1`, eventID).Scan(&started); err != nil || !started {
+	if err := db.QueryRow(`SELECT started FROM delivery_inbox WHERE event_id = $1`, eventID).Scan(&started); err != nil {
+		t.Fatalf("Inbox recovery marker query failed: %v", err)
+	}
+	if !started {
 		t.Fatal("Inbox recovery marker was not persisted")
 	}
 }
