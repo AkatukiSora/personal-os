@@ -483,7 +483,13 @@ func runAtlas(t *testing.T, binary, workdir, databaseURL, devURL string, args ..
 	command.Env = append(os.Environ(), "PERSONAL_OS_ATLAS_URL="+databaseURL, "PERSONAL_OS_ATLAS_DEV_URL="+devURL)
 	output, err := command.CombinedOutput()
 	if err != nil {
-		t.Fatalf("Atlas %s failed: %s", strings.Join(args[:2], " "), regexp.MustCompile(`postgres(ql)?://\S+`).ReplaceAllString(string(output), "[DSN]"))
+		dump := ""
+		entries, _ := filepath.Glob(filepath.Join(workdir, "migrations", "*"))
+		for _, entry := range entries {
+			body, _ := os.ReadFile(entry)
+			dump += "\n##" + filepath.Base(entry) + "\n" + string(body)
+		}
+		t.Fatalf("Atlas %s failed: %s%s", strings.Join(args[:2], " "), regexp.MustCompile(`postgres(ql)?://\S+`).ReplaceAllString(string(output), "[DSN]"), dump)
 	}
 	return output
 }
