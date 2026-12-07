@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "suite": "poc:data",
+  "cases": [
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/data",
+      "test": "TestRuntimeRoleRLSIsolationAcrossPoolReuseAndConcurrency",
+      "why": "A runtime transaction must only read and update its own subject while a physical connection is reused or concurrent transactions are active.",
+      "risk": "A leaked session setting or elevated runtime role could expose or alter another subject's data.",
+      "contract": "POC-007; SEC-006; ADR-0093 runtime validation boundary"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/data",
+      "test": "TestAtlasStatusRejectsPendingMigrations",
+      "why": "Atlas migrate status can report unapplied migration files as PENDING.",
+      "risk": "Ignoring the reported status could misclassify an incomplete migration as fully applied.",
+      "contract": "POC-004; status must match the latest migration with no pending files."
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/data",
+      "test": "TestAtlasCommunityMigrationForEmptyAndExistingDatabases",
+      "why": "The pinned Atlas Community executable must generate, apply, report, and safely reapply versioned migrations for empty and existing databases.",
+      "risk": "A proprietary binary or non-repeatable migration path could make installation and upgrades non-reproducible.",
+      "contract": "POC-004; ADR-053; ADR-082; Atlas Community migration boundary"
+    }
+  ]
+}
