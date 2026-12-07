@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "suite": "poc:wire",
+  "cases": [
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/wire",
+      "test": "TestGoConnectConsumerUsesQueryCommandAndObservation",
+      "why": "Generated Go client must deliver exact Observation fields through the Connect protocol.",
+      "risk": "Serialization or handler mapping could silently drop or alter trace, classification, schema, or payload data.",
+      "contract": "P-WIRE-API-01"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/wire",
+      "test": "TestStandardJSONBaselineRunsQueryCommandAndObservation",
+      "why": "A no-added-dependency HTTP and JSON baseline is needed for comparison on the same operations.",
+      "risk": "A transport could add schema and handler work without improving the required behavior.",
+      "contract": "P-WIRE-JSON-01"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/wire",
+      "test": "TestLostResponseRequiresExplicitIdempotentRetry",
+      "why": "A reply lost after a command effect must not apply that command twice when the caller retries.",
+      "risk": "A disconnected caller can be uncertain whether the command committed.",
+      "contract": "P-WIRE-DELIVERY-01"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/wire",
+      "test": "TestUnavailableServerReturnsErrors",
+      "why": "A stopped service must yield an observable connection error for both protocol candidates.",
+      "risk": "Treating network unavailability as success could discard a pending request.",
+      "contract": "P-WIRE-DELIVERY-02"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/wire",
+      "test": "TestProtobufEvolutionPreservesUnknownFieldsAndValues",
+      "why": "Old and new generated consumers must be measured across added, removed, and unknown enum fields.",
+      "risk": "Mixed-version deployment could lose event fields or reject a future enum value.",
+      "contract": "P-WIRE-PROTO-01"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/wire",
+      "test": "TestCloudEventEnvelopeRoundTrip",
+      "why": "Public event identity and trace, version, classification, and schema metadata must survive serialization.",
+      "risk": "Consumers could deduplicate unrelated events or lose context needed for routing and access policy.",
+      "contract": "P-WIRE-CE-01"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/wire",
+      "test": "TestStandardJSONUnknownFieldsAreIgnored",
+      "why": "The standard JSON decoder is the baseline for unknown properties and future string values.",
+      "risk": "An older or newer JSON reader could reject an additive or retired property.",
+      "contract": "P-WIRE-JSON-02"
+    }
+  ]
+}

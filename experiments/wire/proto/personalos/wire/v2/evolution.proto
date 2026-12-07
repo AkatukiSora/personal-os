@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package personalos.wire.v2;
+
+option go_package = "github.com/AkatukiSora/personal-os/experiments/wire/gen/go/personalos/wire/v2;wirev2";
+
+enum Classification {
+  CLASSIFICATION_UNSPECIFIED = 0;
+  CLASSIFICATION_PUBLIC = 1;
+  CLASSIFICATION_PERSONAL = 2;
+  CLASSIFICATION_CONFIDENTIAL = 3;
+}
+
+message EvolutionEvent {
+  string id = 1;
+  string source = 2;
+  Classification classification = 3;
+  reserved 4;
+  reserved "legacy_note";
+  string new_label = 5;
+}
