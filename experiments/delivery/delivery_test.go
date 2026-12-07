@@ -441,6 +441,22 @@ func sleepAndRecordWorkflow(ctx dbos.Context, eventID string) (int, error) {
 	}, dbos.WithStepName("record-delivery-effect"))
 }
 
+func inboxRecoveryAfterDBOSStartWorkflow(ctx dbos.Context, eventID string) (int, error) {
+	executions, err := sleepAndRecordWorkflow(ctx, eventID)
+	if err != nil {
+		return 0, err
+	}
+	if os.Getenv("POC_INBOX_DBOS_CHILD") == "1" {
+		if _, err := fmt.Fprintln(os.Stdout, "POC_READY"); err != nil {
+			return 0, err
+		}
+	}
+	if _, err := dbos.Recv[string](ctx, "inbox-recovery", 30*time.Second); err != nil {
+		return 0, err
+	}
+	return executions, nil
+}
+
 func receiveEventWorkflow(ctx dbos.Context, topic string) (string, error) {
 	return dbos.Recv[string](ctx, topic, 10*time.Second)
 }
@@ -897,5 +913,95 @@ func TestInboxCommitBeforeDBOSStartRecoversAcrossRestart(t *testing.T) {
 	}
 	if !started {
 		t.Fatal("Inbox recovery marker was not persisted")
+	}
+}
+
+// Why: DBOS may persist a workflow effect before the caller updates its Inbox marker.
+// Risk: recovery could lose the handoff or repeat an already persisted effect.
+// Contract: POC-003, POC-018; stable workflow ID across the Inbox recovery window.
+func TestInboxDBOSStartBeforeMarkerRecoversAcrossRestart(t *testing.T) {
+	eventID := "dbos-start-before-inbox-marker-event"
+	workflowID := "workflow-" + eventID
+	if os.Getenv("POC_INBOX_DBOS_CHILD") == "1" {
+		dsn := os.Getenv("POC_CHILD_DSN")
+		db := openDatabase(t, dsn)
+		dbosTestDB = db
+		runtime, _ := newDBOS(t, dsn)
+		dbos.RegisterWorkflow(runtime, inboxRecoveryAfterDBOSStartWorkflow)
+		startDBOS(t, runtime)
+		if _, err := dbos.RunWorkflow(runtime, inboxRecoveryAfterDBOSStartWorkflow, eventID, dbos.WithWorkflowID(workflowID)); err != nil {
+			t.Fatalf("DBOS child workflow start failed: %s", redactConnectionSecrets(err.Error(), dsn))
+		}
+		select {}
+	}
+
+	db, dsn := testPostgres(t)
+	dbosTestDB = db
+	prepareDBOSEffects(t, db)
+	if _, err := db.Exec(`CREATE TABLE delivery_inbox (event_id text PRIMARY KEY, workflow_id text NOT NULL UNIQUE, started boolean NOT NULL DEFAULT false)`); err != nil {
+		t.Fatalf("Inbox fixture creation failed: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO delivery_inbox (event_id, workflow_id) VALUES ($1, $2)`, eventID, workflowID); err != nil {
+		t.Fatalf("Inbox recovery fixture insert failed: %v", err)
+	}
+	child := startTestChild(t, []string{
+		"POC_INBOX_DBOS_CHILD=1",
+		"POC_CHILD_DSN=" + dsn,
+	})
+	waitForChildReady(t, child)
+	if err := child.cmd.Process.Kill(); err != nil {
+		t.Fatal("DBOS child could not be stopped before the Inbox marker update")
+	}
+	if err := child.wait(); err == nil {
+		t.Fatal("DBOS child unexpectedly exited without forced stop")
+	}
+
+	var started bool
+	var storedWorkflowID string
+	if err := db.QueryRow(`SELECT workflow_id, started FROM delivery_inbox WHERE event_id = $1`, eventID).Scan(&storedWorkflowID, &started); err != nil {
+		t.Fatalf("Inbox row after DBOS child stop could not be read: %v", err)
+	}
+	if storedWorkflowID != workflowID || started {
+		t.Fatalf("Inbox state after DBOS child stop is workflow_id=%q started=%t, want %q and false", storedWorkflowID, started, workflowID)
+	}
+	var executions int
+	if err := db.QueryRow(`SELECT executions FROM delivery_effects WHERE event_id = $1`, eventID).Scan(&executions); err != nil {
+		t.Fatalf("DBOS child effect was not persisted before the stop: %v", err)
+	}
+	if executions != 1 {
+		t.Fatalf("DBOS child persisted %d effects before the stop, want exactly one", executions)
+	}
+
+	restartedRuntime, _ := newDBOS(t, dsn)
+	dbos.RegisterWorkflow(restartedRuntime, inboxRecoveryAfterDBOSStartWorkflow)
+	startDBOS(t, restartedRuntime)
+	handle, err := dbos.RunWorkflow(restartedRuntime, inboxRecoveryAfterDBOSStartWorkflow, eventID, dbos.WithWorkflowID(workflowID))
+	if err != nil {
+		t.Fatalf("DBOS recovery resend failed: %s", redactConnectionSecrets(err.Error(), dsn))
+	}
+	if err := dbos.Send(restartedRuntime, handle.GetWorkflowID(), "resume", "inbox-recovery"); err != nil {
+		t.Fatalf("DBOS recovery signal failed: %s", redactConnectionSecrets(err.Error(), dsn))
+	}
+	result, err := handle.GetResult()
+	if err != nil {
+		t.Fatalf("DBOS recovery result failed: %s", redactConnectionSecrets(err.Error(), dsn))
+	}
+	if result != 1 {
+		t.Fatalf("DBOS recovery returned %d effects, want exactly one", result)
+	}
+	if _, err := db.Exec(`UPDATE delivery_inbox SET started = true WHERE event_id = $1`, eventID); err != nil {
+		t.Fatalf("Inbox marker update after DBOS recovery failed: %v", err)
+	}
+	if err := db.QueryRow(`SELECT executions FROM delivery_effects WHERE event_id = $1`, eventID).Scan(&executions); err != nil {
+		t.Fatalf("DBOS recovered effect count could not be read: %v", err)
+	}
+	if executions != 1 {
+		t.Fatalf("DBOS recovery left %d effects, want exactly one", executions)
+	}
+	if err := db.QueryRow(`SELECT started FROM delivery_inbox WHERE event_id = $1`, eventID).Scan(&started); err != nil {
+		t.Fatalf("Inbox recovery marker query failed: %v", err)
+	}
+	if !started {
+		t.Fatal("Inbox recovery marker was not persisted after DBOS resumed")
 	}
 }

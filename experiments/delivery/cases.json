@@ -64,6 +64,13 @@
       "why": "A committed Inbox row must be recovered after the process dies before starting DBOS.",
       "risk": "The event handoff could be permanently lost in the Inbox-commit/DBOS-start window.",
       "contract": "POC-003; POC-018; ADR-007 process manager"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/delivery",
+      "test": "TestInboxDBOSStartBeforeMarkerRecoversAcrossRestart",
+      "why": "A checkpointed DBOS effect must be recovered with the same workflow ID while the Inbox marker is still unset.",
+      "risk": "A process stop after the effect but before the Inbox marker update could lose the handoff or repeat the side effect.",
+      "contract": "POC-003; POC-018; ADR-007 process manager"
     }
   ]
 }

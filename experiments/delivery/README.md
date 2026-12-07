@@ -30,9 +30,10 @@ The Testcontainers cases require a working Docker daemon. `TestServiceDSNRuntime
 - `TestWatermillKeepsPublishOrderWhenAggregateSequenceArrivesReversed` checks that Watermill preserves publish order and does not reorder by Aggregate sequence metadata.
 - `TestWatermillInboxDeduplicatesRepeatedEventID` checks a synthetic Inbox primary-key guard against repeated delivery of one logical event ID.
 - `TestInboxCommitBeforeDBOSStartRecoversAcrossRestart` kills a process after the Inbox transaction commits and before DBOS starts, then starts DBOS using the persisted workflow ID and checks that replay does not repeat the recorded effect.
+- `TestInboxDBOSStartBeforeMarkerRecoversAcrossRestart` kills a child after DBOS checkpoints the workflow effect but before the Inbox marker update, then restarts DBOS, resends the same deterministic workflow ID, and checks that the effect remains exactly once.
 - `TestServiceDSNRuntimeRoleAndWatermillRoundTrip` checks the CI runtime role's PostgreSQL attributes and a Watermill publish/subscribe/ACK round trip using separately provisioned admin and runtime DSNs.
 
-The Inbox recovery case demonstrates a caller-managed recovery scan and stable workflow ID. It does not demonstrate an atomic transaction spanning the Inbox and DBOS system tables. The tests do not cover every crash point inside a DBOS step, multiple-node concurrency, or production load.
+The Inbox recovery cases cover process death after Inbox commit but before DBOS starts, and after DBOS checkpoints an effect but before the Inbox marker changes. They demonstrate a caller-managed recovery scan and stable workflow ID, not an atomic transaction spanning the Inbox and DBOS system tables. The tests do not cover every crash point inside a DBOS step, multiple-node concurrency, or production load.
 
 ## Pinned dependencies
 
