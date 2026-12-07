@@ -468,7 +468,7 @@ def project_go_event(event: dict) -> dict:
         if key in event:
             projected[key] = event[key]
     if action == "output":
-        pass
+        projected["Output"] = event.get("Output", "")
     elif action == "attr":
         projected["Key"] = OMITTED
         projected["Value"] = OMITTED
