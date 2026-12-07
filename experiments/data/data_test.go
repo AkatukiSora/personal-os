@@ -697,6 +697,8 @@ func TestAtlasCommunityMigrationForEmptyAndExistingDatabases(t *testing.T) {
 		t.Fatal("Atlas baseline migration could not be read")
 	}
 
+	// Atlas versions generated files by wall-clock seconds; a second diff within the same second would order add_payload before baseline.
+	time.Sleep(1100 * time.Millisecond)
 	schema += "ALTER TABLE subjects ADD COLUMN payload text NOT NULL DEFAULT '';\n"
 	if err := os.WriteFile(filepath.Join(workdir, "schema.sql"), []byte(schema), 0o600); err != nil {
 		t.Fatal("Atlas target schema update could not be written")
