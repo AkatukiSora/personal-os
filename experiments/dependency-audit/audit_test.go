@@ -11,6 +11,19 @@ import (
 	"testing"
 )
 
+const atlasGoVersionMFixture = `atlas-bin: go1.26.10
+path ariga.io/atlas/cmd/atlas
+mod ariga.io/atlas/cmd/atlas v0.0.0-20261117103135-e933d0b70620
+dep ariga.io/atlas v0.32.1-0.20250325101103-175b25e1c1b9
+dep github.com/hashicorp/hcl/v2 v2.18.1 h1:6nxnOJFku1EuSawSD81fuviYUV8DxFr3fp2dUi3ZYSo=
+dep github.com/go-sql-driver/mysql v1.9.3 h1:U/N249h2WzJ3Ukj8SowVFjdtZKfu9vlLZxjPXV1aweo=
+dep github.com/hashicorp/go-cleanhttp v0.5.2 h1:035FKYIWjmULyFRBKPs8TBQoi0x6d9G4xc9neXJWAZQ=
+dep github.com/hashicorp/go-retryablehttp v0.7.7 h1:C8hUCYzor8PIfXHa4UrZkU4VvK8o9ISHxT2Q8+VepXU=
+dep example.org/shared v1.0.0 h1:synthetic
+dep example.org/versioned v1.0.0 h1:synthetic
+dep example.org/versioned v2.0.0 h1:synthetic
+build -ldflags="-s -w -X 'ariga.io/atlas/cmd/atlas/internal/cmdapi.version=v1.4.0' -X 'ariga.io/atlas/cmd/atlas/internal/cmdapi.buildDate=2026-11-17T17:31:35+07:00'"`
+
 func repoDocument(t *testing.T, name string) string {
 	t.Helper()
 	contents, err := os.ReadFile(filepath.Join("..", "..", "docs", "licensing", name))
@@ -836,7 +849,7 @@ func TestPinnedAtlasBinaryInventoryCI(t *testing.T) {
 		{Name: "synthetic-file-sentinel", VersionInfo: "1.0.0", LicenseInfoInFiles: []string{"NOASSERTION"}},
 		{Name: "synthetic-mixed", VersionInfo: "1.0.0", LicenseConcluded: "NOASSERTION", LicenseDeclared: "MIT", LicenseInfoInFiles: []string{"NONE"}},
 	}
-	spdxMetadata := []byte("go version go1.27.4 linux/amd64\npath ariga.io/atlas\nmod ariga.io/atlas v1.4.0\ndep synthetic-concluded 1.0.0 h1:synthetic\n")
+	spdxMetadata := []byte("atlas-bin: go1.26.10\npath ariga.io/atlas/cmd/atlas\nmod ariga.io/atlas/cmd/atlas v0.0.0-20261117103135-e933d0b70620\ndep synthetic-concluded 1.0.0 h1:synthetic\nbuild -ldflags=\"-X 'ariga.io/atlas/cmd/atlas/internal/cmdapi.version=v1.4.0'\"\n")
 	spdxCrosswalk, err := crosswalkAtlasMetadata(spdxMetadata, spdxFixtures, "v1.4.0")
 	if err != nil {
 		t.Fatalf("SPDX field-state crosswalk failed: %v", err)
@@ -879,7 +892,7 @@ func TestPinnedAtlasBinaryInventoryCI(t *testing.T) {
 		t.Fatalf("missing and sentinel-only SPDX package identities=%v, want %v", gotUnverified, wantUnverified)
 	}
 
-	goMetadata := []byte("go version go1.27.4 linux/amd64\npath ariga.io/atlas\nmod ariga.io/atlas v1.4.0\ndep github.com/hashicorp/hcl/v2 v2.18.1 h1:synthetic\ndep github.com/go-sql-driver/mysql v1.9.3 h1:synthetic\ndep example.org/shared v1.0.0 h1:synthetic\ndep example.org/versioned v1.0.0 h1:synthetic\ndep example.org/versioned v2.0.0 h1:synthetic\n")
+	goMetadata := []byte(atlasGoVersionMFixture)
 	packages := []spdxPackage{
 		{Name: "github.com/hashicorp/hcl/v2", VersionInfo: "v2.18.1", LicenseConcluded: "MPL-2.0"},
 		{Name: "example.org/shared", VersionInfo: "v1.0.0", LicenseDeclared: "MIT"},
@@ -892,7 +905,7 @@ func TestPinnedAtlasBinaryInventoryCI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("synthetic Go metadata/Syft crosswalk failed: %v", err)
 	}
-	if len(crosswalk) != 10 {
+	if len(crosswalk) != 11 {
 		t.Fatalf("crosswalk did not retain the Go/Syft union and four expected MPL modules: got %d rows: %+v", len(crosswalk), crosswalk)
 	}
 	for _, test := range []struct {
@@ -901,6 +914,7 @@ func TestPinnedAtlasBinaryInventoryCI(t *testing.T) {
 		licenseStatus, value, reference, reason string
 	}{
 		{"github.com/hashicorp/hcl/v2", "v2.18.1", true, true, true, EvidenceObserved, "licenseConcluded=MPL-2.0", "Syft SPDX package github.com/hashicorp/hcl/v2@v2.18.1", "raw SPDX values are detector observations, not license approval"},
+		{"ariga.io/atlas", "v0.32.1-0.20250325101103-175b25e1c1b9", true, false, false, EvidenceNotVerified, "", "go version -m / Syft SPDX inventory", "module@version is absent from Syft inventory; license cannot be inferred from Go metadata"},
 		{"github.com/go-sql-driver/mysql", "v1.9.3", true, false, true, EvidenceNotVerified, "", "go version -m / Syft SPDX inventory", "expected MPL-2.0 module; module@version is absent from Syft inventory; license cannot be inferred from Go metadata"},
 		{"example.org/shared", "v1.0.0", true, true, false, EvidenceObserved, "licenseDeclared=MIT", "Syft SPDX package example.org/shared@v1.0.0", "raw SPDX values are detector observations, not license approval"},
 		{"example.org/syft-only", "v3.0.0", false, true, false, EvidenceObserved, "licenseDeclared=Apache-2.0", "Syft SPDX package example.org/syft-only@v3.0.0", "raw SPDX values are detector observations, not license approval"},
@@ -908,8 +922,8 @@ func TestPinnedAtlasBinaryInventoryCI(t *testing.T) {
 		{"example.org/versioned", "v2.0.0", true, true, false, EvidenceObserved, "licenseConcluded=NOASSERTION; licenseDeclared=MIT; licenseInfoInFiles=NONE", "Syft SPDX package example.org/versioned@v2.0.0", "raw SPDX values are detector observations, not license approval"},
 		{"example.org/sentinel-only", "v1.0.0", false, true, false, EvidenceNotVerified, "licenseConcluded=NONE; licenseDeclared=NOASSERTION", "Syft SPDX package example.org/sentinel-only@v1.0.0", "SPDX license fields contain no established value: licenseConcluded=NONE; licenseDeclared=NOASSERTION"},
 		{"example.org/syft-empty", "v1.0.0", false, true, false, EvidenceNotVerified, "", "Syft SPDX package example.org/syft-empty@v1.0.0", "SPDX license fields are missing or empty"},
-		{"github.com/hashicorp/go-cleanhttp", "v0.5.2", false, false, true, EvidenceNotVerified, "", "go version -m / Syft SPDX inventory", "expected MPL-2.0 module; module@version is absent from Syft inventory; license cannot be inferred from Go metadata"},
-		{"github.com/hashicorp/go-retryablehttp", "v0.7.7", false, false, true, EvidenceNotVerified, "", "go version -m / Syft SPDX inventory", "expected MPL-2.0 module; module@version is absent from Syft inventory; license cannot be inferred from Go metadata"},
+		{"github.com/hashicorp/go-cleanhttp", "v0.5.2", true, false, true, EvidenceNotVerified, "", "go version -m / Syft SPDX inventory", "expected MPL-2.0 module; module@version is absent from Syft inventory; license cannot be inferred from Go metadata"},
+		{"github.com/hashicorp/go-retryablehttp", "v0.7.7", true, false, true, EvidenceNotVerified, "", "go version -m / Syft SPDX inventory", "expected MPL-2.0 module; module@version is absent from Syft inventory; license cannot be inferred from Go metadata"},
 	} {
 		row, found := rowFor(crosswalk, test.module, test.version)
 		if !found || row.InGoMetadata != test.inGo || row.InSyft != test.inSyft || row.ExpectedMPL != test.expected ||
@@ -925,9 +939,13 @@ func TestPinnedAtlasBinaryInventoryCI(t *testing.T) {
 	}{
 		{name: "empty metadata", metadata: []byte(" "), version: "v1.4.0"},
 		{name: "missing root module", metadata: []byte("dep example.org/a v1.0.0 h1:sum\n"), version: "v1.4.0"},
-		{name: "wrong Atlas version", metadata: []byte("mod ariga.io/atlas v1.4.0\ndep example.org/a v1.0.0 h1:sum\n"), version: "v1.4.1"},
-		{name: "no dependencies", metadata: []byte("mod ariga.io/atlas v1.4.0\n"), version: "v1.4.0"},
-		{name: "malformed dependency", metadata: []byte("mod ariga.io/atlas v1.4.0\ndep example.org/a\n"), version: "v1.4.0"},
+		{name: "legacy root module format", metadata: []byte(strings.Replace(atlasGoVersionMFixture, "mod ariga.io/atlas/cmd/atlas v0.0.0-20261117103135-e933d0b70620", "mod ariga.io/atlas v1.4.0", 1)), version: "v1.4.0"},
+		{name: "product version mismatch", metadata: []byte(strings.Replace(atlasGoVersionMFixture, "cmdapi.version=v1.4.0", "cmdapi.version=v1.4.1", 1)), version: "v1.4.0"},
+		{name: "pinned product version mismatch", metadata: []byte(atlasGoVersionMFixture), version: "v1.4.1"},
+		{name: "missing product version ldflags", metadata: []byte(strings.Replace(atlasGoVersionMFixture, "\nbuild -ldflags=", "", 1)), version: "v1.4.0"},
+		{name: "duplicate root module", metadata: []byte(atlasGoVersionMFixture + "\n	mod	ariga.io/atlas/cmd/atlas	v0.0.0-20261117103135-e933d0b70620"), version: "v1.4.0"},
+		{name: "no dependencies", metadata: []byte("atlas-bin: go1.26.10\npath ariga.io/atlas/cmd/atlas\nmod ariga.io/atlas/cmd/atlas v0.0.0-20261117103135-e933d0b70620\nbuild -ldflags=\"-X 'ariga.io/atlas/cmd/atlas/internal/cmdapi.version=v1.4.0'\"\n"), version: "v1.4.0"},
+		{name: "malformed dependency", metadata: []byte("atlas-bin: go1.26.10\npath ariga.io/atlas/cmd/atlas\nmod ariga.io/atlas/cmd/atlas v0.0.0-20261117103135-e933d0b70620\ndep example.org/a\nbuild -ldflags=\"-X 'ariga.io/atlas/cmd/atlas/internal/cmdapi.version=v1.4.0'\"\n"), version: "v1.4.0"},
 	} {
 		if got, err := crosswalkAtlasMetadata(test.metadata, nil, test.version); err == nil || len(got) != 0 {
 			t.Errorf("%s: malformed or empty metadata did not fail closed: rows=%+v err=%v", test.name, got, err)

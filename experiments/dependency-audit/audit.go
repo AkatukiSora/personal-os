@@ -754,12 +754,17 @@ func crosswalkAtlasMetadata(goMetadata []byte, packages []spdxPackage, atlasVers
 	if strings.TrimSpace(string(goMetadata)) == "" || atlasVersion == "" {
 		return nil, errors.New("Atlas Go module metadata or version is empty")
 	}
+	const (
+		atlasRootModule         = "ariga.io/atlas/cmd/atlas"
+		atlasProductVersionFlag = "ariga.io/atlas/cmd/atlas/internal/cmdapi.version="
+	)
 	type moduleVersion struct {
 		module  string
 		version string
 	}
 	goModules := make(map[moduleVersion]bool)
-	atlasModuleRecords := 0
+	atlasRootModuleRecords := 0
+	atlasProductVersionRecords := 0
 	for _, line := range strings.Split(string(goMetadata), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
@@ -767,24 +772,32 @@ func crosswalkAtlasMetadata(goMetadata []byte, packages []spdxPackage, atlasVers
 		}
 		switch fields[0] {
 		case "mod":
-			if len(fields) >= 2 && fields[1] == "ariga.io/atlas" {
-				if len(fields) < 3 {
+			if len(fields) >= 2 && fields[1] == atlasRootModule {
+				if len(fields) < 3 || fields[2] == "" {
 					return nil, errors.New("Atlas Go module metadata has an incomplete root module record")
 				}
-				atlasModuleRecords++
-				if fields[2] != atlasVersion {
-					return nil, fmt.Errorf("Atlas Go module metadata version %q does not match %q", fields[2], atlasVersion)
-				}
+				atlasRootModuleRecords++
 			}
 		case "dep":
 			if len(fields) < 3 || fields[1] == "" || fields[2] == "" {
 				return nil, errors.New("Atlas Go module metadata has an incomplete dependency record")
 			}
 			goModules[moduleVersion{module: fields[1], version: fields[2]}] = true
+		case "build":
+			if strings.Contains(line, "-ldflags=") {
+				settingCount := strings.Count(line, atlasProductVersionFlag)
+				atlasProductVersionRecords += settingCount
+				if strings.Count(line, "-X '"+atlasProductVersionFlag+atlasVersion+"'") != settingCount {
+					return nil, fmt.Errorf("Atlas build metadata product version does not match pinned version %q", atlasVersion)
+				}
+			}
 		}
 	}
-	if atlasModuleRecords != 1 {
-		return nil, errors.New("Atlas Go module metadata must contain exactly one ariga.io/atlas root module record")
+	if atlasRootModuleRecords != 1 {
+		return nil, errors.New("Atlas Go module metadata must contain exactly one ariga.io/atlas/cmd/atlas root module record")
+	}
+	if atlasProductVersionRecords != 1 {
+		return nil, errors.New("Atlas Go build metadata must contain exactly one cmdapi.version matching the pinned version")
 	}
 	if len(goModules) == 0 {
 		return nil, errors.New("Atlas Go module metadata contains no dependencies")
