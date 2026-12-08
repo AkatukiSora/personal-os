@@ -48,6 +48,9 @@ jobs:
         with:
           version: v2.15.0
 
+      - name: Install pinned Syft
+        run: bash scripts/ci/install-syft.sh
+
       - name: Run validation dispatcher
         env:
           PERSONAL_OS_TEST_DSN: postgresql://personal_os_ci_runtime:${{ env.PERSONAL_OS_CI_SYNTHETIC_PASSWORD }}@127.0.0.1:5432/personal_os_ci?sslmode=disable

@@ -39,7 +39,7 @@ from evidence import (
 )
 
 
-CONTRACT_SHA256 = "8df0c9f801a70b4a7933b38059d4a42cda26d5ff2e7372e072734e21176a9c2d"
+CONTRACT_SHA256 = "6c2e30e001e0920c7b01265bcdeb67250e3ceb1454adef33a15d665ea91b0dbe"
 MAX_GO_CASES = 10_000
 MAX_GO_PACKAGES = 1_000
 MAX_STRICT_CASES = 100_000
@@ -375,6 +375,8 @@ def validate_workflow(root: Path, pins: dict[str, Any]) -> None:
         "if-no-files-found: error",
         "retention-days: 7",
         "include-hidden-files: true",
+        "- name: Install pinned Syft",
+        "run: bash scripts/ci/install-syft.sh",
     ]
     missing = [fragment for fragment in required if fragment not in text]
     if observed_uses != expected_uses:
@@ -403,7 +405,7 @@ def validate_pins(root: Path) -> dict[str, Any]:
     pins = read_json(root / "scripts/ci/tool-pins.json")
     required_top_keys = {
         "schema_version", "contract_sha256", "verified_artifacts", "go", "atlas",
-        "sqlc", "dbos", "golangci_lint", "postgres", "actions",
+        "sqlc", "dbos", "golangci_lint", "syft", "postgres", "actions",
     }
     if (
         not isinstance(pins, dict)
@@ -425,6 +427,7 @@ def validate_pins(root: Path) -> dict[str, Any]:
         "sqlc": {"version", "url", "archive_sha256", "binary_sha256", "license", "owner"},
         "dbos": {"module", "version", "source_commit", "module_sum", "go_mod_sum", "zip_sha256", "license", "owner"},
         "golangci_lint": {"version", "url", "archive_sha256", "license", "owner"},
+        "syft": {"version", "url", "archive_sha256", "binary_sha256", "license", "owner"},
         "postgres": {"image", "index_digest", "linux_amd64_digest", "config_digest", "server_version_num", "license", "owner"},
         "actions": {"checkout", "setup_go", "golangci_lint", "upload_artifact"},
     }
@@ -452,6 +455,7 @@ def validate_pins(root: Path) -> dict[str, Any]:
         ("sqlc-linux-amd64-archive", "https://github.com/sqlc-dev/sqlc/releases/download/v1.31.1/sqlc_1.31.1_linux_amd64.tar.gz", "497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354"),
         ("dbos-go-module-zip", "https://proxy.golang.org/github.com/dbos-inc/dbos-transact-golang/@v/v1.10.0.zip", "89cc78f0996e23d9f60c35ab97478d2e618d35c6a3c573c59c828445b360dd7a"),
         ("golangci-lint-linux-amd64-archive", "https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-linux-amd64.tar.gz", "9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea"),
+        ("syft-linux-amd64-archive", "https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz", "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b"),
         ("postgres-18.7-bookworm-oci-index", "docker.io/library/postgres:18.7-bookworm", "e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35"),
     ]
     if not isinstance(artifacts, list) or len(artifacts) != len(expected_artifacts):
@@ -515,6 +519,14 @@ def validate_pins(root: Path) -> dict[str, Any]:
             "license": "GPL-3.0-only (standalone CI development executable; not linked or redistributed in Core)",
             "owner": "C-platform",
         },
+        "syft": {
+            "version": "v1.57.2",
+            "url": "https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz",
+            "archive_sha256": "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b",
+            "binary_sha256": "17cc40c1e40dbfdeb8c84b6d9928909bceb793f22e8a8023ef408625f1d96ec5",
+            "license": "Apache-2.0",
+            "owner": "C-platform",
+        },
         "postgres": {
             "image": "docker.io/library/postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35",
             "index_digest": "sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35",
@@ -548,6 +560,7 @@ def validate_pins(root: Path) -> dict[str, Any]:
         "sqlc": {key: pins["sqlc"][key] for key in section_keys["sqlc"]},
         "dbos": {key: pins["dbos"][key] for key in section_keys["dbos"]},
         "golangci_lint": {key: pins["golangci_lint"][key] for key in section_keys["golangci_lint"]},
+        "syft": {key: pins["syft"][key] for key in section_keys["syft"]},
         "postgres": {key: pins["postgres"][key] for key in section_keys["postgres"]},
         "actions": {key: pins["actions"][key] for key in section_keys["actions"]},
     }

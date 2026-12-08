@@ -4,12 +4,14 @@
 from collections.abc import Callable
 from pathlib import Path
 import hashlib
+import io
 import json
 import os
 import runpy
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -27,7 +29,7 @@ def prepare_fixture_root(fixture_root: Path, cases: list[dict] | None) -> Path:
     scripts = fixture_root / "scripts/ci"
     scripts.mkdir(parents=True)
     shutil.copytree(ROOT / ".github/workflows", fixture_root / ".github/workflows")
-    for name in ("check.sh", "dispatcher.py", "evidence.py", "tool-pins.json", "with-postgres-dsn.py"):
+    for name in ("check.sh", "dispatcher.py", "evidence.py", "install-syft.sh", "tool-pins.json", "with-postgres-dsn.py"):
         shutil.copy(ROOT / "scripts/ci" / name, scripts / name)
     (fixture_root / "go.mod").write_text(
         "module fixture/root\n\ngo 1.27.4\n", encoding="utf-8"
@@ -1561,6 +1563,133 @@ func TestSkipped(t *testing.T) { t.Skip("synthetic skip") }
         self.assertEqual(result.returncode, 69, result.stdout + result.stderr)
         self.assertEqual(result.stderr.strip(), "E_PIN_UNAVAILABLE")
 
+    def test_workflow_requires_the_pinned_syft_installer(self) -> None:
+        # Why: the CI job must expose the verified tool before running the dispatcher.
+        # Risk: a missing setup step leaves DA-008 unverified while the job continues.
+        # Contract: ci-v1/workflow-pins.
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            shutil.copytree(ROOT / "scripts/ci", fixture / "scripts/ci")
+            shutil.copytree(ROOT / ".github/workflows", fixture / ".github/workflows")
+            workflow = fixture / ".github/workflows/go.yaml"
+            content = workflow.read_text(encoding="utf-8")
+            content = content.replace(
+                "      - name: Install pinned Syft\n        run: bash scripts/ci/install-syft.sh\n",
+                "",
+            )
+            workflow.write_text(content, encoding="utf-8")
+            result = subprocess.run(
+                ["bash", str(fixture / "scripts/ci/check.sh"), "unit"],
+                cwd=fixture,
+                env=os.environ.copy(),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(result.returncode, 69, result.stdout + result.stderr)
+        self.assertEqual(result.stderr.strip(), "E_PIN_UNAVAILABLE")
+
+    def test_syft_installer_verifies_both_hashes_before_exposing_the_binary(self) -> None:
+        # Why: only the reviewed Syft archive and executable may enter the CI PATH.
+        # Risk: an unverified download could execute during dependency inspection.
+        # Contract: ci-v1/tool-pin; archive and executable hashes must match.
+        with tempfile.TemporaryDirectory() as directory:
+            temporary = Path(directory)
+            fixture_root = temporary / "repo"
+            fake_go = prepare_fixture_root(fixture_root, None)
+            fake_bin = fake_go.parent
+            binary = b"#!/bin/sh\nprintf executed > \"$CI_SYFT_EXECUTED\"\n"
+            license_text = b"Apache License\nVersion 2.0\n"
+            archive_path = temporary / "syft.tar.gz"
+            with tarfile.open(archive_path, "w:gz") as archive:
+                for name, content, mode in (
+                    ("syft", binary, 0o755),
+                    ("LICENSE", license_text, 0o644),
+                ):
+                    member = tarfile.TarInfo(name)
+                    member.size = len(content)
+                    member.mode = mode
+                    archive.addfile(member, io.BytesIO(content))
+
+            pins_path = fixture_root / "scripts/ci/tool-pins.json"
+            pins = json.loads(pins_path.read_text(encoding="utf-8"))
+            pins["syft"]["archive_sha256"] = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+            pins["syft"]["binary_sha256"] = hashlib.sha256(binary).hexdigest()
+            pins_path.write_text(json.dumps(pins), encoding="utf-8")
+
+            curl = fake_bin / "curl"
+            curl.write_text(
+                "#!/usr/bin/env python3\n"
+                "import os, shutil, sys\n"
+                "shutil.copyfile(os.environ['CI_FAKE_SYFT_ARCHIVE'], sys.argv[sys.argv.index('--output') + 1])\n",
+                encoding="utf-8",
+            )
+            curl.chmod(0o755)
+            env = os.environ.copy()
+            env["PATH"] = str(fake_bin) + os.pathsep + env["PATH"]
+            env["CI_FAKE_SYFT_ARCHIVE"] = str(archive_path)
+            env["CI_SYFT_EXECUTED"] = str(temporary / "syft-executed")
+            env["RUNNER_TEMP"] = str(temporary / "runner-temp")
+            Path(env["RUNNER_TEMP"]).mkdir()
+            env["GITHUB_PATH"] = str(temporary / "github-path")
+            Path(env["GITHUB_PATH"]).write_text("", encoding="utf-8")
+            installer = fixture_root / "scripts/ci/install-syft.sh"
+
+            installed = subprocess.run(
+                ["bash", str(installer)],
+                cwd=fixture_root,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            install_dir = Path(env["RUNNER_TEMP"]) / "syft-v1.57.2"
+            self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+            self.assertEqual((install_dir / "syft").read_bytes(), binary)
+            self.assertEqual((install_dir / "LICENSE").read_bytes(), license_text)
+            self.assertEqual(Path(env["GITHUB_PATH"]).read_text().strip(), str(install_dir))
+            self.assertFalse(Path(env["CI_SYFT_EXECUTED"]).exists())
+
+            pins["syft"]["binary_sha256"] = "0" * 64
+            pins_path.write_text(json.dumps(pins), encoding="utf-8")
+            env["RUNNER_TEMP"] = str(temporary / "runner-temp-bad-binary")
+            Path(env["RUNNER_TEMP"]).mkdir()
+            env["GITHUB_PATH"] = str(temporary / "github-path-bad-binary")
+            Path(env["GITHUB_PATH"]).write_text("", encoding="utf-8")
+            rejected = subprocess.run(
+                ["bash", str(installer)],
+                cwd=fixture_root,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(rejected.returncode, 69, rejected.stdout + rejected.stderr)
+            self.assertEqual(rejected.stderr.strip(), "E_SYFT_BINARY_HASH")
+            self.assertEqual(Path(env["GITHUB_PATH"]).read_text(), "")
+            self.assertFalse((Path(env["RUNNER_TEMP"]) / "syft-v1.57.2" / "syft").exists())
+            self.assertFalse(Path(env["CI_SYFT_EXECUTED"]).exists())
+
+            pins["syft"]["archive_sha256"] = "0" * 64
+            pins["syft"]["binary_sha256"] = hashlib.sha256(binary).hexdigest()
+            pins_path.write_text(json.dumps(pins), encoding="utf-8")
+            env["RUNNER_TEMP"] = str(temporary / "runner-temp-bad-archive")
+            Path(env["RUNNER_TEMP"]).mkdir()
+            env["GITHUB_PATH"] = str(temporary / "github-path-bad-archive")
+            Path(env["GITHUB_PATH"]).write_text("", encoding="utf-8")
+            rejected = subprocess.run(
+                ["bash", str(installer)],
+                cwd=fixture_root,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(rejected.returncode, 69, rejected.stdout + rejected.stderr)
+            self.assertEqual(rejected.stderr.strip(), "E_SYFT_ARCHIVE_HASH")
+            self.assertEqual(Path(env["GITHUB_PATH"]).read_text(), "")
+            self.assertFalse(Path(env["CI_SYFT_EXECUTED"]).exists())
+
     def test_pin_manifest_exact_keys(self) -> None:
         # Why: pin input is a boundary and must not accept extension fields or malformed leaves.
         # Risk: unreviewed pin changes could alter tools or public inventory evidence.
@@ -1570,7 +1699,7 @@ func TestSkipped(t *testing.T) { t.Skip("synthetic skip") }
         cases: list[tuple[str, Callable[[dict[str, Any]], None], int]] = []
         cases.append(("top_unknown", lambda pins: pins.update({"unknown": "sentinel"}), 65))
         cases.append(("artifact_unknown", lambda pins: pins["verified_artifacts"][0].update({"unknown": "sentinel"}), 65))
-        for section in ("go", "atlas", "sqlc", "dbos", "golangci_lint", "postgres", "actions"):
+        for section in ("go", "atlas", "sqlc", "dbos", "golangci_lint", "syft", "postgres", "actions"):
             cases.append((f"{section}_unknown", lambda pins, key=section: pins[key].update({"unknown": "sentinel"}), 65))
         cases.extend(
             [
@@ -1579,6 +1708,10 @@ func TestSkipped(t *testing.T) { t.Skip("synthetic skip") }
                 ("leaf_type", lambda pins: pins["go"].update({"version": 127}), 65),
                 ("artifact_type", lambda pins: pins["verified_artifacts"][0].update({"sha256": 127}), 65),
                 ("malformed_hash", lambda pins: pins["go"].update({"binary_sha256": "not-a-digest"}), 65),
+                ("malformed_syft_hash", lambda pins: pins["syft"].update({"binary_sha256": "not-a-digest"}), 65),
+                ("syft_archive_hash_drift", lambda pins: pins["syft"].update({"archive_sha256": "0" * 64}), 69),
+                ("syft_binary_hash_drift", lambda pins: pins["syft"].update({"binary_sha256": "0" * 64}), 69),
+                ("syft_version_drift", lambda pins: pins["syft"].update({"version": "v1.57.3"}), 69),
                 ("known_pin_drift", lambda pins: pins["go"].update({"version": "1.27.5"}), 69),
             ]
         )
@@ -1727,30 +1860,68 @@ func TestSkipped(t *testing.T) { t.Skip("synthetic skip") }
         self.assertEqual(result.returncode, 69, result.stdout + result.stderr)
         self.assertEqual(result.stderr.strip(), "E_PIN_UNAVAILABLE")
 
-    def test_superseded_contract_digest_is_rejected_before_running_unit(self) -> None:
-        # Why: the dispatcher must accept only the currently adopted contract identity.
-        # Risk: a superseded contract could silently remain authoritative in CI.
-        # Contract: D-env rev3 exact target.
-        with tempfile.TemporaryDirectory() as directory:
-            fixture = Path(directory)
-            shutil.copytree(ROOT / "scripts/ci", fixture / "scripts/ci")
-            shutil.copytree(ROOT / ".github/workflows", fixture / ".github/workflows")
-            pins_path = fixture / "scripts/ci/tool-pins.json"
-            pins = json.loads(pins_path.read_text(encoding="utf-8"))
-            pins["contract_sha256"] = (
-                "49a2de9a2f4bc976026c6ceea40deb9bd7b6b8d692704ed09bac18752c78907d"
-            )
-            pins_path.write_text(json.dumps(pins), encoding="utf-8")
-            result = subprocess.run(
-                ["bash", str(fixture / "scripts/ci/check.sh"), "unit"],
-                cwd=fixture,
-                env=os.environ.copy(),
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        self.assertEqual(result.returncode, 69, result.stdout + result.stderr)
-        self.assertEqual(result.stderr.strip(), "E_PIN_UNAVAILABLE")
+    def test_superseded_contract_digests_are_rejected_before_running_unit(self) -> None:
+        # Why: only the currently adopted contract identity may authorize a pin manifest.
+        # Risk: a superseded identity could silently authorize expanded CI pins.
+        # Contract: ci-v1 rev4 exact digest; old identities must not invoke Go or Syft.
+        for revision, digest in (
+            ("rev3", "8df0c9f801a70b4a7933b38059d4a42cda26d5ff2e7372e072734e21176a9c2d"),
+            ("rev2", "49a2de9a2f4bc976026c6ceea40deb9bd7b6b8d692704ed09bac18752c78907d"),
+        ):
+            with self.subTest(revision=revision):
+                with tempfile.TemporaryDirectory() as directory:
+                    fixture = Path(directory)
+                    shutil.copytree(ROOT / "scripts/ci", fixture / "scripts/ci")
+                    shutil.copytree(ROOT / ".github/workflows", fixture / ".github/workflows")
+                    pins_path = fixture / "scripts/ci/tool-pins.json"
+                    pins = json.loads(pins_path.read_text(encoding="utf-8"))
+                    pins["contract_sha256"] = digest
+                    pins_path.write_text(json.dumps(pins), encoding="utf-8")
+                    sentinel_dir = fixture / "sentinel-bin"
+                    sentinel_dir.mkdir()
+                    go_sentinel = sentinel_dir / "go"
+                    go_sentinel.write_text(
+                        "#!/bin/sh\n"
+                        "if [ -n \"${CI_FAKE_GO_LOG:-}\" ]; then printf '%s\\n' \"$*\" >> \"$CI_FAKE_GO_LOG\"; fi\n",
+                        encoding="utf-8",
+                    )
+                    go_sentinel.chmod(0o755)
+                    syft_sentinel = sentinel_dir / "syft"
+                    syft_sentinel.write_text(
+                        "#!/usr/bin/env bash\n: > \"$CI_SYFT_SENTINEL\"\n",
+                        encoding="utf-8",
+                    )
+                    syft_sentinel.chmod(0o755)
+                    env = os.environ.copy()
+                    env["PATH"] = os.pathsep.join(
+                        (
+                            str(sentinel_dir),
+                            "/opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin",
+                            env.get("PATH", ""),
+                        )
+                    )
+                    go_log = fixture / "go-executed"
+                    env["CI_FAKE_GO_LOG"] = str(go_log)
+                    env["CI_SYFT_SENTINEL"] = str(fixture / "syft-executed")
+                    result = subprocess.run(
+                        ["bash", str(fixture / "scripts/ci/check.sh"), "unit"],
+                        cwd=fixture,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertTrue(not go_log.exists() or go_log.stat().st_size == 0)
+                    evidence = fixture / ".ci-evidence/unit"
+                    summary = json.loads((evidence / "summary.json").read_text(encoding="utf-8"))
+                    self.assertFalse((evidence / "tool-inventory.json").exists())
+                    self.assertFalse((evidence / "cases-manifest.json").exists())
+                    self.assertFalse(Path(env["CI_SYFT_SENTINEL"]).exists())
+                    self.assertEqual(result.returncode, 69, result.stdout + result.stderr)
+                    self.assertEqual(result.stderr.strip(), "E_PIN_UNAVAILABLE")
+                    self.assertEqual(summary["status"], "fail")
+                    self.assertEqual(summary["exit_code"], 69)
+                    self.assertEqual(summary["observed_pass_cases"], 0)
 
     def test_unapproved_tool_version_is_rejected_before_running_unit(self) -> None:
         # Why: a declared tool version must remain bound to the adopted pin set.
@@ -1846,7 +2017,7 @@ func TestSkipped(t *testing.T) { t.Skip("synthetic skip") }
                 "runner_image_version", "runner_uname",
             })
             self.assertEqual(len(inventory["tools"]), 5)
-            self.assertEqual(len(inventory["verified_artifacts"]), 8)
+            self.assertEqual(len(inventory["verified_artifacts"]), 9)
             self.assertTrue(all(set(row) == {
                 "name", "version", "download_url", "sha256", "license", "owner", "observed_version",
             } for row in inventory["tools"]))
@@ -2226,7 +2397,7 @@ func TestSkipped(t *testing.T) { t.Skip("synthetic skip") }
                     })
                     self.assertEqual(inventory["schema_version"], 1)
                     self.assertEqual(len(inventory["tools"]), 5)
-                    self.assertEqual(len(inventory["verified_artifacts"]), 8)
+                    self.assertEqual(len(inventory["verified_artifacts"]), 9)
                     for tool in inventory["tools"]:
                         self.assertEqual(set(tool), {"name", "version", "download_url", "sha256", "license", "owner", "observed_version"})
                         self.assertTrue(all(isinstance(value, str) for value in tool.values()))
