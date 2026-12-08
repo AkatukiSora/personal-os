@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "suite": "poc:dependency-audit",
+  "cases": [
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/dependency-audit",
+      "test": "TestPolicyTableBlocksUnapprovedDependencies",
+      "why": "方針表にない許可や他用途の例外が監査へ混入することを防ぐ。",
+      "risk": "未知・非互換・個別確認中の依存を許可済みと誤表示する。",
+      "contract": "POC-012; DA-001; docs/licensing/dependency-policy.md の分類・個別の判断"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/dependency-audit",
+      "test": "TestUnresolvedLicenseEvidenceNeverGrantsPermission",
+      "why": "検出器の不明値や失敗をライセンス確認の成功へ変換しない。",
+      "risk": "NOASSERTION、欠測、解析不能を空の問題一覧として通過させる。",
+      "contract": "POC-012; DA-002; 不明・未承認のライセンスは CI を失敗させる"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/dependency-audit",
+      "test": "TestRapidExceptionRequiresTestOnlyReachability",
+      "why": "Rapid のテスト限定例外を実際の到達可能性で制限する。",
+      "risk": "test と表示した依存が推移的に製品バイナリへ混入する。",
+      "contract": "POC-012; DA-003; docs/licensing/exceptions.md Rapid テストのみ"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/dependency-audit",
+      "test": "TestDetectorComparisonPreservesScopeAndDisagreements",
+      "why": "検出範囲の違いと同一対象の矛盾を区別し、元の観測を保持する。",
+      "risk": "後勝ちや多数決で矛盾を消し、package match を到達可能性の判断と混同する。",
+      "contract": "POC-012; DA-004; 検出器比較と未検証事項の分離"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/dependency-audit",
+      "test": "TestVersionedEvidenceCannotHideIncompleteCoverage",
+      "why": "版別・配布範囲別の欠測を全体の監査完了として隠さない。",
+      "risk": "別版・別配布物の証拠を流用し、表示義務・脆弱性・保守性の未確認を落とす。",
+      "contract": "POC-012; DA-005; Issue #16 版と配布範囲ごとの記録"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/dependency-audit",
+      "test": "TestAtlasExceptionIsExplicitAndScopeBound",
+      "why": "Atlas の未承認と合成の承認済み入力を分離し、承認の範囲外へ伝播させない。",
+      "risk": "Rapid の例外や Community 表記だけで Atlas の全推移依存を許可する。",
+      "contract": "POC-012; DA-006; Atlas MPL 例外案は未承認"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/dependency-audit",
+      "test": "TestArtifactVerificationStopsOnMismatchOrAcquisitionFailure",
+      "why": "取得失敗・digest 不一致・壊れた検出出力を検証済み artifact と扱わない。",
+      "risk": "pin された版と異なるバイナリや失敗した scan を監査証拠に採用する。",
+      "contract": "POC-012; DA-007; 実バイナリの由来と取得・検出の失敗境界"
+    },
+    {
+      "package": "github.com/AkatukiSora/personal-os/experiments/dependency-audit",
+      "test": "TestPinnedAtlasBinaryInventoryCI",
+      "why": "合成ケースだけでは証明できない実バイナリと検出器の接続を CI で観測する。",
+      "risk": "source の license 表記や pin だけを実バイナリ全体の確認済み状態へ置き換える。",
+      "contract": "POC-012; DA-008; ci_only 実バイナリ観測、採用承認とは別"
+    }
+  ]
+}
