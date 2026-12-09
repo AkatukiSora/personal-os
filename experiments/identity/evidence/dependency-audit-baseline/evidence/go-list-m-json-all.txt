@@ -1,0 +1,80 @@
+{
+	"Path": "github.com/AkatukiSora/personal-os/experiments/identity",
+	"Main": true,
+	"Dir": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+	"GoMod": "/opt/data/worktrees/personal-os-identity/experiments/identity/go.mod",
+	"GoVersion": "1.27.4"
+}
+{
+	"Path": "cloud.google.com/go/compute/metadata",
+	"Version": "v0.3.0",
+	"Time": "2024-04-15T20:50:16Z",
+	"Indirect": true,
+	"Dir": "/opt/data/home/go/pkg/mod/cloud.google.com/go/compute/metadata@v0.3.0",
+	"GoMod": "/opt/data/home/go/pkg/mod/cache/download/cloud.google.com/go/compute/metadata/@v/v0.3.0.mod",
+	"GoVersion": "1.19",
+	"Sum": "h1:Tz+eQXMEqDIKRsmY3cHTL6FVaynIjX2QxYC4trgAKZc=",
+	"GoModSum": "h1:zFmK7XCadkQkj6TtorcaGlCW1hT1fIilQDwofLpJ20k="
+}
+{
+	"Path": "github.com/alexedwards/scs/v2",
+	"Version": "v2.9.0",
+	"Time": "2025-04-17T08:29:27Z",
+	"Dir": "/opt/data/home/go/pkg/mod/github.com/alexedwards/scs/v2@v2.9.0",
+	"GoMod": "/opt/data/home/go/pkg/mod/cache/download/github.com/alexedwards/scs/v2/@v/v2.9.0.mod",
+	"GoVersion": "1.12",
+	"Sum": "h1:xa05mVpwTBm1iLeTMNFfAWpKUm4fXAW7CeAViqBVS90=",
+	"GoModSum": "h1:ToaROZxyKukJKT/xLcVQAChi5k6+Pn1Gvmdl7h3RRj8="
+}
+{
+	"Path": "github.com/coreos/go-oidc/v3",
+	"Version": "v3.22.0",
+	"Time": "2026-12-03T17:42:48Z",
+	"Dir": "/opt/data/home/go/pkg/mod/github.com/coreos/go-oidc/v3@v3.22.0",
+	"GoMod": "/opt/data/home/go/pkg/mod/cache/download/github.com/coreos/go-oidc/v3/@v/v3.22.0.mod",
+	"GoVersion": "1.25.0",
+	"Sum": "h1:y8M77qLxyngarwgF2GyM8BNksxlcvofh5o/47cZNA+s=",
+	"GoModSum": "h1:hXahH/nlbP1Mi2E5FvVsIQVa6ZM2UlLSDizduhbtoDw="
+}
+{
+	"Path": "github.com/go-jose/go-jose/v4",
+	"Version": "v4.1.8",
+	"Time": "2026-11-02T17:56:45Z",
+	"Indirect": true,
+	"Dir": "/opt/data/home/go/pkg/mod/github.com/go-jose/go-jose/v4@v4.1.8",
+	"GoMod": "/opt/data/home/go/pkg/mod/cache/download/github.com/go-jose/go-jose/v4/@v/v4.1.8.mod",
+	"GoVersion": "1.24.0",
+	"Sum": "h1:k38WifTutpGuqt6Imq9xW1OgCvnWFri0Nz7FnfiACM8=",
+	"GoModSum": "h1:x4oUasVrzR7071A4TnHLGSPpNOm2a21K9Kf04k1rs08="
+}
+{
+	"Path": "github.com/gorilla/csrf",
+	"Version": "v1.7.3",
+	"Time": "2025-01-23T20:14:50Z",
+	"Dir": "/opt/data/home/go/pkg/mod/github.com/gorilla/csrf@v1.7.3",
+	"GoMod": "/opt/data/home/go/pkg/mod/cache/download/github.com/gorilla/csrf/@v/v1.7.3.mod",
+	"GoVersion": "1.20",
+	"Sum": "h1:BHWt6FTLZAb2HtWT5KDBf6qgpZzvtbp9QWDRKZMXJC0=",
+	"GoModSum": "h1:F1Fj3KG23WYHE6gozCmBAezKookxbIvUJT+121wTuLk="
+}
+{
+	"Path": "github.com/gorilla/securecookie",
+	"Version": "v1.1.2",
+	"Time": "2023-10-18T11:18:40Z",
+	"Indirect": true,
+	"Dir": "/opt/data/home/go/pkg/mod/github.com/gorilla/securecookie@v1.1.2",
+	"GoMod": "/opt/data/home/go/pkg/mod/cache/download/github.com/gorilla/securecookie/@v/v1.1.2.mod",
+	"GoVersion": "1.20",
+	"Sum": "h1:YCIWL56dvtr73r6715mJs5ZvhtnY73hBvEF8kXD8ePA=",
+	"GoModSum": "h1:NfCASbcHqRSY+3a8tlWJwsQap2VX5pwzwo4h3eOamfo="
+}
+{
+	"Path": "golang.org/x/oauth2",
+	"Version": "v0.38.0",
+	"Time": "2026-11-06T19:56:45Z",
+	"Dir": "/opt/data/home/go/pkg/mod/golang.org/x/oauth2@v0.38.0",
+	"GoMod": "/opt/data/home/go/pkg/mod/cache/download/golang.org/x/oauth2/@v/v0.38.0.mod",
+	"GoVersion": "1.26.0",
+	"Sum": "h1:uW7XQbcu1eoiQS7uMJvLOjPMl04bTbmY1VeRPxvbspI=",
+	"GoModSum": "h1:IxwZNxUULJmpBFf9K/9NTMSIfZZuvuTy1gGxhigP/58="
+}

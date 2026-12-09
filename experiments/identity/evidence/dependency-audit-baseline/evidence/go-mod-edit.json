@@ -1,0 +1,24 @@
+{
+	"Module": {
+		"Path": "github.com/AkatukiSora/personal-os/experiments/identity"
+	},
+	"Go": "1.27.4",
+	"Require": [
+		{
+			"Path": "github.com/alexedwards/scs/v2",
+			"Version": "v2.9.0"
+		},
+		{
+			"Path": "github.com/coreos/go-oidc/v3",
+			"Version": "v3.22.0"
+		},
+		{
+			"Path": "github.com/gorilla/csrf",
+			"Version": "v1.7.3"
+		},
+		{
+			"Path": "golang.org/x/oauth2",
+			"Version": "v0.38.0"
+		}
+	]
+}

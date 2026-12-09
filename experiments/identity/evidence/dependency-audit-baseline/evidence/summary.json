@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "baseline": {
+    "commit": "595bbf950b5198687b52d57397d17ef6556cf0c7520d0ba57ff100be643e31a8",
+    "worktree": "/opt/data/worktrees/personal-os-identity",
+    "worktree_status": "tracked diff empty; all untracked paths are within experiments/identity"
+  },
+  "authoritative_inputs": {
+    "adoption_md_sha256": "e9a43ac507acc2ee290f8e5bfa69a13dc089ca12bda8c67e7fa5efd77821fec9",
+    "implementation_input_sha256": "ab93774e49e0317f449ca71f13aea2b70a2bce325ee88563ed805f0fd72266b1",
+    "contract_json_sha256": "ba7a6baa851aa01b1dd722474d3162bbc6a85b8fe9749daccaa8f48a1f91b3f8"
+  },
+  "module": {
+    "path": "github.com/AkatukiSora/personal-os/experiments/identity",
+    "go_mod_sha256": "03921d07fa51e15cbcd1a668f3b1c1fe09d033014b19e4d3b16bd715afa601a6",
+    "go_sum_sha256": "afeaa3e5b7a9c318db0731348659364cca5da033ff00b7b6551bebf24848f50f",
+    "external_module_count": 7,
+    "direct_count": 4,
+    "indirect_count": 3,
+    "inventory_sha256": "ecbed1051eeb974c645eac1d5ecbbbec68456cdee8af90b2b1b3e944fadfa6ee"
+  },
+  "audit": {
+    "audit_md_sha256": "d26d9f37d39f981904c6514f985fa2fb47c7498228b44e9d7b8a3bb3fdfb4cb5",
+    "commands_json_sha256": "e5962e24e175823533e5afb900586c0e0542575754f9b6502354bec084443d41",
+    "license_manifest_sha256": "021a3a4eee1aed431552ed7d6078fd7f62745d6cdeb07664e7f331aa9cbceeef",
+    "license_and_notice_file_count": 9,
+    "unknown_or_unapproved_license_count": 0,
+    "evidence_files_manifest": "evidence/SHA256SUMS"
+  },
+  "go_toolchain": {
+    "version": "go1.27.4 linux/amd64",
+    "binary_sha256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+    "GOTOOLCHAIN": "local",
+    "GOWORK": "off"
+  },
+  "verification": {
+    "go_mod_verify": "passed",
+    "selected_module_inventory_vs_audit": "passed",
+    "fixed_direct_dependencies_and_go_directive": "passed",
+    "saved_license_notice_bytes_hash_check": "passed, 9/9",
+    "full_evidence_manifest": "passed, 36/36 entries",
+    "markdownlint": "not run; markdownlint-cli2 unavailable, no tool added",
+    "build_tests_vet_hosted_ci_authentication_implementation": "not run / not released"
+  }
+}

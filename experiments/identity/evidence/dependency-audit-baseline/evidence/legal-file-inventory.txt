@@ -1,0 +1,9 @@
+/opt/data/home/go/pkg/mod/cloud.google.com/go/compute/metadata@v0.3.0/LICENSE
+/opt/data/home/go/pkg/mod/github.com/alexedwards/scs/v2@v2.9.0/LICENSE
+/opt/data/home/go/pkg/mod/github.com/coreos/go-oidc/v3@v3.22.0/LICENSE
+/opt/data/home/go/pkg/mod/github.com/coreos/go-oidc/v3@v3.22.0/NOTICE
+/opt/data/home/go/pkg/mod/github.com/go-jose/go-jose/v4@v4.1.8/LICENSE
+/opt/data/home/go/pkg/mod/github.com/go-jose/go-jose/v4@v4.1.8/json/LICENSE
+/opt/data/home/go/pkg/mod/github.com/gorilla/csrf@v1.7.3/LICENSE
+/opt/data/home/go/pkg/mod/github.com/gorilla/securecookie@v1.1.2/LICENSE
+/opt/data/home/go/pkg/mod/golang.org/x/oauth2@v0.38.0/LICENSE

@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "generated_at_utc": "2026-12-09T09:33:03Z",
+  "task": "t_d160f988",
+  "baseline": "595bbf950b5198687b52d57397d17ef6556cf0c7520d0ba57ff100be643e31a8",
+  "adopted_spec": {
+    "path": "/opt/data/work/personal-os-notes/wave1/A-identity-import-closure/adoption.md#APP6実装カード用完成仕様",
+    "adoption_json_sha256": "cc14d4e7ff22fbd65c3a75ce207fde6147ecef3608deedd2ed3a8d9c7b5e9c9f"
+  },
+  "scope": {
+    "owned_path": "experiments/identity/**",
+    "immutable_snapshot": "experiments/identity/evidence/dependency-audit-baseline/**",
+    "commit_pr_ci_deploy": "not performed"
+  },
+  "toolchain": {
+    "path": "/opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin/go",
+    "version": "go1.27.4 linux/amd64",
+    "sha256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+    "environment": {
+      "GOTOOLCHAIN": "local",
+      "GOWORK": "off",
+      "GOPROXY": "off",
+      "GOSUMDB": "sum.golang.org",
+      "GOVCS": "*:off",
+      "GOPRIVATE": "",
+      "GONOPROXY": "",
+      "GONOSUMDB": "",
+      "GOINSECURE": "",
+      "GOMODCACHE": "/opt/data/cache/scratch/identity-app6-module-cache"
+    }
+  },
+  "digests": {
+    "source_manifest": {"path": "evidence/app6/source-manifest.sha256", "sha256": "81d38abae726a15ba60d46a8b7287e6c94e34e76a96ccb23576504872807cc7b"},
+    "go_mod": "fab1354238ad6137c3a1f68fb907163e0daf28b9af00962dc056c6e7b8c42765",
+    "go_sum": "65f8ccd7847da7d196bf2bd297440ebbf62826340861024899d068010ccd3504",
+    "audit_snapshot_manifest": {"path": "evidence/dependency-audit-baseline/evidence/SHA256SUMS", "sha256": "e7950236d248665c6500ad3857f994e31752a00181564fd0484dfece203b00db", "payload_files": 36, "all_verified": true},
+    "app6_license_manifest": {"path": "evidence/app6/licenses/SHA256SUMS", "sha256": "304e9e922fd9f62d462b22bd31efcbd7940938a681cbf8dd22bdcba4a45fdc34", "payload_files": 10, "all_verified": true},
+    "cases_json": "6694ccb6016d993513f5bb0cf36d4fc2e5fe76ad56d4c2dcd40b4b3cb7a6c14b",
+    "readme": "df8c74eac930cb461923ec18ffcf9d01b1fe7a41f26c854df7e4b9392995960b",
+    "mutation_results": {"path": "evidence/app6/mutation-results.json", "sha256": "4ed909ae4b9b79b3a183248f6158613ed1db88ef6a6ca2d6dc2d87dc2a15e548", "prior_review_mutations_detected": 11, "rework_mutations_detected": 8},
+    "review_findings": {"path": "evidence/app6/review-findings.json", "sha256": "4668077fb897078a3fb87eff30207aa0e45ab71803cc9aa2c7fdd54ce05de573"},
+    "working_tree_manifest": {"path": "evidence/app6/working-tree-manifest.sha256", "payload_files": 58, "all_verified": true}
+  },
+  "resolved_modules": [
+    "cloud.google.com/go/compute/metadata@v0.3.0",
+    "github.com/alexedwards/scs/v2@v2.9.0",
+    "github.com/coreos/go-oidc/v3@v3.22.0",
+    "github.com/go-jose/go-jose/v4@v4.1.8",
+    "github.com/google/gofuzz@v1.2.0",
+    "github.com/gorilla/csrf@v1.7.3",
+    "github.com/gorilla/securecookie@v1.1.2",
+    "golang.org/x/oauth2@v0.38.0"
+  ],
+  "commands": [
+    {"command": "date -u +%Y-%m-%dT%H:%M:%SZ && sha256sum /opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin/go && /opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin/go version", "cwd": "/opt/data/worktrees/personal-os-identity-app6", "exit_code": 0, "result": "2026-12-09T08:54:12Z; Go binary SHA256 de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050; go1.27.4 linux/amd64."},
+    {"command": "gofmt -s -l .", "cwd": "/opt/data/worktrees/personal-os-identity-app6/experiments/identity", "exit_code": 0, "stdout": "empty"},
+    {"command": "go mod tidy -diff", "cwd": "/opt/data/worktrees/personal-os-identity-app6/experiments/identity", "exit_code": 0, "stdout": "empty"},
+    {"command": "go mod verify", "cwd": "/opt/data/worktrees/personal-os-identity-app6/experiments/identity", "exit_code": 0, "stdout": "all modules verified"},
+    {"command": "go list -m -json all", "cwd": "/opt/data/worktrees/personal-os-identity-app6/experiments/identity", "exit_code": 0, "resolved_modules": 8},
+    {"command": "go mod graph", "cwd": "/opt/data/worktrees/personal-os-identity-app6/experiments/identity", "exit_code": 0},
+    {"command": "go list -deps -test -f '{{.ImportPath}}' ./...", "cwd": "/opt/data/worktrees/personal-os-identity-app6/experiments/identity", "exit_code": 0},
+    {"command": "go vet -mod=readonly ./...", "cwd": "/opt/data/worktrees/personal-os-identity-app6/experiments/identity", "exit_code": 0},
+    {"command": "go test -mod=readonly -run '^TestEvidenceBoundary$' -count=1 .", "cwd": "/opt/data/worktrees/personal-os-identity-app6/experiments/identity", "exit_code": 0, "result": "ok github.com/AkatukiSora/personal-os/experiments/identity 0.095s; includes ER-T06 legacy run/attempt/job/artifact and incomplete-run cases"},
+    {"command": "go test -mod=readonly -count=1 -parallel=1 -p=1 -timeout=5m ./...", "cwd": "/opt/data/worktrees/personal-os-identity-app6/experiments/identity", "exit_code": 0, "result": "ok github.com/AkatukiSora/personal-os/experiments/identity 0.264s"},
+    {"command": "go test -mod=readonly -race -count=1 -parallel=1 -p=1 -timeout=5m ./...", "cwd": "/opt/data/worktrees/personal-os-identity-app6/experiments/identity", "exit_code": 0, "result": "ok github.com/AkatukiSora/personal-os/experiments/identity 1.916s"},
+    {"command": "go build -mod=readonly ./...", "cwd": "/opt/data/worktrees/personal-os-identity-app6/experiments/identity", "exit_code": 0},
+    {"command": "sha256sum --check evidence/SHA256SUMS", "cwd": "/opt/data/worktrees/personal-os-identity-app6/experiments/identity/evidence/dependency-audit-baseline", "exit_code": 0, "result": "36 payload files verified."},
+    {"command": "sha256sum --check SHA256SUMS", "cwd": "/opt/data/worktrees/personal-os-identity-app6/experiments/identity/evidence/app6/licenses", "exit_code": 0, "result": "10 license payload files verified."},
+    {"command": "go test -mod=readonly -run '^TestMutationBoundary$' -count=1 .", "mutation": "Removed withUnexpiredHumanSession from POST /mutation in isolated copy.", "cwd": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck", "exit_code": 1, "detected": true, "expected_failure": "Expired-session POST /mutation returned 204; expected 401."},
+    {"command": "go test -mod=readonly -run '^TestRPConfiguration$' -count=1 .", "mutation": "Disabled TLS certificate verification in isolated copy.", "cwd": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck", "exit_code": 1, "detected": true, "expected_failure": "Valid CA from a different TLS issuer was accepted."},
+    {"command": "go test -mod=readonly -run '^TestRPConfiguration$' -count=1 .", "mutation": "Removed token_endpoint HTTPS validation in isolated copy.", "cwd": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck", "exit_code": 1, "detected": true, "expected_failure": "HTTPS authorization with HTTP token metadata was accepted."},
+    {"command": "go test -mod=readonly -run '^TestEvidenceBoundary$' -count=1 .", "mutation": "Echoed raw provider error in isolated copy.", "cwd": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck", "exit_code": 1, "detected": true, "expected_failure": "A synthetic sensitive canary appeared in captured HTTP/logger/process output."},
+    {"command": "go test -mod=readonly -run '^TestEvidenceBoundary$' -count=1 .", "mutation": "Remove legacy binary-to-artifact SHA256 binding in isolated copy.", "cwd": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck", "exit_code": 1, "detected": true, "expected_failure": "ER-T05 artifact/binary mismatch promoted to synthetic_tls_registry_only."},
+    {"command": "go test -mod=readonly -run '^TestEvidenceBoundary$' -count=1 .", "mutation": "Disable bound-failure retention in isolated copy.", "cwd": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck", "exit_code": 1, "detected": true, "expected_failure": "ER-T06 bound legacy failure became not_verified."},
+    {"command": "go test -mod=readonly -run '^TestEvidenceBoundary$' -count=1 .", "mutation": "Remove JobID binding from APP event matching in isolated copy.", "cwd": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck", "exit_code": 1, "detected": true, "expected_failure": "ER-T06 failure from a different job became a case fail."},
+    {"command": "go test -mod=readonly -run '^TestEvidenceBoundary$' -count=1 .", "mutation": "Remove JobID binding from legacy event matching in isolated copy after adding the corresponding regression case.", "cwd": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck", "exit_code": 1, "detected": true, "expected_failure": "ER-T06 legacy failure from a different job became MAN-MTLS:fail."},
+    {"command": "python3 verify_cases.py", "cwd": "/opt/data/cache/scratch/t_dbea8f0d-identity-review", "exit_code": 0, "result": "6 cases, exact allowed APP-006 contract replacement, five fields, and adjacent comments: PASS"},
+    {"command": "git rev-parse HEAD && git status --short --untracked-files=all | wc -l && git diff --name-only && git diff --cached --name-only && git diff --check", "cwd": "/opt/data/worktrees/personal-os-identity-app6", "exit_code": 0, "result": "HEAD is baseline; 59 untracked files under the owned PoC path; tracked and staged diffs empty; diff check clean."}
+  ],
+  "execution_notes": ["An initial combined PATH assignment/subshell shell invocation failed with syntax error (exit 2). The invocation was corrected to a bash environment-prefixed command; subsequent exact validation commands completed with exit 0."],
+  "tracked_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "test_mutations": "evidence/app6/mutation-results.json",
+  "not_verified": [
+    "Hosted CI: deliberately not run; its dispatcher is a separate gate.",
+    "Real IdP/browser/Passkey, provider operation, hosted artifact/API/log binding, product distribution licensing, deployment, Issue/DAG acceptance, and runtime persistence/multi-replica behavior.",
+    "APP test-binary identity and accepted checkout/compiler/runner/CI compromise risks remain outside this PoC."
+  ],
+  "blockers": []
+}
