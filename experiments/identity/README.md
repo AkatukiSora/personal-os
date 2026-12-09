@@ -31,11 +31,17 @@ export GOPROXY=off
 
 DB/Testcontainersをローカルで起動しない。`bash scripts/ci/check.sh poc identity` はhosted CI専用である。
 
+## hosted CIの観測
+
+アプリ所有境界の6ケースと121 subtestはhosted CIでpassし、skip/failは0だった。
+実行したGit sourceとartifact/API/logの対応を照合した。
+この結果は合成RPのアプリ境界だけを対象とし、実IdPや製品方式の採用を示さない。
+
 ## 未検証の事項
 
 Pocket ID/authentikのlogin、実browser/Passkey、実環境のsecret供給、
-session store再起動・複数instance、比較harness、hosted runと
-artifact/API/logの結合、製品license表示はこのPoCの合格範囲外である。
+session store再起動・複数instance、比較harness、製品license表示は
+このPoCの合格範囲外である。
 
 [監査snapshot](evidence/dependency-audit-baseline/) は過去の依存pairを
 含む不変の記録であり、現在の依存構成を示すものではない。
