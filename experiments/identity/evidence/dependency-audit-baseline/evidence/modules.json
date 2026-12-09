@@ -1,0 +1,169 @@
+{
+  "schema_version": 1,
+  "baseline": "595bbf950b5198687b52d57397d17ef6556cf0c7520d0ba57ff100be643e31a8",
+  "module": "github.com/AkatukiSora/personal-os/experiments/identity",
+  "go_directive": "1.27.4",
+  "toolchain": {
+    "path": "/opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin/go",
+    "version": "go1.27.4 linux/amd64",
+    "sha256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050",
+    "GOTOOLCHAIN": "local",
+    "GOWORK": "off"
+  },
+  "counts": {
+    "main_module_in_go_list": 1,
+    "external_modules_in_go_list": 7,
+    "direct_dependencies": 4,
+    "indirect_dependencies": 3,
+    "unknown_or_unapproved_licenses": 0
+  },
+  "modules": [
+    {
+      "path": "cloud.google.com/go/compute/metadata",
+      "version": "v0.3.0",
+      "dependency_kind": "indirect",
+      "go_version": "1.19",
+      "module_sum": "h1:Tz+eQXMEqDIKRsmY3cHTL6FVaynIjX2QxYC4trgAKZc=",
+      "go_mod_sum": "h1:zFmK7XCadkQkj6TtorcaGlCW1hT1fIilQDwofLpJ20k=",
+      "licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "upstream_file": "LICENSE",
+          "evidence_file": "evidence/licenses/cloud.google.com_go_compute_metadata_v0.3.0/LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ],
+      "copyright_holders": ["Google LLC (source headers: 2014, 2016, 2018, 2021, 2022)"],
+      "notice": null,
+      "required_display": "Apache-2.0 full text and applicable attribution/copyright notices"
+    },
+    {
+      "path": "github.com/alexedwards/scs/v2",
+      "version": "v2.9.0",
+      "dependency_kind": "direct",
+      "go_version": "1.12",
+      "module_sum": "h1:xa05mVpwTBm1iLeTMNFfAWpKUm4fXAW7CeAViqBVS90=",
+      "go_mod_sum": "h1:ToaROZxyKukJKT/xLcVQAChi5k6+Pn1Gvmdl7h3RRj8=",
+      "licenses": [
+        {
+          "spdx": "MIT",
+          "upstream_file": "LICENSE",
+          "evidence_file": "evidence/licenses/github.com_alexedwards_scs_v2_v2.9.0/LICENSE",
+          "sha256": "60aa83c124df5a317fe85b1ad9c4984ad056e0221d572d195b00d5b45b8f3bb1"
+        }
+      ],
+      "copyright_holders": ["Alex Edwards (2016; stated in LICENSE)"],
+      "notice": null,
+      "required_display": "Retain copyright and permission notice in copies or substantial portions"
+    },
+    {
+      "path": "github.com/coreos/go-oidc/v3",
+      "version": "v3.22.0",
+      "dependency_kind": "direct",
+      "go_version": "1.25.0",
+      "module_sum": "h1:y8M77qLxyngarwgF2GyM8BNksxlcvofh5o/47cZNA+s=",
+      "go_mod_sum": "h1:hXahH/nlbP1Mi2E5FvVsIQVa6ZM2UlLSDizduhbtoDw=",
+      "licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "upstream_file": "LICENSE",
+          "evidence_file": "evidence/licenses/github.com_coreos_go-oidc_v3_v3.22.0/LICENSE",
+          "sha256": "cb5e8e7e5f4a3988e1063c142c60dc2df75605f4c46515e776e3aca6df976e14"
+        }
+      ],
+      "copyright_holders": ["CoreOS, Inc. (2014; stated in NOTICE)"],
+      "notice": {
+        "upstream_file": "NOTICE",
+        "evidence_file": "evidence/licenses/github.com_coreos_go-oidc_v3_v3.22.0/NOTICE",
+        "sha256": "dccd26c6fd9c296daf44d0bc56bb4efc566edd4880381b3331c9a63e6e471338",
+        "required_display": "Preserve readable applicable attribution from NOTICE"
+      },
+      "required_display": "Apache-2.0 full text, applicable attribution/copyright notices, and the NOTICE attribution"
+    },
+    {
+      "path": "github.com/go-jose/go-jose/v4",
+      "version": "v4.1.8",
+      "dependency_kind": "indirect",
+      "go_version": "1.24.0",
+      "module_sum": "h1:k38WifTutpGuqt6Imq9xW1OgCvnWFri0Nz7FnfiACM8=",
+      "go_mod_sum": "h1:x4oUasVrzR7071A4TnHLGSPpNOm2a21K9Kf04k1rs08=",
+      "licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "upstream_file": "LICENSE",
+          "evidence_file": "evidence/licenses/github.com_go-jose_go-jose_v4_v4.1.8/LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "spdx": "BSD-3-Clause",
+          "upstream_file": "json/LICENSE",
+          "evidence_file": "evidence/licenses/github.com_go-jose_go-jose_v4_v4.1.8/json/LICENSE",
+          "sha256": "dd26a7abddd02e2d0aba97805b31f248ef7835d9e10da289b22e3b8ab78b324d",
+          "copyright_holders": ["The Go Authors (2009; stated in nested LICENSE)"]
+        }
+      ],
+      "copyright_holders": ["Square Inc (2014, 2016, 2017, 2018, 2019; source headers)", "Zbigniew Mandziejewicz (2016; source header)", "The Go JOSE Authors (2026; source headers)", "The Go Authors (2010, 2011; source headers under json/)"],
+      "notice": null,
+      "required_display": "Apache-2.0 and nested BSD-3-Clause full texts; preserve applicable copyright/attribution notices"
+    },
+    {
+      "path": "github.com/gorilla/csrf",
+      "version": "v1.7.3",
+      "dependency_kind": "direct",
+      "go_version": "1.20",
+      "module_sum": "h1:BHWt6FTLZAb2HtWT5KDBf6qgpZzvtbp9QWDRKZMXJC0=",
+      "go_mod_sum": "h1:F1Fj3KG23WYHE6gozCmBAezKookxbIvUJT+121wTuLk=",
+      "licenses": [
+        {
+          "spdx": "BSD-3-Clause",
+          "upstream_file": "LICENSE",
+          "evidence_file": "evidence/licenses/github.com_gorilla_csrf_v1.7.3/LICENSE",
+          "sha256": "0b77fdea862f869ef4f201ac5649bdbd38ccb055c7f6454dffae9e2adb4941c1"
+        }
+      ],
+      "copyright_holders": ["The Gorilla Authors (2023; stated in LICENSE)"],
+      "notice": null,
+      "required_display": "Retain copyright, conditions, and disclaimer; reproduce them in binary distribution documentation/materials; no endorsement"
+    },
+    {
+      "path": "github.com/gorilla/securecookie",
+      "version": "v1.1.2",
+      "dependency_kind": "indirect",
+      "go_version": "1.20",
+      "module_sum": "h1:YCIWL56dvtr73r6715mJs5ZvhtnY73hBvEF8kXD8ePA=",
+      "go_mod_sum": "h1:NfCASbcHqRSY+3a8tlWJwsQap2VX5pwzwo4h3eOamfo=",
+      "licenses": [
+        {
+          "spdx": "BSD-3-Clause",
+          "upstream_file": "LICENSE",
+          "evidence_file": "evidence/licenses/github.com_gorilla_securecookie_v1.1.2/LICENSE",
+          "sha256": "0b77fdea862f869ef4f201ac5649bdbd38ccb055c7f6454dffae9e2adb4941c1"
+        }
+      ],
+      "copyright_holders": ["The Gorilla Authors (2023; stated in LICENSE; source headers include 2012)"],
+      "notice": null,
+      "required_display": "Retain copyright, conditions, and disclaimer; reproduce them in binary distribution documentation/materials; no endorsement"
+    },
+    {
+      "path": "golang.org/x/oauth2",
+      "version": "v0.38.0",
+      "dependency_kind": "direct",
+      "go_version": "1.26.0",
+      "module_sum": "h1:uW7XQbcu1eoiQS7uMJvLOjPMl04bTbmY1VeRPxvbspI=",
+      "go_mod_sum": "h1:IxwZNxUULJmpBFf9K/9NTMSIfZZuvuTy1gGxhigP/58=",
+      "licenses": [
+        {
+          "spdx": "BSD-3-Clause",
+          "upstream_file": "LICENSE",
+          "evidence_file": "evidence/licenses/golang.org_x_oauth2_v0.38.0/LICENSE",
+          "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+        }
+      ],
+      "copyright_holders": ["The Go Authors (2012; stated in LICENSE; source headers 2014–2024)", "The oauth2 Authors (2015, 2017, 2018; source headers)"],
+      "notice": null,
+      "required_display": "Retain copyright, conditions, and disclaimer; reproduce them in binary distribution documentation/materials; no endorsement"
+    }
+  ],
+  "distribution_status": "No application distribution artifact exists yet; packaging the recorded license texts and NOTICE attribution remains a later obligation.",
+  "license_detection_tool_added": false
+}

@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "suite": "poc:identity",
+  "cases": [
+    {
+      "test": "TestRPConfiguration",
+      "why": "誤設定や認証adapterの失敗からHuman sessionを発行する配線ミスを防ぐ。",
+      "risk": "未設定client、検証disable、または失敗を無視したcallbackが認証済みになる。",
+      "contract": "空Issuer/ClientID、非HTTPS Issuer/Redirect、userinfo付きURL、CSRFKeyFile欠落/読取不能/非regular/他者permission/実読込長!=32、RootCAPEM空/解析不可と未知設定fieldはhandler無し・外部通信0で拒否する。32 raw bytesのprivate鍵と明示CAのTLS httptestは起動する。別CA trust、metadataのHTTP authorize/token、HTTP JWKS要求、redirectは成功扱いせずsession発行0。公開RPConfigにはHTTPClient/Transport/TLSConfig/検証disable/callback/dial overrideを持たせず、直列化入力の同名fieldも拒否する。実go-oidc adapterへ不透明なmalformed ID Tokenを1件渡したcallbackは400かつsession発行0、次の/protectedは401。交換通信失敗は502/503かつsession発行0。",
+      "package": "github.com/AkatukiSora/personal-os/experiments/identity"
+    },
+    {
+      "test": "TestLoginTransaction",
+      "why": "別browserや別providerの取引と正常な認証結果を誤って結合しない。",
+      "risk": "state/nonce/PKCEの呼出し配線または取引消費を省略して他人のsessionを作る。",
+      "contract": "GET /loginはoauth2のGenerateVerifier/S256ChallengeOptionとoidc.Nonceを使用しcode/openid/S256を送る。交換へ同じ取引のverifierとredirectを渡す。stateはbrowser/providerへ固定し単回消費、300秒で失効する。missing/other-browser/provider変更/replay/期限到達は交換0かつ400。検証済み結果のnonce欠落/不一致、空subject、または複数audienceは400かつsession発行0。single-audienceの正常な別取引だけ303後200。",
+      "package": "github.com/AkatukiSora/personal-os/experiments/identity"
+    },
+    {
+      "test": "TestSessionLifecycle",
+      "why": "アプリのsession設定と失効storeの接続が欠けたままブラウザ権限を残さない。",
+      "risk": "ログイン前cookieの固定、cookieだけのlogout、期限延長で失効が効かない。",
+      "contract": "__Host-personal_os_sessionはSecure/HttpOnly/Path=/、Domain無し、SameSite=LaxでTokenを格納しない。ログインでscs.RenewTokenを呼び旧cookie401、新cookie200。有効CSRF付きlogoutのstore削除commit後はコピーcookieも次要求401、別session200。deadline=min(login+300s,verified expiry)の直前のみ200、到達/直後401。IdP不達でdeadlineを延長せず、refreshしない。",
+      "package": "github.com/AkatukiSora/personal-os/experiments/identity"
+    },
+    {
+      "test": "TestMutationBoundary",
+      "why": "状態変更routeへCSRF middlewareを接続し忘れる回帰を防ぐ。",
+      "risk": "保護されたつもりのmutation/logoutが外部originから状態変更される。",
+      "contract": "実gorilla/csrfを通るPOST /mutationとPOST /logoutで、同一originの正規tokenのみ204。token無しとcross-originは403、副作用0、既存session不変。GET /logoutは405で失効しない。CSRFを通過したPOSTだけ変更またはstore失効する。",
+      "package": "github.com/AkatukiSora/personal-os/experiments/identity"
+    },
+    {
+      "test": "TestPrincipalBoundary",
+      "why": "認証結果のPerson写像と本人承認の認可を別に保つ。",
+      "risk": "email/subだけで別issuerを結合し、Agentの自己申告でHuman承認が行われる。",
+      "contract": "検証済みHumanは(issuer,sub)で別principalへ写像し同一emailでも自動結合しない。承認routeはHuman sessionだけが変更可能で、Agent/Workloadは403、Provider credentialと自己申告headerだけの要求は401、副作用0。認証成功だけではCapability Grantを生成しない。",
+      "package": "github.com/AkatukiSora/personal-os/experiments/identity"
+    },
+    {
+      "test": "TestEvidenceBoundary",
+      "why": "秘密漏洩と合成結果から実製品passへの誤集約を防ぐ。",
+      "risk": "fixtureの形式一致を未実行の比較・provider接続の実測へ昇格する。",
+      "contract": "出力はallowlistのみ。Token/code/verifier/secret/cookie/DSN/CSRF鍵/config/read error canaryの出力0。未知/欠落/重複case、不正status、head/source不一致を拒否する。APP6のCI結果はbinary未観測をnullとし、field欠落と非null binaryを拒否する。その他caseのbinary必須と不一致拒否は維持する。schema受理と実測採用を分離し、MAN-MTLSはsynthetic_mtls_comparison、modeはciまたはmanual、provider digestは空とする。F-004のAPP fixture一括再ラベルはschemaに通り得るが、APP実行contextを使ったmTLS実測採用は拒否する。正しいCI実TLS比較はmanualと同じ条件で合成環境の範囲だけ採用可能。CI成功だけで実provider接続やIssue完了に昇格しない。CI/manualどちらも必要な観測がなければnot_verified。",
+      "package": "github.com/AkatukiSora/personal-os/experiments/identity"
+    }
+  ]
+}

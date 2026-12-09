@@ -1,0 +1,3 @@
+e9a43ac507acc2ee290f8e5bfa69a13dc089ca12bda8c67e7fa5efd77821fec9  /opt/data/work/personal-os-notes/wave1/A-identity-evidence-resolution-v2/adoption.md
+ab93774e49e0317f449ca71f13aea2b70a2bce325ee88563ed805f0fd72266b1  /opt/data/work/personal-os-notes/wave1/A-D-identity-v4/implementation-input.md
+ba7a6baa851aa01b1dd722474d3162bbc6a85b8fe9749daccaa8f48a1f91b3f8  /opt/data/work/personal-os-notes/wave1/D-identity-v4/contract.json

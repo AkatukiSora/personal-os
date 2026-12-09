@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "cwd_go": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+  "cwd_repo": "/opt/data/worktrees/personal-os-identity",
+  "commands": [
+    {
+      "command": "git rev-parse HEAD > experiments/identity/evidence/git-head.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity",
+      "exit": 0,
+      "result": "595bbf950b5198687b52d57397d17ef6556cf0c7520d0ba57ff100be643e31a8"
+    },
+    {
+      "command": "sha256sum /opt/data/work/personal-os-notes/wave1/A-identity-evidence-resolution-v2/adoption.md /opt/data/work/personal-os-notes/wave1/A-D-identity-v4/implementation-input.md /opt/data/work/personal-os-notes/wave1/D-identity-v4/contract.json",
+      "cwd": "/opt/data/worktrees/personal-os-identity",
+      "exit": 0,
+      "output_file": "evidence/authoritative-input-hashes.txt"
+    },
+    {
+      "command": "sha256sum /opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin/go",
+      "cwd": "/opt/data/worktrees/personal-os-identity",
+      "exit": 0,
+      "result": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050 (before and after Go execution)",
+      "post_execution_output_file": "experiments/identity/evidence/go-binary-hash-post.txt"
+    },
+    {
+      "command": "GOTOOLCHAIN=local GOWORK=off PATH=\"/opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin:$PATH\" go version > evidence/go-version.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "output_file": "evidence/go-version.txt"
+    },
+    {
+      "command": "GOTOOLCHAIN=local GOWORK=off PATH=\"/opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin:$PATH\" go env GOTOOLCHAIN GOWORK GOVERSION > evidence/go-env.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "output_file": "evidence/go-env.txt"
+    },
+    {
+      "command": "GOTOOLCHAIN=local GOWORK=off PATH=\"/opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin:$PATH\" go mod download -json > evidence/go-mod-download-direct.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "output_file": "evidence/go-mod-download-direct.txt"
+    },
+    {
+      "command": "GOTOOLCHAIN=local GOWORK=off PATH=\"/opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin:$PATH\" go mod download -json all > evidence/go-mod-download-all.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "output_file": "evidence/go-mod-download-all.txt"
+    },
+    {
+      "command": "GOTOOLCHAIN=local GOWORK=off PATH=\"/opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin:$PATH\" go list -m -json all > evidence/go-list-m-json-all.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "output_file": "evidence/go-list-m-json-all.txt"
+    },
+    {
+      "command": "GOTOOLCHAIN=local GOWORK=off PATH=\"/opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin:$PATH\" go list -m all > evidence/go-list-m-all.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "output_file": "evidence/go-list-m-all.txt"
+    },
+    {
+      "command": "GOTOOLCHAIN=local GOWORK=off PATH=\"/opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin:$PATH\" go mod edit -json > evidence/go-mod-edit.json",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "output_file": "evidence/go-mod-edit.json"
+    },
+    {
+      "command": "GOTOOLCHAIN=local GOWORK=off PATH=\"/opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin:$PATH\" go mod graph > evidence/go-mod-graph.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "output_file": "evidence/go-mod-graph.txt"
+    },
+    {
+      "command": "GOTOOLCHAIN=local GOWORK=off PATH=\"/opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin:$PATH\" go mod verify > evidence/go-mod-verify.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "result": "all modules verified",
+      "output_file": "evidence/go-mod-verify.txt"
+    },
+    {
+      "command": "GOTOOLCHAIN=local GOWORK=off PATH=\"/opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin:$PATH\" go list -m all | wc -l",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "result": "8 (main module + 7 external modules)"
+    },
+    {
+      "command": "GOTOOLCHAIN=local GOWORK=off PATH=\"/opt/data/work/personal-os-notes/wave1/D-env/sources/go/bin:$PATH\" python3 -c 'import json,subprocess; actual=subprocess.check_output([\"go\",\"list\",\"-m\",\"all\"],text=True).splitlines()[1:]; audit=json.load(open(\"evidence/modules.json\",encoding=\"utf-8\")); expected=audit[\"modules\"]; got={tuple(line.split()) for line in actual}; want={(m[\"path\"],m[\"version\"]) for m in expected}; assert len(got)==len(expected)==7 and got==want; assert sum(m[\"dependency_kind\"]==\"direct\" for m in expected)==4 and sum(m[\"dependency_kind\"]==\"indirect\" for m in expected)==3; print(\"PASS: selected module graph and audit inventory match exactly (7 external; 4 direct; 3 indirect)\")' > evidence/inventory-check.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "output_file": "evidence/inventory-check.txt"
+    },
+    {
+      "command": "python3 -c 'import json; d=json.load(open(\"evidence/go-mod-edit.json\",encoding=\"utf-8\")); got={x[\"Path\"]:x[\"Version\"] for x in d[\"Require\"]}; expected={\"github.com/coreos/go-oidc/v3\":\"v3.22.0\",\"golang.org/x/oauth2\":\"v0.38.0\",\"github.com/alexedwards/scs/v2\":\"v2.9.0\",\"github.com/gorilla/csrf\":\"v1.7.3\"}; assert d[\"Module\"][\"Path\"]==\"github.com/AkatukiSora/personal-os/experiments/identity\" and d[\"Go\"]==\"1.27.4\" and got==expected; print(\"PASS: module identity, Go 1.27.4, and exactly the four fixed direct dependencies\")' > evidence/direct-dependency-check.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "output_file": "evidence/direct-dependency-check.txt"
+    },
+    {
+      "command": "python3 -c 'from pathlib import Path; roots=[Path(\"/opt/data/home/go/pkg/mod/cloud.google.com/go/compute/metadata@v0.3.0\"),Path(\"/opt/data/home/go/pkg/mod/github.com/alexedwards/scs/v2@v2.9.0\"),Path(\"/opt/data/home/go/pkg/mod/github.com/coreos/go-oidc/v3@v3.22.0\"),Path(\"/opt/data/home/go/pkg/mod/github.com/go-jose/go-jose/v4@v4.1.8\"),Path(\"/opt/data/home/go/pkg/mod/github.com/gorilla/csrf@v1.7.3\"),Path(\"/opt/data/home/go/pkg/mod/github.com/gorilla/securecookie@v1.1.2\"),Path(\"/opt/data/home/go/pkg/mod/golang.org/x/oauth2@v0.38.0\")]; [(print(p)) for root in roots for p in sorted(root.rglob(\"*\")) if p.is_file() and any(s in p.name.casefold() for s in (\"license\",\"notice\",\"copying\",\"patent\",\"copyright\"))]' > evidence/legal-file-inventory.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "result": "9 legal-named files found across all seven selected module trees.",
+      "output_file": "evidence/legal-file-inventory.txt"
+    },
+    {
+      "command": "python3 -c 'from pathlib import Path; roots=[Path(\"/opt/data/home/go/pkg/mod/cloud.google.com/go/compute/metadata@v0.3.0\"),Path(\"/opt/data/home/go/pkg/mod/github.com/alexedwards/scs/v2@v2.9.0\"),Path(\"/opt/data/home/go/pkg/mod/github.com/coreos/go-oidc/v3@v3.22.0\"),Path(\"/opt/data/home/go/pkg/mod/github.com/go-jose/go-jose/v4@v4.1.8\"),Path(\"/opt/data/home/go/pkg/mod/github.com/gorilla/csrf@v1.7.3\"),Path(\"/opt/data/home/go/pkg/mod/github.com/gorilla/securecookie@v1.1.2\"),Path(\"/opt/data/home/go/pkg/mod/golang.org/x/oauth2@v0.38.0\")]; print(\"\\n\".join(str(root)+\"\\n\"+\"\\n\".join(sorted({line.strip() for p in root.rglob(\"*.go\") for line in p.read_text(encoding=\"utf-8\",errors=\"replace\").splitlines() if \"copyright\" in line.casefold()})) for root in roots))' > evidence/copyright-headers.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "result": "Unique copyright header lines extracted from each selected module's Go sources.",
+      "output_file": "evidence/copyright-headers.txt"
+    },
+    {
+      "command": "sha256sum /opt/data/home/go/pkg/mod/cloud.google.com/go/compute/metadata@v0.3.0/LICENSE /opt/data/home/go/pkg/mod/github.com/alexedwards/scs/v2@v2.9.0/LICENSE /opt/data/home/go/pkg/mod/github.com/coreos/go-oidc/v3@v3.22.0/LICENSE /opt/data/home/go/pkg/mod/github.com/coreos/go-oidc/v3@v3.22.0/NOTICE /opt/data/home/go/pkg/mod/github.com/go-jose/go-jose/v4@v4.1.8/LICENSE /opt/data/home/go/pkg/mod/github.com/go-jose/go-jose/v4@v4.1.8/json/LICENSE /opt/data/home/go/pkg/mod/github.com/gorilla/csrf@v1.7.3/LICENSE /opt/data/home/go/pkg/mod/github.com/gorilla/securecookie@v1.1.2/LICENSE /opt/data/home/go/pkg/mod/golang.org/x/oauth2@v0.38.0/LICENSE",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "result": "9 upstream LICENSE/NOTICE files SHA-256 hashed; values are in modules.json."
+    },
+    {
+      "command": "sha256sum evidence/licenses/cloud.google.com_go_compute_metadata_v0.3.0/LICENSE evidence/licenses/github.com_alexedwards_scs_v2_v2.9.0/LICENSE evidence/licenses/github.com_coreos_go-oidc_v3_v3.22.0/LICENSE evidence/licenses/github.com_coreos_go-oidc_v3_v3.22.0/NOTICE evidence/licenses/github.com_go-jose_go-jose_v4_v4.1.8/LICENSE evidence/licenses/github.com_go-jose_go-jose_v4_v4.1.8/json/LICENSE evidence/licenses/github.com_gorilla_csrf_v1.7.3/LICENSE evidence/licenses/github.com_gorilla_securecookie_v1.1.2/LICENSE evidence/licenses/golang.org_x_oauth2_v0.38.0/LICENSE",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "result": "All 9 evidence copies have hashes matching their module-cache sources."
+    },
+    {
+      "command": "sha256sum --check SHA256SUMS > ../license-hash-check.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity/evidence/licenses",
+      "exit": 0,
+      "result": "9/9 legal-text copies OK.",
+      "output_file": "../license-hash-check.txt"
+    },
+    {
+      "command": "sha256sum go.mod go.sum AUDIT.md evidence/authoritative-input-hashes.txt evidence/commands.json evidence/copyright-headers.txt evidence/direct-dependency-check.txt evidence/git-diff-name-only.txt evidence/git-head.txt evidence/git-status-all.txt evidence/git-status-short.txt evidence/go-binary-hash-post.txt evidence/go-env.txt evidence/go-list-m-all.txt evidence/go-list-m-json-all.txt evidence/go-mod-download-all.txt evidence/go-mod-download-direct.txt evidence/go-mod-edit.json evidence/go-mod-graph.txt evidence/go-mod-verify.txt evidence/go-version.txt evidence/inventory-check.txt evidence/legal-file-inventory.txt evidence/license-hash-check.txt evidence/licenses/SHA256SUMS evidence/licenses/cloud.google.com_go_compute_metadata_v0.3.0/LICENSE evidence/licenses/github.com_alexedwards_scs_v2_v2.9.0/LICENSE evidence/licenses/github.com_coreos_go-oidc_v3_v3.22.0/LICENSE evidence/licenses/github.com_coreos_go-oidc_v3_v3.22.0/NOTICE evidence/licenses/github.com_go-jose_go-jose_v4_v4.1.8/LICENSE evidence/licenses/github.com_go-jose_go-jose_v4_v4.1.8/json/LICENSE evidence/licenses/github.com_gorilla_csrf_v1.7.3/LICENSE evidence/licenses/github.com_gorilla_securecookie_v1.1.2/LICENSE evidence/licenses/golang.org_x_oauth2_v0.38.0/LICENSE evidence/modules.json evidence/summary.json > evidence/SHA256SUMS",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "result": "Generated SHA256SUMS for all 36 payload files."
+    },
+    {
+      "command": "sha256sum --check evidence/SHA256SUMS",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0,
+      "result": "36/36 manifest entries OK."
+    },
+    {
+      "command": "python3 -m json.tool evidence/modules.json > /dev/null",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0
+    },
+    {
+      "command": "python3 -m json.tool evidence/go-mod-edit.json > /dev/null",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0
+    },
+    {
+      "command": "python3 -m json.tool evidence/commands.json > /dev/null",
+      "cwd": "/opt/data/worktrees/personal-os-identity/experiments/identity",
+      "exit": 0
+    },
+    {
+      "command": "command -v markdownlint-cli2",
+      "cwd": "/opt/data/worktrees/personal-os-identity",
+      "exit": 1,
+      "result": "Not installed; no additional tooling installed. Markdown lint remains unverified."
+    },
+    {
+      "command": "git diff --name-only > experiments/identity/evidence/git-diff-name-only.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity",
+      "exit": 0,
+      "result": "Empty: no tracked-file diff."
+    },
+    {
+      "command": "git status --short > experiments/identity/evidence/git-status-short.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity",
+      "exit": 0,
+      "result": "?? experiments/identity/ only."
+    },
+    {
+      "command": "git status --short --untracked-files=all > experiments/identity/evidence/git-status-all.txt",
+      "cwd": "/opt/data/worktrees/personal-os-identity",
+      "exit": 0,
+      "result": "Every untracked path is under experiments/identity/ only."
+    }
+  ],
+  "unrun": [
+    "go build, go test, and go vet: no implementation/test files are part of this dependency-audit stage.",
+    "hosted CI, runtime evidence, authentication implementation, and Markdown lint remain unverified and unreleased."
+  ]
+}

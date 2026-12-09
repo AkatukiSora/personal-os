@@ -1,0 +1,9 @@
+cloud.google.com_go_compute_metadata_v0.3.0/LICENSE: OK
+github.com_alexedwards_scs_v2_v2.9.0/LICENSE: OK
+github.com_coreos_go-oidc_v3_v3.22.0/LICENSE: OK
+github.com_coreos_go-oidc_v3_v3.22.0/NOTICE: OK
+github.com_go-jose_go-jose_v4_v4.1.8/LICENSE: OK
+github.com_go-jose_go-jose_v4_v4.1.8/json/LICENSE: OK
+github.com_gorilla_csrf_v1.7.3/LICENSE: OK
+github.com_gorilla_securecookie_v1.1.2/LICENSE: OK
+golang.org_x_oauth2_v0.38.0/LICENSE: OK

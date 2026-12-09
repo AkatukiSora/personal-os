@@ -1,0 +1,1 @@
+PASS: selected module graph and audit inventory match exactly (7 external; 4 direct; 3 indirect)

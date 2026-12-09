@@ -1,0 +1,231 @@
+{
+  "schema_version": 1,
+  "scope": "Prior independent-review APP-001..006 mutations (11) plus four rework regressions in isolated copies only",
+  "isolation_dirs": [
+    "/opt/data/cache/scratch/identity-app6-mutations",
+    "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck"
+  ],
+  "go_env": {
+    "GOTOOLCHAIN": "local",
+    "GOWORK": "off",
+    "GOPROXY": "off",
+    "GOSUMDB": "sum.golang.org",
+    "GOVCS": "*:off",
+    "GOMODCACHE": "/opt/data/cache/scratch/identity-app6-module-cache"
+  },
+  "results": [
+    {
+      "id": "APP-001-adapter-error",
+      "mutation": "Disable auth.Exchange error handling.",
+      "test": "go test -mod=readonly -run '^TestRPConfiguration$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "Token endpoint failure returned 400; expected 502."
+    },
+    {
+      "id": "APP-002-state-browser-binding",
+      "mutation": "Remove callback state-to-transaction comparison.",
+      "attempts": [
+        {
+          "test": "go test -mod=readonly -run '^TestLoginTransaction$' -count=1 .",
+          "cwd": "/opt/data/cache/scratch/identity-app6-mutations",
+          "exit_code": 0,
+          "detected": false,
+          "observed": "Initial test lacked a wrong-state request; this exposed a regression-test gap."
+        },
+        {
+          "change": "Added same-browser wrong-state rejection assertion, then reran the same isolated mutation.",
+          "test": "go test -mod=readonly -run '^TestLoginTransaction$' -count=1 .",
+          "cwd": "/opt/data/cache/scratch/identity-app6-mutations",
+          "exit_code": 1,
+          "detected": true,
+          "observed": "Wrong state was accepted (303) and reached Exchange once."
+        }
+      ],
+      "detected": true
+    },
+    {
+      "id": "APP-002-nonce-binding",
+      "mutation": "Remove callback nonce comparison.",
+      "test": "go test -mod=readonly -run '^TestLoginTransaction$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "Nonce-mismatch callback returned 303 instead of 400."
+    },
+    {
+      "id": "APP-003-session-renewal",
+      "mutation": "Omit scs RenewToken on successful login.",
+      "test": "go test -mod=readonly -run '^TestSessionLifecycle$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "Pre-login session token was not renewed."
+    },
+    {
+      "id": "APP-003-session-store-revocation",
+      "mutation": "Omit scs Destroy on logout.",
+      "test": "go test -mod=readonly -run '^TestSessionLifecycle$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "Copied cookie remained valid (200) after store revocation; expected 401."
+    },
+    {
+      "id": "APP-003-session-deadline",
+      "mutation": "Disable protected-route absolute-deadline rejection.",
+      "test": "go test -mod=readonly -run '^TestSessionLifecycle$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "At/after both the RP 300-second and verified-token deadlines the route returned 200; expected 401."
+    },
+    {
+      "id": "APP-004-csrf-middleware",
+      "mutation": "Return the route mux without the gorilla/csrf wrapper.",
+      "test": "go test -mod=readonly -run '^TestMutationBoundary$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "POST /mutation without a token returned 204; expected 403."
+    },
+    {
+      "id": "APP-005-principal-kind",
+      "mutation": "Remove the Human-kind requirement from approval route.",
+      "test": "go test -mod=readonly -run '^TestPrincipalBoundary$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "Agent and Workload approvals returned 204 and caused approval side effects; expected 403 and no side effects."
+    },
+    {
+      "id": "APP-005-issuer-subject-key",
+      "mutation": "Key principals by subject only, omitting issuer.",
+      "test": "go test -mod=readonly -run '^TestPrincipalBoundary$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "Expected issuer/sub principal key was absent."
+    },
+    {
+      "id": "APP-006-raw-error-output",
+      "mutation": "Echo invalid raw evidence record bytes in validation error.",
+      "test": "go test -mod=readonly -run '^TestEvidenceBoundary$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "Canary appeared in the returned error; the test rejected the mutation."
+    },
+    {
+      "id": "APP-006-admission-promotion",
+      "mutation": "Relax claim validation and return the caller-supplied claim.",
+      "test": "go test -mod=readonly -run '^TestEvidenceBoundary$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "APP fixture was promoted to synthetic_tls_registry_only; the test rejected the mutation."
+    },
+    {
+      "id": "APP6-session-deadline-route-removal",
+      "mutation": "Remove withUnexpiredHumanSession from POST /mutation only.",
+      "test": "go test -mod=readonly -run '^TestMutationBoundary$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "Expired-session POST /mutation returned 204; expected 401."
+    },
+    {
+      "id": "APP6-wrong-ca-trust",
+      "mutation": "Disable TLS certificate verification in the owned HTTP client.",
+      "test": "go test -mod=readonly -run '^TestRPConfiguration$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "TestRPConfiguration rejected a handler created with a valid CA from a different TLS issuer."
+    },
+    {
+      "id": "APP6-http-token-endpoint",
+      "mutation": "Omit HTTPS validation for metadata token_endpoint.",
+      "test": "go test -mod=readonly -run '^TestRPConfiguration$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "HTTPS authorization with HTTP token metadata was accepted; handler=true err=<nil>."
+    },
+    {
+      "id": "APP6-canary-raw-error-output",
+      "mutation": "Echo raw provider error text in the callback HTTP response.",
+      "test": "go test -mod=readonly -run '^TestEvidenceBoundary$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "TestEvidenceBoundary rejected the mutation after a synthetic sensitive canary appeared in captured output."
+    },
+    {
+      "id": "APP6-ER-T05-artifact-bytes",
+      "mutation": "Remove the legacy binary SHA256 versus artifact-binary SHA256 comparison.",
+      "test": "go test -mod=readonly -run '^TestEvidenceBoundary$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "ER-T05 binary-hash and artifact-bytes mismatch cases were promoted to synthetic_tls_registry_only; expected not_verified."
+    },
+    {
+      "id": "APP6-ER-T06-fail-retention",
+      "mutation": "Disable the classifier branch that retains a bound case failure.",
+      "test": "go test -mod=readonly -run '^TestEvidenceBoundary$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "ER-T06 bound legacy failures became not_verified; expected fail to remain separate from pass gates."
+    },
+    {
+      "id": "APP6-ER-T06-app-job-binding",
+      "mutation": "Remove JobID equality from APP event-to-execution matching.",
+      "test": "go test -mod=readonly -run '^TestEvidenceBoundary$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "ER-T06 unbound failure from a different job became a case fail instead of not_verified."
+    },
+    {
+      "id": "APP6-ER-T06-legacy-job-binding",
+      "mutation": "Remove JobID equality from legacy event-to-execution matching.",
+      "test": "go test -mod=readonly -run '^TestEvidenceBoundary$' -count=1 .",
+      "cwd": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck",
+      "exit_code": 1,
+      "detected": true,
+      "observed": "ER-T06 legacy unbound failure with a different job became MAN-MTLS:fail instead of not_verified."
+    }
+  ],
+  "summary": {
+    "target_mutations": 19,
+    "detected_after_test_update": 19,
+    "prior_independent_review": {
+      "review_task": "t_dbea8f0d",
+      "candidate_digest": "05bf9e9ae4d91b5d04e14994c2c7aaf55b7918deffc3e598f86f728491939324",
+      "target_mutations": 11,
+      "detected": 11
+    },
+    "rework_isolated_mutations": {
+      "target_mutations": 8,
+      "detected": 8,
+      "workspace": "/opt/data/cache/scratch/identity-app6-mutations-20261209-recheck"
+    },
+    "initial_misses": 2,
+    "miss_resolutions": [
+      "APP-002 state comparison: added same-browser wrong-state rejection to TestLoginTransaction; rerun detected the mutation.",
+      "APP6-ER-T06 legacy JobID binding: added table-driven legacy unbound-failure cases for run, attempt, job, artifact, and incomplete-run mismatches; rerun detected the mutation."
+    ],
+    "exploratory_mutation_attempts": [
+      {
+        "id": "APP6-ER-T06-legacy-job-binding-before-coverage",
+        "detected": false,
+        "exit_code": 0,
+        "resolution": "The first attempt showed the legacy classifier's JobID binding was not asserted. After adding ER-T06 legacy unbound-failure cases, the same mutation was rerun and detected (exit 1)."
+      }
+    ],
+    "production_worktree_mutated_for_experiments": false
+  }
+}

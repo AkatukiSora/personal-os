@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "source_review": {
+    "task_id": "t_dbea8f0d",
+    "review_json_sha256": "fea4ea8da8d3ff3cb2df2f4c0870575865cd3a427abd9f02cb312c22b5becd00",
+    "verdict": "changes_required"
+  },
+  "findings": [
+    {
+      "id": "APP6-SESSION-DEADLINE-ROUTES",
+      "severity": "blocking",
+      "paths": ["rp.go", "identity_test.go"],
+      "regression_tests": [
+        "TestMutationBoundary/expired_session_/mutation",
+        "TestMutationBoundary/expired_session_/approval"
+      ],
+      "resolution": "A shared expiry middleware now wraps /protected, POST /mutation, and POST /approval; POST /logout remains able to destroy an expired session. The expiry cases verify HTTP 401, zero mutation/approval side effects, and subsequent session invalidation.",
+      "isolated_mutation": "APP6-session-deadline-route-removal"
+    },
+    {
+      "id": "APP6-F003-CA-TOKEN-NEGATIVE-COVERAGE",
+      "severity": "blocking",
+      "paths": ["identity_test.go"],
+      "regression_tests": ["TestRPConfiguration"],
+      "resolution": "A separately keyed self-signed CA is rejected before discovery; HTTPS authorization metadata with an HTTP token endpoint is rejected, and the token endpoint is not contacted.",
+      "isolated_mutations": ["APP6-wrong-ca-trust", "APP6-http-token-endpoint"]
+    },
+    {
+      "id": "APP6-ER-T05-T07-COVERAGE",
+      "severity": "blocking",
+      "paths": ["identity_test.go"],
+      "regression_tests": ["TestEvidenceBoundary"],
+      "resolution": "Synthetic table-driven fixtures preserve the legacy binary/artifact/execution-step/source-manifest and review/environment/observation gates; cover missing, null, and mismatched binary evidence; distinguish unbound or incomplete failures from joined case failures; and retain joined failures when skip or missing-case events coexist.",
+      "claim_limit": "Synthetic classification and fixture coverage only; not hosted CI, provider, artifact/API/log, or production evidence."
+    },
+    {
+      "id": "APP6-CANARY-OUTPUT-COVERAGE",
+      "severity": "blocking",
+      "paths": ["identity_test.go"],
+      "regression_tests": [
+        "TestEvidenceBoundary/HTTP,_logger,_and_process_output_reject_synthetic_canaries"
+      ],
+      "resolution": "Synthetic credential/configuration canaries are checked across HTTP bodies and headers, the configured logger, captured process stdout/stderr, the session cookie, and stored session fields.",
+      "isolated_mutation": "APP6-canary-raw-error-output"
+    }
+  ],
+  "verification_scope": "Local tests and isolated scratch-copy mutations only. Hosted CI, real IdP/browser/Passkey, deployment, and adoption remain unverified."
+}
