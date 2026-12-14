@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "component": {"name": "synthetic-backend", "version": "0.0.0-synthetic", "kind": "backend"},
+  "detector": {"name": "go-licenses", "version": "v2.0.1"},
+  "dependencies": [
+    {
+      "name": "github.com/example/permissive",
+      "version": "v1.2.3",
+      "spdx": "MIT",
+      "repository": "https://github.com/example/permissive",
+      "license_text": "MIT License\n\nCopyright (c) 2024 Example Authors\n\n(synthetic full text)",
+      "notice": null,
+      "scope": "distributed",
+      "direct": true,
+      "copyright": ["Copyright (c) 2024 Example Authors"],
+      "artifact_sha256": null,
+      "source": "go-licenses",
+      "exception": null
+    },
+    {
+      "name": "pgregory.net/rapid",
+      "version": "v1.2.0",
+      "spdx": "MPL-2.0",
+      "repository": "https://pgregory.net/rapid",
+      "license_text": "Mozilla Public License Version 2.0\n\n(synthetic full text)",
+      "notice": null,
+      "scope": "test-only",
+      "direct": true,
+      "copyright": [],
+      "artifact_sha256": null,
+      "source": "go-licenses",
+      "exception": "rapid-test-only"
+    },
+    {
+      "name": "atlas-community",
+      "version": "v1.4.0",
+      "spdx": "MPL-2.0",
+      "repository": "https://github.com/ariga/atlas",
+      "license_text": "(synthetic Atlas Community license text)",
+      "notice": null,
+      "scope": "dev-ci-only",
+      "direct": true,
+      "copyright": [],
+      "artifact_sha256": "5f964b94afdb069661fb180fb07c2a536b8bccc6262296e3268411dfea3b95cc",
+      "source": "supplement",
+      "exception": "atlas-community-v1.4.0"
+    }
+  ]
+}

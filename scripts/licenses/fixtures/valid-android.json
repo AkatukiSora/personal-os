@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "component": {"name": "synthetic-android", "version": "0.0.0-synthetic", "kind": "android"},
+  "detector": {"name": "synthetic-gradle-detector", "version": "0.0.0"},
+  "dependencies": [
+    {
+      "name": "com.example:android-widget",
+      "version": "2.0.0",
+      "spdx": "ISC",
+      "repository": "https://example.invalid/android-widget",
+      "license_text": "ISC License\n\nCopyright (c) 2024 Example Authors\n\n(synthetic full text)",
+      "notice": null,
+      "scope": "distributed",
+      "direct": true,
+      "copyright": ["Copyright (c) 2024 Example Authors"],
+      "artifact_sha256": null,
+      "source": "supplement",
+      "exception": null
+    }
+  ]
+}

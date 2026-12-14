@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "component": {"name": "synthetic-pc-agent", "version": "0.0.0-synthetic", "kind": "pc-agent"},
+  "detector": {"name": "go-licenses", "version": "v2.0.1"},
+  "dependencies": [
+    {
+      "name": "github.com/example/agent-lib",
+      "version": "v0.9.0",
+      "spdx": "BSD-3-Clause",
+      "repository": "https://github.com/example/agent-lib",
+      "license_text": "BSD 3-Clause License\n\nCopyright (c) 2024 Example Authors\n\n(synthetic full text)",
+      "notice": null,
+      "scope": "distributed",
+      "direct": false,
+      "copyright": ["Copyright (c) 2024 Example Authors"],
+      "artifact_sha256": null,
+      "source": "go-licenses",
+      "exception": null
+    }
+  ]
+}
