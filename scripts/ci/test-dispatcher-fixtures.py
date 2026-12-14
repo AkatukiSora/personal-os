@@ -29,7 +29,7 @@ def prepare_fixture_root(fixture_root: Path, cases: list[dict] | None) -> Path:
     scripts = fixture_root / "scripts/ci"
     scripts.mkdir(parents=True)
     shutil.copytree(ROOT / ".github/workflows", fixture_root / ".github/workflows")
-    for name in ("check.sh", "dispatcher.py", "evidence.py", "install-syft.sh", "tool-pins.json", "with-postgres-dsn.py"):
+    for name in ("check.sh", "dispatcher.py", "evidence.py", "identity-realidp.py", "install-syft.sh", "tool-pins.json", "with-postgres-dsn.py"):
         shutil.copy(ROOT / "scripts/ci" / name, scripts / name)
     (fixture_root / "go.mod").write_text(
         "module fixture/root\n\ngo 1.27.4\n", encoding="utf-8"
@@ -670,6 +670,11 @@ class DispatcherContractTests(unittest.TestCase):
             scripts = fixture_root / "scripts/ci"
             for name in ("runtime-smoke.sh", "with-postgres-dsn.py", "runtime-smoke-cases.json"):
                 shutil.copy(ROOT / "scripts/ci" / name, scripts / name)
+            smoke_path = scripts / "runtime-smoke.sh"
+            smoke_text = smoke_path.read_text(encoding="utf-8")
+            copy_anchor = 'cp "$script_dir/check.sh" "$script_dir/dispatcher.py" "$script_dir/evidence.py"'
+            self.assertEqual(smoke_text.count(copy_anchor), 3)
+            smoke_path.write_text(smoke_text.replace(copy_anchor, copy_anchor + ' "$script_dir/identity-realidp.py"'), encoding="utf-8")
             log = fixture_root / "psql.jsonl"
             psql = fake_go.parent / "psql"
             psql.write_text(
@@ -1699,7 +1704,7 @@ func TestSkipped(t *testing.T) { t.Skip("synthetic skip") }
         cases: list[tuple[str, Callable[[dict[str, Any]], None], int]] = []
         cases.append(("top_unknown", lambda pins: pins.update({"unknown": "sentinel"}), 65))
         cases.append(("artifact_unknown", lambda pins: pins["verified_artifacts"][0].update({"unknown": "sentinel"}), 65))
-        for section in ("go", "atlas", "sqlc", "dbos", "golangci_lint", "syft", "postgres", "actions"):
+        for section in ("go", "atlas", "sqlc", "dbos", "golangci_lint", "syft", "postgres", "identity_realidp", "actions"):
             cases.append((f"{section}_unknown", lambda pins, key=section: pins[key].update({"unknown": "sentinel"}), 65))
         cases.extend(
             [
@@ -2017,7 +2022,7 @@ func TestSkipped(t *testing.T) { t.Skip("synthetic skip") }
                 "runner_image_version", "runner_uname",
             })
             self.assertEqual(len(inventory["tools"]), 5)
-            self.assertEqual(len(inventory["verified_artifacts"]), 9)
+            self.assertEqual(len(inventory["verified_artifacts"]), 17)
             self.assertTrue(all(set(row) == {
                 "name", "version", "download_url", "sha256", "license", "owner", "observed_version",
             } for row in inventory["tools"]))
@@ -2063,20 +2068,21 @@ func TestSkipped(t *testing.T) { t.Skip("synthetic skip") }
                 scripts = fixture_root / "scripts/ci"
                 shutil.copy(ROOT / "scripts/ci/runtime-smoke.sh", scripts / "runtime-smoke.sh")
                 shutil.copy(ROOT / "scripts/ci/runtime-smoke-cases.json", scripts / "runtime-smoke-cases.json")
+                smoke_path = scripts / "runtime-smoke.sh"
+                smoke_text = smoke_path.read_text(encoding="utf-8")
+                copy_anchor = 'cp "$script_dir/check.sh" "$script_dir/dispatcher.py" "$script_dir/evidence.py"'
+                self.assertEqual(smoke_text.count(copy_anchor), 3)
+                smoke_text = smoke_text.replace(copy_anchor, copy_anchor + ' "$script_dir/identity-realidp.py"')
                 if injected_exit is not None:
-                    smoke_path = scripts / "runtime-smoke.sh"
-                    smoke_text = smoke_path.read_text(encoding="utf-8")
                     anchor = 'parent_after="$(parent_evidence_snapshot)"'
                     self.assertIn(anchor, smoke_text)
-                    smoke_path.write_text(
-                        smoke_text.replace(
-                            anchor,
-                            'if [[ -n "${PERSONAL_OS_TEST_CHILD_EXIT:-}" ]]; then child_exit=$PERSONAL_OS_TEST_CHILD_EXIT; fi\n'
-                            + anchor,
-                            1,
-                        ),
-                        encoding="utf-8",
+                    smoke_text = smoke_text.replace(
+                        anchor,
+                        'if [[ -n "${PERSONAL_OS_TEST_CHILD_EXIT:-}" ]]; then child_exit=$PERSONAL_OS_TEST_CHILD_EXIT; fi\n'
+                        + anchor,
+                        1,
                     )
+                smoke_path.write_text(smoke_text, encoding="utf-8")
                 psql = fake_go.parent / "psql"
                 psql.write_text(
                     "#!/usr/bin/env python3\n"
@@ -2397,7 +2403,7 @@ func TestSkipped(t *testing.T) { t.Skip("synthetic skip") }
                     })
                     self.assertEqual(inventory["schema_version"], 1)
                     self.assertEqual(len(inventory["tools"]), 5)
-                    self.assertEqual(len(inventory["verified_artifacts"]), 9)
+                    self.assertEqual(len(inventory["verified_artifacts"]), 17)
                     for tool in inventory["tools"]:
                         self.assertEqual(set(tool), {"name", "version", "download_url", "sha256", "license", "owner", "observed_version"})
                         self.assertTrue(all(isinstance(value, str) for value in tool.values()))

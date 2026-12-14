@@ -1,0 +1,65 @@
+name: identity-realidp
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Non-starting supply audit; runtime remains denied
+        type: choice
+        required: true
+        options:
+          - supply
+          - runtime
+      release_sha256:
+        description: Bare lowercase SHA-256 of the anchored release bundle
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: identity-realidp-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  supply:
+    if: ${{ github.repository == 'AkatukiSora/personal-os' && github.repository_id == '1483793791' && github.repository_owner == 'AkatukiSora' && github.event.repository.owner.id == 80885196 && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.workflow_ref == 'AkatukiSora/personal-os/.github/workflows/identity-realidp.yaml@refs/heads/main' && github.workflow_sha == github.sha && github.actor == 'AkatukiSora' && github.actor_id == '80885196' && github.triggering_actor == 'AkatukiSora' && github.run_attempt == '1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      IDENTITY_MODE: ${{ inputs.mode }}
+      IDENTITY_RELEASE_SHA256: ${{ inputs.release_sha256 }}
+      RELEASE_BUNDLE_SHA256: "0000000000000000000000000000000000000000000000000000000000000000"
+      IDENTITY_REPOSITORY_ID: ${{ github.repository_id }}
+      IDENTITY_REPOSITORY_OWNER: ${{ github.repository_owner }}
+      IDENTITY_REPOSITORY_OWNER_ID: ${{ github.event.repository.owner.id }}
+      IDENTITY_ACTOR: ${{ github.actor }}
+      IDENTITY_ACTOR_ID: ${{ github.actor_id }}
+      IDENTITY_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+      IDENTITY_RUN_ATTEMPT: ${{ github.run_attempt }}
+    steps:
+      - name: Checkout the workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Set up the pinned Go toolchain
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install pinned Syft
+        run: bash scripts/ci/install-syft.sh
+      - name: Run the requested identity stage
+        id: identity
+        run: python3 scripts/ci/identity-realidp.py "$IDENTITY_MODE"
+      - name: Upload only the sanitized supply archive
+        if: ${{ success() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: identity-realidp-supply-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .ci-evidence/identity-realidp-supply/supply-evidence.tar
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: false

@@ -34,6 +34,20 @@ dispatcher は suite ごとに `.ci-evidence/<suite>/summary.json`、`events.jso
 
 `runtime-smoke` の shell event は、まず `.ci-evidence` の外にある private な一時 directory（mode `0700`、file は `0600`）へ書く。dispatcher が検証した canonical な event だけを公開 evidence に置き、正常終了または検出した失敗では一時 directory を削除する。SIGTERM（job の cancel を含む）、SIGKILL、runner の crash など、削除の前に処理が強制停止される場合は、producer が出した認証情報を含み得る raw な shell JSONL が、runner の file system に残り得る。これは upload の対象外だが、削除や安全な消去の保証ではない。同じ UID または特権を持つ runner 上の主体からの参照は、この mode では防げない。ゼロ化、完全な削除、runner の破棄時期は保証しない。
 
+## Identity 供給監査
+
+`.github/workflows/identity-realidp.yaml` は手動実行専用である。`mode=supply` は固定済み Pocket ID、Playwright、npm package の非起動取得と監査に限る。`mode=runtime` は供給記録を検証した後も、このbootstrap実装では拒否する。実行許可、GitHub policyの設定、実供給物の監査結果をこのworkflowが作り出すことはない。
+
+workflow は固定repository/ref/workflow/actor contextと `run_attempt=1` をjob開始前に確認し、checkoutには実行workflowと同じ `github.workflow_sha` を使う。これはGitHub Actions policyの独立読戻しを代替しない。policy未確認、公開前、release anchor未設定の状態では実行・公開しない。入力 `release_sha256` は本文中の固定release bundleとの一致確認にだけ使い、権限を付与しない。
+
+供給成果物はprivate一時領域で検証し、secret canary検査とcleanup readbackが通った場合だけ `.ci-evidence/identity-realidp-supply/supply-evidence.tar` を明示uploadする。workflowはこの単一archive以外をuploadしない。Node、browser、PostgreSQL service、authentikは起動しない。
+
+公開済みbundleのraw bytesを次のmarker間に置く。`null` は未公開placeholderであり、release bundleではない。
+
+<!-- identity-realidp-release:v1:begin -->
+null
+<!-- identity-realidp-release:v1:end -->
+
 ## 完了条件の境界
 
 `runtime-smoke` は固定 PostgreSQL service への接続、合成データの書込・読取・cleanup を確認する。これは POC-018 の Testcontainers による障害再現、必要権限、実行コマンド、観測結果、採否の証明ではない。POC-018 の独立検証と採用、および M-integration の全 Wave 1 suite に対する clean `strict-wave1` CI が終わるまで、Issue #91 は閉じない。
