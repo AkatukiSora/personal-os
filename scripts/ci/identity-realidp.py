@@ -355,8 +355,9 @@ def validate_supply_manifest(raw: bytes, root: Path, pins: dict[str, Any]) -> di
         if not isinstance(item, dict) or set(item) != {"path", "sha256", "role"} or item["role"] not in roles:
             raise EvidenceError("E_SCHEMA")
         name = item["path"]
-        if not isinstance(name, str) or not re.fullmatch(r"(?:legal|notice|metadata|sbom)/[A-Za-z0-9._/-]+", name) or any(x in {".", ".."} for x in PurePosixPath(name).parts):
+        if not isinstance(name, str) or not name.startswith(("legal/", "notice/", "metadata/", "sbom/")):
             raise ValueError("E_EVIDENCE_PATH")
+        _safe_relative_path(name, "supply_file_path")
         if name in available or not isinstance(item["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", item["sha256"]):
             raise EvidenceError("E_SCHEMA")
         expected_prefix = {"license": "legal/", "notice": "notice/", "sbom": "sbom/", "public_manifest": "metadata/", "lock": "metadata/", "audit_report": "metadata/"}[item["role"]]
@@ -481,8 +482,9 @@ def _add_reference(references: dict[str, str], item: object) -> None:
     if not isinstance(item, dict) or set(item) != {"path", "sha256"} or not isinstance(item["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", item["sha256"]):
         raise EvidenceError("E_SCHEMA")
     name = item["path"]
-    if not isinstance(name, str) or not re.fullmatch(r"(?:legal|notice|metadata|sbom)/[A-Za-z0-9._/-]+", name) or any(x in {".", ".."} for x in PurePosixPath(name).parts):
+    if not isinstance(name, str) or not name.startswith(("legal/", "notice/", "metadata/", "sbom/")):
         raise ValueError("E_EVIDENCE_PATH")
+    _safe_relative_path(name, "supply_file_path")
     if name in references and references[name] != item["sha256"]:
         raise EvidenceError("E_SCHEMA")
     references[name] = item["sha256"]

@@ -728,9 +728,21 @@ class IdentitySupplyContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "verified-supply"
             root.mkdir()
-            record, _ = write_supply_fixture(module, root)
-            relative = record["files"][0]["path"]
-            self.assertEqual(module._safe_relative_path(relative, "supply_file_path"), relative)
+            record, files, _ = valid_supply_fixture(module, root)
+            original_path = record["components"][0]["license_files"][0]["path"]
+            unusual_path = "legal/image/pocket-id/LICENSE @vendor.txt"
+            data = files.pop(original_path)
+            files[unusual_path] = data
+            (root / original_path).unlink()
+            target = root / unusual_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            record["components"][0]["license_files"][0]["path"] = unusual_path
+            for item in record["files"]:
+                if item["path"] == original_path:
+                    item["path"] = unusual_path
+            manifest = refresh_supply_fixture(root, record)
+            self.assertEqual(module.validate_supply(manifest, files, pins)["audit"]["status"], "pass")
             posix_absolute = str(root / "synthetic-outside-public-file")
             with self.assertRaises(module.GateFailure) as denied:
                 module._safe_relative_path(posix_absolute, "supply_file_path")
