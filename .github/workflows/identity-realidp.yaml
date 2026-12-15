@@ -52,4 +52,4 @@ jobs:
           path: .ci-evidence/identity-realidp-supply/supply-evidence.tar
           if-no-files-found: error
           retention-days: 7
-          include-hidden-files: false
+          include-hidden-files: true
