@@ -121,6 +121,18 @@ class LicenseCheckerTest(unittest.TestCase):
             self.assertEqual(d.build()[0], 0)
             self.assertTrue(d.out.exists())
 
+    def test_two_license_names_for_one_file_are_each_judged_in_either_order(self):
+        # Why: go-licenses emits one row per detected license name for the same file.
+        # Risk: collapsing them keeps only the first row, so a GPL row is silently dropped depending on order.
+        # Invariant: MIT+GPL-3.0 for the same package is rejected whichever row comes first.
+        mit = ("example.com/lib/a", "v1.0.0", "MIT", MIT_TEXT)
+        gpl = ("example.com/lib/a", "v1.0.0", "GPL-3.0", MIT_TEXT)
+        for rows in ([mit, gpl], [gpl, mit]):
+            with self.subTest(first=rows[0][2]), tempfile.TemporaryDirectory() as tmp:
+                d = FakeDetector(tmp, [APP, LIB], rows, rows)
+                self.assertEqual(d.build()[0], 1)
+                self.assertFalse(d.out.exists())
+
     def test_detector_failures_reject_instead_of_passing(self):
         # Why: the detector is the only source of truth for what ships.
         # Risk: a crash, a wrong tool version, or an unidentified license is read as "no problem".

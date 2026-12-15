@@ -231,7 +231,7 @@ def build(args):
                     p for p in Path(license_path).parent.iterdir() if p.is_file() and p.name.upper().startswith("NOTICE")
                 )
                 notice = "\n".join(p.read_text(encoding="utf-8") for p in notices) or None
-            key = (module["Path"], version, text)
+            key = (module["Path"], version, spdx, text)
             if key not in deps:
                 deps[key] = {
                     "name": module["Path"],
