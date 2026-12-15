@@ -145,12 +145,7 @@ def pin_env() -> dict[str, str]:
     }
 
 
-# The administrator's manual dispatch on main, with valid pins.
-ADMIN_ENV = {
-    "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
-    "GITHUB_ACTOR_ID": "80885196", "GITHUB_TRIGGERING_ACTOR": "AkatukiSora",
-    "GITHUB_SHA": "c" * 40, **pin_env(),
-}
+VALID_ENV = {"GITHUB_SHA": "c" * 40, **pin_env()}
 
 
 def refresh_supply_fixture(root: Path, record: dict) -> bytes:
@@ -260,43 +255,7 @@ def rewrite_supply_fixture(root: Path, record: dict, files: dict[str, bytes], pa
 
 
 class IdentitySupplyContractTests(unittest.TestCase):
-    # Why/Risk/Invariant: only the administrator's manual dispatch on main may start network or
-    # process effects; a run by anyone else, from another ref or by another event must stop at G.
-    def test_main_reaches_supply_only_for_the_admin_dispatch_on_main(self):
-        module = load_supply_module()
-        with patch.dict(module.os.environ, ADMIN_ENV, clear=True), patch.object(module, "run_supply", return_value=0) as supply:
-            self.assertEqual(module.main(["supply"]), 0)
-        supply.assert_called_once()
-        self.assertEqual(supply.call_args.args[1], ADMIN_ENV["GITHUB_SHA"])
-        changes = (
-            {"GITHUB_ACTOR_ID": "1"}, {"GITHUB_TRIGGERING_ACTOR": "OtherUser"}, {"GITHUB_REF": "refs/heads/feature"},
-            {"GITHUB_EVENT_NAME": "push"}, {"GITHUB_EVENT_NAME": "schedule"},
-            *({key: None} for key in ("GITHUB_ACTOR_ID", "GITHUB_TRIGGERING_ACTOR", "GITHUB_REF", "GITHUB_EVENT_NAME")),
-        )
-        for change in changes:
-            env = {key: value for key, value in (ADMIN_ENV | change).items() if value is not None}
-            with self.subTest(change=change), patch.dict(module.os.environ, env, clear=True), \
-                 patch.object(module, "urlopen") as network, patch.object(module.subprocess, "run") as process, \
-                 patch("sys.stderr", new=io.StringIO()):
-                self.assertEqual(module.main(["supply"]), 69)
-            network.assert_not_called()
-            process.assert_not_called()
-
-    # Why/Risk/Invariant: runtime must never start from this bootstrap, even for the administrator.
-    def test_runtime_is_denied_even_for_the_admin(self):
-        module = load_supply_module()
-        with patch.dict(module.os.environ, ADMIN_ENV, clear=True), patch.object(module, "run_supply") as supply, \
-             patch.object(module, "urlopen") as network, patch.object(module.subprocess, "run") as process, \
-             patch("sys.stderr", new=io.StringIO()):
-            self.assertEqual(module.main(["runtime"]), 69)
-        supply.assert_not_called()
-        network.assert_not_called()
-        process.assert_not_called()
-        with self.assertRaises(module.GateFailure) as denied:
-            module.authorize_execution("runtime", ("docker", "pull", "--platform", "linux/amd64", "ghcr.io/pocket-id/pocket-id@sha256:" + "a" * 64), None)
-        self.assertEqual((denied.exception.code, denied.exception.owner), (69, "runtime_denied"))
-
-    # Why/Risk/Invariant: only the fixed docker/syft argv on digest-pinned images from the two known
+    # Why/Risk/Contract: only the fixed docker/syft argv on digest-pinned images from the two known
     # sources may reach a subprocess; a mutable tag, another source or any extra argument must not.
     def test_subprocess_reaches_only_fixed_digest_pinned_argv(self):
         module = load_supply_module()
@@ -344,7 +303,7 @@ class IdentitySupplyContractTests(unittest.TestCase):
     # npm pin, must stop before any network or process effect.
     def test_main_rejects_unpinned_or_unknown_pins_before_any_effect(self):
         module = load_supply_module()
-        pins = module.read_env_pins(ADMIN_ENV)
+        pins = module.read_env_pins(VALID_ENV)
         self.assertEqual(pins["images"]["pocket-id"]["index_digest"], "sha256:" + sha(image_fixture("pocket-id")[0]))
         digest = "@sha256:" + "a" * 64
         changes = {
@@ -358,7 +317,7 @@ class IdentitySupplyContractTests(unittest.TestCase):
             "npm version is a tag": {"IDENTITY_PLAYWRIGHT_NPM_VERSION": "latest"},
         }
         for label, change in changes.items():
-            env = {key: value for key, value in (ADMIN_ENV | change).items() if value is not None}
+            env = {key: value for key, value in (VALID_ENV | change).items() if value is not None}
             with self.subTest(label=label), patch.dict(module.os.environ, env, clear=True), \
                  patch.object(module, "urlopen") as network, patch.object(module.subprocess, "run") as process, \
                  patch("sys.stderr", new=io.StringIO()):
@@ -366,9 +325,8 @@ class IdentitySupplyContractTests(unittest.TestCase):
             network.assert_not_called()
             process.assert_not_called()
 
-    # Why/Risk/Contract: the producer's own commands must pass G and its evidence must verify against
-    # the same pins; otherwise the first hosted run fails or ships evidence the verifier rejects.
-    def test_run_supply_issues_only_g_allowed_commands_and_produces_verifiable_evidence(self):
+    # Why/Risk/Contract: the producer's commands must use the same fixed argv accepted by the supply boundary; otherwise the hosted audit cannot complete safely.
+    def test_run_supply_uses_fixed_argv_and_produces_verifiable_evidence(self):
         module = load_supply_module()
         pins = module.read_env_pins(pin_env())
         served = {}
@@ -571,12 +529,12 @@ class IdentitySupplyContractTests(unittest.TestCase):
     # transport failure or tampered bytes must not start a controlled process.
     def test_main_supply_reaches_transport_and_stops_before_process_on_io_failure(self):
         module = load_supply_module()
-        with patch.dict(module.os.environ, ADMIN_ENV, clear=True), patch("sys.stderr", new=io.StringIO()):
+        with patch.dict(module.os.environ, VALID_ENV, clear=True), patch("sys.stderr", new=io.StringIO()):
             with patch.object(module, "urlopen", side_effect=OSError("synthetic registry transport failure")) as read, \
                  patch.object(module.subprocess, "run") as run:
                 self.assertEqual(module.main(["supply"]), 69)
             read.assert_called()
-            self.assertTrue(read.call_args.args[0].full_url.endswith(ADMIN_ENV["IDENTITY_POCKET_ID_IMAGE"].rsplit("@", 1)[1]))
+            self.assertTrue(read.call_args.args[0].full_url.endswith(VALID_ENV["IDENTITY_POCKET_ID_IMAGE"].rsplit("@", 1)[1]))
             run.assert_not_called()
             with patch.object(module, "urlopen", return_value=io.BytesIO(b"tampered pinned manifest")) as read_bad, \
                  patch.object(module.subprocess, "run") as run_bad:
@@ -598,23 +556,21 @@ class IdentitySupplyContractTests(unittest.TestCase):
                 archive.addfile(member, io.BytesIO(data))
             tree = {"supply-evidence.tar": artifact}
             cleanup = lambda: {"containers": [], "volumes": [], "private_root_exists": False}
-            result = module.release_artifact("supply", tree, {"stdout": b""}, [b"\xffsecret"], cleanup)
+            result = module.release_artifact(tree, {"stdout": b""}, [b"\xffsecret"], cleanup)
             self.assertEqual(result, [".ci-evidence/identity-realidp-supply/supply-evidence.tar"])
             raw_env_canary = b"SUP024_SYNTHETIC_PRIVATE_ENV_CANARY"
             with self.assertRaisesRegex(ValueError, "E_CANARY_DETECTED"):
-                module.release_artifact("supply", tree, {"env": raw_env_canary}, [raw_env_canary], cleanup)
+                module.release_artifact(tree, {"env": raw_env_canary}, [raw_env_canary], cleanup)
             mark_selector(("SUP-024_no_raw_env_or_inspect", "raw env buffer"))
             inspect_canary = b"SUP024_SYNTHETIC_INSPECT_CANARY"
             inspect_document = json.dumps({"Config": {"Env": ["TOKEN=" + inspect_canary.decode()]}, "State": {"Running": False}}).encode()
             with self.assertRaisesRegex(ValueError, "E_CANARY_DETECTED"):
-                module.release_artifact("supply", tree, {"docker-inspect": inspect_document}, [inspect_canary], cleanup)
+                module.release_artifact(tree, {"docker-inspect": inspect_document}, [inspect_canary], cleanup)
             mark_selector(("SUP-024_no_raw_env_or_inspect", "full inspect document"))
             with self.assertRaisesRegex(ValueError, "E_CANARY_DETECTED"):
-                module.release_artifact("supply", tree, {"stderr": b"%FFsecret"}, [b"\xffsecret"], cleanup)
+                module.release_artifact(tree, {"stderr": b"%FFsecret"}, [b"\xffsecret"], cleanup)
             with self.assertRaises(module.GateFailure):
-                module.release_artifact("runtime", tree, {}, [b"x"], cleanup)
-            with self.assertRaises(module.GateFailure):
-                module.release_artifact("supply", tree, {}, [b"x"], lambda: {"containers": ["left"], "volumes": [], "private_root_exists": False})
+                module.release_artifact(tree, {}, [b"x"], lambda: {"containers": ["left"], "volumes": [], "private_root_exists": False})
 
     # Why/Risk/Contract: an omitted public artifact must never produce a release path.
     def test_release_artifact_rejects_missing_public_artifact(self):
@@ -628,11 +584,11 @@ class IdentitySupplyContractTests(unittest.TestCase):
                 archive.addfile(member, io.BytesIO(data))
             cleanup = lambda: {"containers": [], "volumes": [], "private_root_exists": False}
             self.assertEqual(
-                module.release_artifact("supply", {"supply-evidence.tar": artifact}, {}, [b"SUP024_OMISSION_CANARY_NOT_PRESENT"], cleanup),
+                module.release_artifact({"supply-evidence.tar": artifact}, {}, [b"SUP024_OMISSION_CANARY_NOT_PRESENT"], cleanup),
                 [".ci-evidence/identity-realidp-supply/supply-evidence.tar"],
             )
             with self.assertRaises(module.GateFailure) as denied:
-                module.release_artifact("supply", {}, {}, [b"synthetic"], cleanup)
+                module.release_artifact({}, {}, [b"synthetic"], cleanup)
             self.assertEqual(denied.exception.owner, "artifact_allowlist")
 
     # Why/Risk/Contract: negative supply records cannot be treated as pass
@@ -742,7 +698,7 @@ class IdentitySupplyContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.dict(module.os.environ, pin_env(), clear=True):
             root = Path(directory)
             record, _ = write_supply_fixture(module, root)
-            args = ["verify", "--mode", "supply", "--root", str(root)]
+            args = ["verify", "--root", str(root)]
             self.assertEqual(module.main(args), 0)
             record["audit"]["scan_scope"] = "all_layers"
             refresh_supply_fixture(root, record)

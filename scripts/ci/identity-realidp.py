@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate pinned identity supply evidence; runtime is never enabled here."""
+"""Validate pinned identity supply evidence."""
 from __future__ import annotations
 
 import argparse
@@ -21,8 +21,6 @@ from urllib.request import Request, urlopen
 
 from evidence import EvidenceError, strict_json_loads
 
-ADMIN_LOGIN = "AkatukiSora"
-ADMIN_ACTOR_ID = "80885196"
 # The only registries and repositories this script may fetch from; a pin must name one of them.
 IMAGE_SOURCES = {
     "pocket-id": ("IDENTITY_POCKET_ID_IMAGE", "ghcr.io", "pocket-id/pocket-id"),
@@ -35,7 +33,7 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 class GateFailure(ValueError):
-    """A private, test-observable G denial with a safe public code."""
+    """A private, test-observable failure with a safe public code."""
 
     def __init__(self, code: int, owner: str):
         self.code = code
@@ -43,21 +41,8 @@ class GateFailure(ValueError):
         super().__init__("E_INPUT_INVALID" if code == 65 else "E_NOT_AUTHORIZED")
 
 
-def authorize_dispatch(env: dict[str, str]) -> None:
-    """G for the run: only the administrator's manual dispatch on main may reach an external effect."""
-    if (
-        env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
-        or env.get("GITHUB_REF") != "refs/heads/main"
-        or env.get("GITHUB_ACTOR_ID") != ADMIN_ACTOR_ID
-        or env.get("GITHUB_TRIGGERING_ACTOR") != ADMIN_LOGIN
-    ):
-        raise GateFailure(69, "dispatch_context")
-
-
-def authorize_execution(mode: str, argv: tuple[str, ...], private_root: Path | None) -> None:
-    """G for subprocesses: runtime is never enabled, and supply may run only the fixed argv below."""
-    if mode != "supply":
-        raise GateFailure(69, "runtime_denied")
+def validate_supply_argv(argv: tuple[str, ...], private_root: Path | None) -> None:
+    """Allow only the fixed, non-starting commands used to collect pinned supply evidence."""
     if private_root is not None and re.fullmatch(r"identity-realidp-[A-Za-z0-9_-]+", private_root.name) is None:
         raise GateFailure(69, "private_root_binding")
     syft = shutil.which("syft")
@@ -594,9 +579,9 @@ def verify_supply_root(root: Path, pins: dict[str, Any]) -> dict[str, Any]:
     return validate_supply(manifest, files, pins)
 
 
-def release_artifact(mode: str, public_tree: dict[str, Path], controlled_buffers: dict[str, bytes], private_canaries: list[bytes], cleanup_readback: Any) -> list[str]:
+def release_artifact(public_tree: dict[str, Path], controlled_buffers: dict[str, bytes], private_canaries: list[bytes], cleanup_readback: Any) -> list[str]:
     """Return a fixed allowlist only after secret scan and cleanup readback."""
-    if mode != "supply" or set(public_tree) != {"supply-evidence.tar"}:
+    if set(public_tree) != {"supply-evidence.tar"}:
         raise GateFailure(65, "artifact_allowlist")
     source = public_tree["supply-evidence.tar"]
     if source.is_symlink() or not source.is_file():
@@ -728,7 +713,7 @@ def _npm_package_evidence(name: str, archive_raw: bytes, pinned: dict[str, Any])
 
 
 def _run(argv: tuple[str, ...], private_root: Path | None, controlled_buffers: dict[str, bytes]) -> bytes:
-    authorize_execution("supply", argv, private_root)
+    validate_supply_argv(argv, private_root)
     completed = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
     controlled_buffers[f"process-{len(controlled_buffers)}"] = completed.stdout + completed.stderr
     if completed.returncode != 0:
@@ -905,7 +890,7 @@ def run_supply(pins: dict[str, Any], checkout_oid: str, root: Path) -> int:
             # Images declaring volumes are rejected before Docker create; no volume command is issued.
             return {"containers": remaining, "volumes": [], "private_root_exists": private_root.exists()}
 
-        released = release_artifact("supply", {"supply-evidence.tar": artifact_path}, controlled_buffers, [os.urandom(32) for _ in range(3)], cleanup_readback)
+        released = release_artifact({"supply-evidence.tar": artifact_path}, controlled_buffers, [os.urandom(32) for _ in range(3)], cleanup_readback)
     finally:
         for container in reversed(created_containers):
             execute(("docker", "rm", container))
@@ -931,22 +916,18 @@ def run_supply(pins: dict[str, Any], checkout_oid: str, root: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("supply", "runtime", "verify"))
-    parser.add_argument("--mode", choices=("supply",))
+    parser.add_argument("command", choices=("supply", "verify"))
     parser.add_argument("--root", type=Path)
     args = parser.parse_args(argv)
     env = dict(os.environ)
     try:
         if args.command == "verify":
-            if args.mode != "supply" or args.root is None:
+            if args.root is None:
                 raise GateFailure(65, "verify_arguments")
             verify_supply_root(args.root, read_env_pins(env))
             return 0
-        if args.mode is not None or args.root is not None:
+        if args.root is not None:
             raise GateFailure(65, "supply_arguments")
-        authorize_dispatch(env)
-        if args.command == "runtime":
-            authorize_execution("runtime", (), None)
         if re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", env.get("GITHUB_SHA", "")) is None:
             raise GateFailure(65, "checkout_oid")
         return run_supply(read_env_pins(env), env["GITHUB_SHA"], Path(__file__).resolve().parents[2])

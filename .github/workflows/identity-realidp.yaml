@@ -1,15 +1,13 @@
 name: identity-realidp
 
 on:
+  pull_request:
+    paths:
+      - .github/workflows/identity-realidp.yaml
+      - scripts/ci/identity-realidp.py
+      - scripts/ci/test-identity-realidp-supply.py
+      - renovate.json
   workflow_dispatch:
-    inputs:
-      mode:
-        description: Non-starting supply audit; runtime remains denied
-        type: choice
-        required: true
-        options:
-          - supply
-          - runtime
 
 permissions:
   contents: read
@@ -20,11 +18,9 @@ concurrency:
 
 jobs:
   supply:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor_id == '80885196' && github.triggering_actor == 'AkatukiSora' && inputs.mode == 'supply' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
-      IDENTITY_MODE: ${{ inputs.mode }}
       IDENTITY_POCKET_ID_IMAGE: ghcr.io/pocket-id/pocket-id:v3.0.0@sha256:1245337d448f53626d7dad60babd8971360ffc1feef7950a49664b6ba69d7002
       IDENTITY_PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
       IDENTITY_PLAYWRIGHT_NPM_VERSION: 1.66.0
@@ -41,9 +37,9 @@ jobs:
           cache: false
       - name: Install pinned Syft
         run: bash scripts/ci/install-syft.sh
-      - name: Run the requested identity stage
+      - name: Run the identity supply audit
         id: identity
-        run: python3 scripts/ci/identity-realidp.py "$IDENTITY_MODE"
+        run: python3 scripts/ci/identity-realidp.py supply
       - name: Upload only the sanitized supply archive
         if: ${{ success() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
