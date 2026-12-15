@@ -42,7 +42,7 @@ dispatcher は suite ごとに `.ci-evidence/<suite>/summary.json`、`events.jso
 
 供給監査の Syft は既定の squashed scope で走査し、全 layer を監査したとは主張しない。image 内で対応するライセンス全文を見つけられない component は、`metadata/audit-report.json` の `license_absent` に name・version・purl を記録する。
 
-許可リスト外でも SPDX 2.3 の構文上有効な expression は失敗にせず、`metadata/supply.json` の component に expression をそのまま残して `decision: unreviewed` とする。`metadata/audit-report.json` の `license_unreviewed` には name・version・purl・license_expression を列挙する。識別子は SPDX license-list 3.29.0 に照合する（SPDX 2.3 の演算子は大文字小文字を区別する）。この合成 CI 監査は再配布物のライセンス適合判断ではなく、適合性はプロジェクトのライセンス方針に従って別途確認する。見つかったライセンス全文の収録・照合、空 expression や `NOASSERTION` の拒否は維持する。
+許可リスト外でも SPDX 2.3 の構文上有効な expression は失敗にせず、`metadata/supply.json` の component に expression をそのまま残して `decision: unreviewed` とする。`NONE` / `NOASSERTION` も同様に原文のまま記録する。`metadata/audit-report.json` の `license_unreviewed` には name・version・purl・license_expression を列挙する。識別子は SPDX license-list 3.29.0 に照合する（SPDX 2.3 の演算子は大文字小文字を区別する）。この合成 CI 監査は再配布物のライセンス適合判断ではなく、適合性はプロジェクトのライセンス方針に従って別途確認する。見つかったライセンス全文の収録・照合、空 expression や `blocked` decision の拒否は維持する。
 
 供給成果物は private 一時領域で検証し、secret canary 検査と cleanup readback が通った場合だけ `.ci-evidence/identity-realidp-supply/supply-evidence.tar` を明示 upload する。workflow はこの単一 archive 以外を upload しない。Node、browser、PostgreSQL service、authentik は起動しない。
 

@@ -29,7 +29,8 @@ EXPECTED_SELECTORS = (
     ("SUP-015_layer_blob_hash_mismatch", "single"),
     ("SUP-016_missing_license_or_notice", "remove referenced LICENSE"),
     ("SUP-016_missing_license_or_notice", "remove referenced NOTICE"),
-    ("SUP-017_license_expression_unresolved", "NOASSERTION"),
+    ("SUP-017_unreviewed_license_record", "NONE"),
+    ("SUP-017_unreviewed_license_record", "NOASSERTION"),
     ("SUP-017_unreviewed_license_record", "weak-copyleft"),
     ("SUP-018_SBOM_incomplete_coverage_block", "single"),
     ("SUP-020_outside_or_symlink_artifact_reject", "absolute outside path"),
@@ -714,12 +715,6 @@ class IdentitySupplyContractTests(unittest.TestCase):
                 module.validate_supply(raw, missing_notice, pins)
             self.assertEqual(notice_error.exception.owner, "supply_file_closure")
             mark_selector(("SUP-016_missing_license_or_notice", "remove referenced NOTICE"))
-            changed_record = json.loads(raw)
-            changed_record["components"][0]["license_expression"] = "NOASSERTION"
-            changed_manifest = refresh_supply_fixture(root, changed_record)
-            with self.assertRaisesRegex(ValueError, "E_LICENSE_UNRESOLVED"):
-                module.validate_supply(changed_manifest, baseline_files, pins)
-            mark_selector(("SUP-017_license_expression_unresolved", "NOASSERTION"))
             record["audit"]["scan_scope"] = "all_layers"
             blocked = json.dumps(record, ensure_ascii=False, indent=2).encode() + b"\n"
             with self.assertRaises(module.EvidenceError):
@@ -891,20 +886,29 @@ class IdentitySupplyContractTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "E_LICENSE_UNRESOLVED"):
                         module.validate_supply(raw, files, pins)
 
-    # Why/Risk/Contract: NOASSERTION in the actual SBOM mapping must block supply acceptance.
-    def test_supply_rejects_noassertion_license(self):
+    # Why/Risk/Contract: unasserted SPDX values must remain visible without being mistaken for approval.
+    def test_supply_records_unasserted_license(self):
         module = load_supply_module()
         pins = module.read_env_pins(pin_env())
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             record, files, _ = valid_supply_fixture(module, root)
-            record["components"][0]["license_expression"] = "NOASSERTION"
             sbom_path = "sbom/pocket-id.spdx.json"
-            sbom = json.loads(files[sbom_path])
-            sbom["packages"][0]["licenseConcluded"] = "NOASSERTION"
-            _, changed_files, changed_raw = rewrite_supply_fixture(root, record, files, sbom_path, json.dumps(sbom).encode())
-            with self.assertRaisesRegex(ValueError, "E_LICENSE_UNRESOLVED"):
-                module.validate_supply(changed_raw, changed_files, pins)
+            for expression in ("NONE", "NOASSERTION"):
+                with self.subTest(expression=expression):
+                    record["components"][0]["license_expression"] = expression
+                    record["components"][0]["decision"] = "unreviewed"
+                    sbom = json.loads(files[sbom_path])
+                    sbom["packages"][0]["licenseConcluded"] = expression
+                    _, changed_files, changed_raw = rewrite_supply_fixture(root, record, files, sbom_path, json.dumps(sbom).encode())
+                    validated = module.validate_supply(changed_raw, changed_files, pins)
+                    self.assertEqual(validated["components"][0]["license_expression"], expression)
+                    self.assertEqual(validated["components"][0]["decision"], "unreviewed")
+                    self.assertEqual(json.loads(changed_files["metadata/audit-report.json"])["license_unreviewed"], [{
+                        "name": validated["components"][0]["name"], "version": "1.0",
+                        "purl": validated["components"][0]["purl"], "license_expression": expression,
+                    }])
+                    mark_selector(("SUP-017_unreviewed_license_record", expression))
 
     # Why/Risk/Contract: a non-allowlisted SPDX expression must remain visible as unreviewed, not be misrepresented as approved.
     def test_supply_records_unreviewed_weak_copyleft(self):

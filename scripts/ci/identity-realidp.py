@@ -163,6 +163,8 @@ x11vnc-openssl-exception
 
 
 def _license_requires_review(expression: str) -> bool:
+    if expression in {"NONE", "NOASSERTION"}:
+        return True
     tokens = re.findall(r"[A-Za-z0-9.-]+(?::[A-Za-z0-9.-]+)?\+?|[()]", expression)
     if not tokens or "".join(tokens) != re.sub(r"[ \t\r\n]+", "", expression):
         raise ValueError("E_LICENSE_UNRESOLVED")
