@@ -977,6 +977,11 @@ def main(argv: list[str] | None = None) -> int:
         if frame is not None:
             while frame.tb_next is not None:
                 frame = frame.tb_next
+            if frame.tb_frame.f_code.co_name == "validate_supply_manifest":
+                component = frame.tb_frame.f_locals.get("component")
+                license_files = component.get("license_files") if isinstance(component, dict) else None
+                if isinstance(license_files, list):
+                    print(f"value_error_license_files={'present' if license_files else 'absent'}", file=sys.stderr)
             print(f"value_error_location={frame.tb_frame.f_code.co_name}:{frame.tb_lineno}", file=sys.stderr)
         return 69
 
