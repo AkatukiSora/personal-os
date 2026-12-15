@@ -36,17 +36,11 @@ dispatcher は suite ごとに `.ci-evidence/<suite>/summary.json`、`events.jso
 
 ## Identity 供給監査
 
-`.github/workflows/identity-realidp.yaml` は手動実行専用である。`mode=supply` は固定済み Pocket ID、Playwright、npm package の非起動取得と監査に限る。`mode=runtime` は供給記録を検証した後も、このbootstrap実装では拒否する。実行許可、GitHub policyの設定、実供給物の監査結果をこのworkflowが作り出すことはない。
+`.github/workflows/identity-realidp.yaml` は手動実行専用である。`mode=supply` は固定済み Pocket ID、Playwright、npm package の非起動取得と監査を行い、この供給実行時にのみ監査結果を生成する。`mode=runtime` ではworkflowのjobは開始されない。Python の `identity-realidp.py runtime` も供給記録を読む前に実行を拒否し、外部取得や subprocess を起動しない。workflow は実行許可を付与せず、GitHub Actions policy を設定・変更しない。
 
-workflow は固定repository/ref/workflow/actor contextと `run_attempt=1` をjob開始前に確認し、checkoutには実行workflowと同じ `github.workflow_sha` を使う。これはGitHub Actions policyの独立読戻しを代替しない。policy未確認、公開前、release anchor未設定の状態では実行・公開しない。入力 `release_sha256` は本文中の固定release bundleとの一致確認にだけ使い、権限を付与しない。
+workflow は、管理者本人が `main` から手動実行した場合だけ job を開始し、同じ4値（event、ref、`actor_id`、`triggering_actor`）を `identity-realidp.py` の冒頭でも確認する。job は `mode=supply` の場合だけ開始し、`mode=runtime` は常に拒否する。実行する外部コマンドは固定の argv だけである。取得する image の tag と sha256 digest、および npm package の version は workflow の `env` で pin する。npm は version metadata の `dist.integrity` と取得 tarball の sha512 を照合し、不一致なら拒否する。pin の更新は Renovate が PR にし、自動 merge しない。これはGitHub Actions policyの独立読戻しを代替せず、policyの設定は観測しない。
 
-供給成果物はprivate一時領域で検証し、secret canary検査とcleanup readbackが通った場合だけ `.ci-evidence/identity-realidp-supply/supply-evidence.tar` を明示uploadする。workflowはこの単一archive以外をuploadしない。Node、browser、PostgreSQL service、authentikは起動しない。
-
-公開済みbundleのraw bytesを次のmarker間に置く。`null` は未公開placeholderであり、release bundleではない。
-
-<!-- identity-realidp-release:v1:begin -->
-null
-<!-- identity-realidp-release:v1:end -->
+供給監査の Syft は既定の squashed scope で走査し、全 layer を監査したとは主張しない。供給成果物はprivate一時領域で検証し、secret canary検査とcleanup readbackが通った場合だけ `.ci-evidence/identity-realidp-supply/supply-evidence.tar` を明示uploadする。workflowはこの単一archive以外をuploadしない。Node、browser、PostgreSQL service、authentikは起動しない。
 
 ## 完了条件の境界
 

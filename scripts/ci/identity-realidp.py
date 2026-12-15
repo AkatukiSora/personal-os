@@ -14,125 +14,135 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import time
-from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import quote_from_bytes, urlsplit
+from urllib.parse import quote_from_bytes
 from urllib.request import Request, urlopen
 
 from evidence import EvidenceError, strict_json_loads
 
-CONTRACT_SHA256 = "b7fe2d1e5118197bce2620068ee221bf237e75576845ed7a7360dad5638e9ac4"
-CONTRACT_CRAW = "922ce25fe22e2ac5e1eb0b2eb027ca1c6406b01ecf7783450776d3142dd1491b"
-CONTRACT_COV = "4e9718d1017862718f77e0b16419be2a38dfe4c0053881b89fffceab624d7abe"
-TOP_KEYS = {"schema_version", "contract_sha256", "verified_artifacts", "go", "atlas", "sqlc", "dbos", "golangci_lint", "syft", "postgres", "identity_realidp", "actions"}
-ARTIFACTS = [
-    ("pocket-id-oci-index", "https://ghcr.io/v2/pocket-id/pocket-id/manifests/v3.0.0", "1245337d448f53626d7dad60babd8971360ffc1feef7950a49664b6ba69d7002"),
-    ("pocket-id-amd64-manifest", "https://ghcr.io/v2/pocket-id/pocket-id/manifests/sha256:68a6777b39013c693357d6d102386141603df058e43e7f5d9c1d93ef89bee89c", "68a6777b39013c693357d6d102386141603df058e43e7f5d9c1d93ef89bee89c"),
-    ("pocket-id-image-config", "https://ghcr.io/v2/pocket-id/pocket-id/blobs/sha256:b2ca0963c73f490a6298a3fd5d60b15c5b69972a620852065e9849171c98834d", "b2ca0963c73f490a6298a3fd5d60b15c5b69972a620852065e9849171c98834d"),
-    ("playwright-oci-index", "https://mcr.microsoft.com/v2/playwright/manifests/v1.66.0-noble", "34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe"),
-    ("playwright-amd64-manifest", "https://mcr.microsoft.com/v2/playwright/manifests/sha256:53d5d5e3cd8179ce4918b00797931f5bc2c4ea4963349bef423e6d43628308e9", "53d5d5e3cd8179ce4918b00797931f5bc2c4ea4963349bef423e6d43628308e9"),
-    ("playwright-image-config", "https://mcr.microsoft.com/v2/playwright/blobs/sha256:4a2f204daed3246485dcb89b1acf670414e59dbd51aa4e8a49471e9eebcf15bd", "4a2f204daed3246485dcb89b1acf670414e59dbd51aa4e8a49471e9eebcf15bd"),
-    ("playwright-1.66.0-tarball", "https://registry.npmjs.org/playwright/-/playwright-1.66.0.tgz", "b32ea4c01fcedb2ed06dbb1c220834880fd7429f5f34070430fd44f0d1ea4569"),
-    ("playwright-core-1.66.0-tarball", "https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.0.tgz", "48c71e982a7bfa578df2dd534f26aab915d19e85ea7aa931ea550da25ef30890"),
-]
-IMAGE_PINS = {
-    "pocket-id": ("v3.0.0", "ghcr.io/pocket-id/pocket-id:v3.0.0", "sha256:1245337d448f53626d7dad60babd8971360ffc1feef7950a49664b6ba69d7002", "sha256:68a6777b39013c693357d6d102386141603df058e43e7f5d9c1d93ef89bee89c", "sha256:b2ca0963c73f490a6298a3fd5d60b15c5b69972a620852065e9849171c98834d"),
-    "playwright": ("v1.66.0-noble", "mcr.microsoft.com/playwright:v1.66.0-noble", "sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe", "sha256:53d5d5e3cd8179ce4918b00797931f5bc2c4ea4963349bef423e6d43628308e9", "sha256:4a2f204daed3246485dcb89b1acf670414e59dbd51aa4e8a49471e9eebcf15bd"),
+ADMIN_LOGIN = "AkatukiSora"
+ADMIN_ACTOR_ID = "80885196"
+# The only registries and repositories this script may fetch from; a pin must name one of them.
+IMAGE_SOURCES = {
+    "pocket-id": ("IDENTITY_POCKET_ID_IMAGE", "ghcr.io", "pocket-id/pocket-id"),
+    "playwright": ("IDENTITY_PLAYWRIGHT_IMAGE", "mcr.microsoft.com", "playwright"),
 }
-NPM_PINS = {
-    "playwright": ("1.66.0", "https://registry.npmjs.org/playwright/-/playwright-1.66.0.tgz", "b32ea4c01fcedb2ed06dbb1c220834880fd7429f5f34070430fd44f0d1ea4569", "sha512-GG19jftmeefQi14e+ovv4xQP+ZSZubqV7ZMcszvP27vE9Ke2SX/RlwmToHvq+IWCTZnidHuEWgdG3j8tqgwTfg=="),
-    "playwright-core": ("1.66.0", "https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.0.tgz", "48c71e982a7bfa578df2dd534f26aab915d19e85ea7aa931ea550da25ef30890", "sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA=="),
-}
+NPM_VERSION_ENV = "IDENTITY_PLAYWRIGHT_NPM_VERSION"
+NPM_PACKAGES = ("playwright", "playwright-core")
+IMAGE_REFS = {name: re.compile(re.escape(f"{host}/{repository}") + r"@sha256:[0-9a-f]{64}") for name, (_, host, repository) in IMAGE_SOURCES.items()}
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
-def validate_pins(raw_pin_json: bytes, approved_contract: str) -> dict[str, Any]:
-    """Validate raw JSON before subprocess/network boundaries; duplicates stay visible."""
-    pins = strict_json_loads(raw_pin_json, max_bytes=65536)
-    if not isinstance(pins, dict) or set(pins) != TOP_KEYS or type(pins.get("schema_version")) is not int or pins["schema_version"] != 1:
-        raise EvidenceError("E_SCHEMA")
-    digest = pins.get("contract_sha256")
-    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
-        raise EvidenceError("E_SCHEMA")
-    if digest != approved_contract or approved_contract != CONTRACT_SHA256:
-        raise ValueError("E_CONTRACT_DRIFT")
-    p = pins.get("identity_realidp")
-    if not isinstance(p, dict) or set(p) != {"platform", "images", "npm", "owner", "use", "excluded", "audit_required_before_start"}:
-        raise EvidenceError("E_SCHEMA")
-    if not isinstance(p.get("platform"), str) or not isinstance(p.get("images"), dict) or set(p["images"]) != set(IMAGE_PINS) or not isinstance(p.get("npm"), dict) or set(p["npm"]) != set(NPM_PINS):
-        raise EvidenceError("E_SCHEMA")
-    if p["platform"] != "linux/amd64":
-        raise ValueError("E_PIN_DRIFT")
-    for name, expected in IMAGE_PINS.items():
-        row = p["images"][name]
-        keys = {"version", "image", "index_digest", "linux_amd64_digest", "config_digest", "license", "owner"}
-        if not isinstance(row, dict) or set(row) != keys or any(not isinstance(row[k], str) for k in keys):
-            raise EvidenceError("E_SCHEMA")
-        observed = tuple(row[k] for k in ("version", "image", "index_digest", "linux_amd64_digest", "config_digest", "license", "owner"))
-        expected_values = (*expected, "BSD-2-Clause", "D-identity / C-platform") if name == "pocket-id" else (*expected, "Playwright Apache-2.0; Chromium/BSD and third-party; Ubuntu/GNU mixed", "C-platform")
-        if observed != expected_values:
-            raise ValueError("E_PIN_DRIFT")
-    for name, expected in NPM_PINS.items():
-        row = p["npm"][name]
-        keys = {"version", "tarball", "sha256", "integrity", "license", "owner"}
-        if not isinstance(row, dict) or set(row) != keys or any(not isinstance(row[k], str) for k in keys):
-            raise EvidenceError("E_SCHEMA")
-        observed = tuple(row[k] for k in ("version", "tarball", "sha256", "integrity"))
-        if observed != expected or row["license"] != "Apache-2.0" or row["owner"] != "C-platform":
-            raise ValueError("E_PIN_DRIFT")
-    if p.get("owner") != "C-platform supply; D-identity tests" or p.get("use") != "synthetic_hosted_CI_only" or p.get("excluded") != ["authentik", "new_postgres_service"] or p.get("audit_required_before_start") is not True:
-        raise ValueError("E_PIN_DRIFT")
-    if any(not isinstance(a, dict) or set(a) != {"name", "url", "sha256"} for a in pins.get("verified_artifacts", [])):
-        raise EvidenceError("E_SCHEMA")
-    observed_artifacts = [(a["name"], a["url"], a["sha256"]) for a in pins["verified_artifacts"]]
-    if len(observed_artifacts) != 17:
-        raise EvidenceError("E_SCHEMA")
-    if observed_artifacts[-8:] != ARTIFACTS:
-        raise ValueError("E_PIN_DRIFT")
-    if any(not isinstance(v, str) for a in pins["verified_artifacts"] for v in a.values()):
-        raise EvidenceError("E_SCHEMA")
-    return pins
+class GateFailure(ValueError):
+    """A private, test-observable G denial with a safe public code."""
+
+    def __init__(self, code: int, owner: str):
+        self.code = code
+        self.owner = owner
+        super().__init__("E_INPUT_INVALID" if code == 65 else "E_NOT_AUTHORIZED")
 
 
-def validate_supply_manifest(raw: bytes, root: Path) -> dict[str, Any]:
+def authorize_dispatch(env: dict[str, str]) -> None:
+    """G for the run: only the administrator's manual dispatch on main may reach an external effect."""
+    if (
+        env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+        or env.get("GITHUB_REF") != "refs/heads/main"
+        or env.get("GITHUB_ACTOR_ID") != ADMIN_ACTOR_ID
+        or env.get("GITHUB_TRIGGERING_ACTOR") != ADMIN_LOGIN
+    ):
+        raise GateFailure(69, "dispatch_context")
+
+
+def authorize_execution(mode: str, argv: tuple[str, ...], private_root: Path | None) -> None:
+    """G for subprocesses: runtime is never enabled, and supply may run only the fixed argv below."""
+    if mode != "supply":
+        raise GateFailure(69, "runtime_denied")
+    if private_root is not None and re.fullmatch(r"identity-realidp-[A-Za-z0-9_-]+", private_root.name) is None:
+        raise GateFailure(69, "private_root_binding")
+    syft = shutil.which("syft")
+    for name, image in IMAGE_REFS.items():
+        if len(argv) == 5 and argv[:4] == ("docker", "pull", "--platform", "linux/amd64") and image.fullmatch(argv[4]):
+            return
+        if private_root is None:
+            continue
+        container = f"identity-realidp-{private_root.name}-{name}"
+        archive = private_root / f"{name}.tar"
+        create = ("docker", "create", "--name", container, "--network", "none", "--read-only", "--entrypoint", "/__identity_never_started__")
+        if (
+            (len(argv) == 5 and argv[:4] == ("docker", "save", "--output", str(archive)) and image.fullmatch(argv[4]))
+            or (len(argv) == len(create) + 1 and argv[:-1] == create and image.fullmatch(argv[-1]))
+            or argv == ("docker", "cp", f"{container}:/", str(private_root / f"{name}-root"))
+            or argv == ("docker", "rm", container)
+            or argv == ("docker", "ps", "-aq", "--filter", f"name={container}")
+            or (syft is not None and argv == (syft, "scan", f"docker-archive:{archive}", "-o", f"spdx-json={private_root / (name + '.spdx.json')}"))
+        ):
+            return
+    raise GateFailure(69, "supply_argv_exact")
+
+
+def read_env_pins(env: dict[str, str]) -> dict[str, Any]:
+    """Parse the workflow-env pins once; callers receive only typed, already-checked values."""
+    images: dict[str, dict[str, str]] = {}
+    for name, (variable, host, repository) in IMAGE_SOURCES.items():
+        match = re.fullmatch(re.escape(f"{host}/{repository}:") + r"([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})@(sha256:[0-9a-f]{64})", env.get(variable, ""))
+        if match is None:
+            raise GateFailure(65, variable)
+        images[name] = {"version": match[1], "host": host, "repository": repository, "image": f"{host}/{repository}", "index_digest": match[2]}
+    version = env.get(NPM_VERSION_ENV, "")
+    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) is None:
+        raise GateFailure(65, NPM_VERSION_ENV)
+    npm = {
+        name: {
+            "version": version,
+            "metadata": f"https://registry.npmjs.org/{name}/{version}",
+            "tarball": f"https://registry.npmjs.org/{name}/-/{name}-{version}.tgz",
+            "license": "Apache-2.0",
+        }
+        for name in NPM_PACKAGES
+    }
+    return {"images": images, "npm": npm}
+
+
+def validate_supply_manifest(raw: bytes, root: Path, pins: dict[str, Any]) -> dict[str, Any]:
     """Check exact supply tuples, legal gate, and closed in-root evidence refs."""
     record = strict_json_loads(raw, max_bytes=16_777_216)
-    required = {"schema_version", "contract_sha256", "checkout_oid", "images", "npm", "components", "files", "audit"}
+    required = {"schema_version", "checkout_oid", "images", "npm", "components", "files", "audit"}
     if not isinstance(record, dict) or set(record) != required or type(record.get("schema_version")) is not int or record["schema_version"] != 1:
         raise EvidenceError("E_SCHEMA")
-    if record.get("contract_sha256") != CONTRACT_SHA256 or not isinstance(record.get("checkout_oid"), str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", record["checkout_oid"]):
+    if not isinstance(record.get("checkout_oid"), str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", record["checkout_oid"]):
         raise ValueError("E_SUPPLY_DRIFT")
     images, packages, components, files, audit = (record.get(k) for k in ("images", "npm", "components", "files", "audit"))
-    if not isinstance(images, list) or len(images) != 2 or not isinstance(packages, list) or len(packages) != 2 or not isinstance(components, list) or not components or not isinstance(files, list) or not files:
+    if not isinstance(images, list) or len(images) != len(pins["images"]) or not isinstance(packages, list) or len(packages) != len(pins["npm"]) or not isinstance(components, list) or not components or not isinstance(files, list) or not files:
         raise EvidenceError("E_SCHEMA")
-    if not isinstance(audit, dict) or set(audit) != {"status", "unresolved_count", "complete_layer_coverage", "scanner_version"}:
+    if not isinstance(audit, dict) or set(audit) != {"status", "unresolved_count", "scan_scope", "scanner_version"}:
         raise EvidenceError("E_SCHEMA")
-    if audit.get("status") not in {"pass", "blocked"} or type(audit.get("unresolved_count")) is not int or audit["unresolved_count"] < 0 or type(audit.get("complete_layer_coverage")) is not bool or audit.get("scanner_version") != "v1.57.2":
+    if audit.get("status") not in {"pass", "blocked"} or type(audit.get("unresolved_count")) is not int or audit["unresolved_count"] < 0 or audit.get("scan_scope") != "squashed" or audit.get("scanner_version") != "v1.57.2":
         raise EvidenceError("E_SCHEMA")
-    expected_images = {"pocket-id": ("v3.0.0", "sha256:1245337d448f53626d7dad60babd8971360ffc1feef7950a49664b6ba69d7002", "sha256:68a6777b39013c693357d6d102386141603df058e43e7f5d9c1d93ef89bee89c", "sha256:b2ca0963c73f490a6298a3fd5d60b15c5b69972a620852065e9849171c98834d"), "playwright": ("v1.66.0-noble", "sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe", "sha256:53d5d5e3cd8179ce4918b00797931f5bc2c4ea4963349bef423e6d43628308e9", "sha256:4a2f204daed3246485dcb89b1acf670414e59dbd51aa4e8a49471e9eebcf15bd")}
-    if {x.get("name") for x in images if isinstance(x, dict)} != set(expected_images):
+    if {x.get("name") for x in images if isinstance(x, dict)} != set(pins["images"]):
         raise ValueError("E_SUPPLY_DRIFT")
     for image in images:
         if not isinstance(image, dict) or set(image) != {"name", "version", "platform", "index_digest", "child_digest", "config_digest", "manifest_sha256", "layers"}:
             raise EvidenceError("E_SCHEMA")
-        expected = expected_images[image["name"]]
-        if (image["version"], image["platform"], image["index_digest"], image["child_digest"], image["config_digest"]) != (expected[0], "linux/amd64", *expected[1:]):
+        pin = pins["images"][image["name"]]
+        if (image["version"], image["platform"], image["index_digest"]) != (pin["version"], "linux/amd64", pin["index_digest"]):
             raise ValueError("E_SUPPLY_DRIFT")
         if not isinstance(image["layers"], list) or not image["layers"] or not re.fullmatch(r"[0-9a-f]{64}", str(image["manifest_sha256"])):
             raise EvidenceError("E_SCHEMA")
         for layer in image["layers"]:
             if not isinstance(layer, dict) or set(layer) != {"digest", "size"} or not re.fullmatch(r"sha256:[0-9a-f]{64}", str(layer["digest"])) or type(layer["size"]) is not int or layer["size"] < 1:
                 raise EvidenceError("E_SCHEMA")
-    if {x.get("name") for x in packages if isinstance(x, dict)} != set(NPM_PINS):
+    if {x.get("name") for x in packages if isinstance(x, dict)} != set(pins["npm"]):
         raise ValueError("E_SUPPLY_DRIFT")
     needed: dict[str, str] = {}
     for package in packages:
         if not isinstance(package, dict) or set(package) != {"name", "version", "url", "sha256", "integrity", "legal_members"}:
             raise EvidenceError("E_SCHEMA")
-        expected = NPM_PINS[package["name"]]
-        if (package["version"], package["url"], package["sha256"], package["integrity"]) != expected:
+        pin = pins["npm"][package["name"]]
+        if (package["version"], package["url"]) != (pin["version"], pin["tarball"]) or not isinstance(package["integrity"], str) or re.fullmatch(r"sha512-[A-Za-z0-9+/]{86}==", package["integrity"]) is None:
             raise ValueError("E_SUPPLY_DRIFT")
+        if not isinstance(package["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", package["sha256"]):
+            raise EvidenceError("E_SCHEMA")
         if not isinstance(package["legal_members"], list) or not package["legal_members"]:
             raise ValueError("E_LICENSE_UNRESOLVED")
         for ref in package["legal_members"]:
@@ -181,13 +191,13 @@ def validate_supply_manifest(raw: bytes, root: Path) -> dict[str, Any]:
         resolved = path.resolve(strict=True)
         if root_real not in resolved.parents or not resolved.is_file() or hashlib.sha256(resolved.read_bytes()).hexdigest() != digest:
             raise ValueError("E_EVIDENCE_HASH")
-    _validate_supply_inventory(record, root, available_roles)
-    if audit["status"] != "pass" or audit["unresolved_count"] != 0 or audit["complete_layer_coverage"] is not True:
+    _validate_supply_inventory(record, root, available_roles, pins)
+    if audit["status"] != "pass" or audit["unresolved_count"] != 0:
         raise ValueError("E_LICENSE_UNRESOLVED")
     return record
 
 
-def _validate_supply_inventory(record: dict[str, Any], root: Path, roles: dict[str, str]) -> None:
+def _validate_supply_inventory(record: dict[str, Any], root: Path, roles: dict[str, str], pins: dict[str, Any]) -> None:
     expected_fixed = {"metadata/package-lock.json", "metadata/audit-report.json"}
     for image in record["images"]:
         name = image["name"]
@@ -205,28 +215,27 @@ def _validate_supply_inventory(record: dict[str, Any], root: Path, roles: dict[s
     if set(roles) != expected_fixed | referenced_legal:
         raise ValueError("E_EVIDENCE_REFERENCE")
 
-    pins_raw = (Path(__file__).resolve().parents[2] / "scripts/ci/tool-pins.json").read_bytes()
-    pins = validate_pins(pins_raw, CONTRACT_SHA256)["identity_realidp"]
     for image in record["images"]:
         name = image["name"]
-        index = strict_json_loads((root / f"metadata/{name}-index.json").read_bytes())
-        child = strict_json_loads((root / f"metadata/{name}-child.json").read_bytes())
-        config = strict_json_loads((root / f"metadata/{name}-config.json").read_bytes())
-        if not isinstance(index, dict) or not isinstance(child, dict) or not isinstance(config, dict):
-            raise EvidenceError("E_SCHEMA")
-        layers = validate_registry(index, child, config, pins["images"][name])
-        if image["manifest_sha256"] != hashlib.sha256((root / f"metadata/{name}-child.json").read_bytes()).hexdigest() or image["layers"] != layers:
+        child_raw = (root / f"metadata/{name}-child.json").read_bytes()
+        child_digest, config_digest, layers = validate_image_metadata(
+            (root / f"metadata/{name}-index.json").read_bytes(), child_raw,
+            (root / f"metadata/{name}-config.json").read_bytes(), pins["images"][name]["index_digest"],
+        )
+        if (image["child_digest"], image["config_digest"]) != (child_digest, config_digest):
+            raise ValueError("E_SUPPLY_DRIFT")
+        if image["manifest_sha256"] != hashlib.sha256(child_raw).hexdigest() or image["layers"] != layers:
             raise ValueError("E_SUPPLY_MISMATCH_LAYERS")
 
-    validate_lock_closure((root / "metadata/package-lock.json").read_bytes())
+    validate_lock_closure(
+        (root / "metadata/package-lock.json").read_bytes(),
+        {package["name"]: package for package in record["npm"]},
+    )
     audit_report = strict_json_loads((root / "metadata/audit-report.json").read_bytes())
-    if not isinstance(audit_report, dict) or set(audit_report) != {"scanner_version", "unresolved_count", "notice_absent", "scanned_layers"}:
+    if not isinstance(audit_report, dict) or set(audit_report) != {"scanner_version", "unresolved_count", "notice_absent", "scan_scope"}:
         raise EvidenceError("E_SCHEMA")
-    if audit_report["scanner_version"] != "v1.57.2" or type(audit_report["unresolved_count"]) is not int:
+    if audit_report["scanner_version"] != "v1.57.2" or type(audit_report["unresolved_count"]) is not int or audit_report["scan_scope"] != "squashed":
         raise EvidenceError("E_SCHEMA")
-    expected_layers = {image["name"]: image["layers"] for image in record["images"]}
-    if audit_report["scanned_layers"] != expected_layers:
-        raise ValueError("E_SUPPLY_MISMATCH_LAYERS")
 
     expected_components: list[tuple[str, str, str, str | None, str]] = []
     for image in record["images"]:
@@ -306,16 +315,10 @@ def verify_blob(raw_bytes: bytes, expected_digest: str, algorithm: str) -> str:
     raise EvidenceError("E_SCHEMA")
 
 
-def validate_blob(data: bytes, sha256: str, integrity: str | None = None) -> None:
-    verify_blob(data, sha256, "sha256")
-    if integrity is not None:
-        verify_blob(data, integrity, "sha512")
-
-
-def validate_lock_closure(raw_lock: bytes) -> None:
+def validate_lock_closure(raw_lock: bytes, npm_pins: dict[str, dict[str, str]]) -> None:
     lock = strict_json_loads(raw_lock, max_bytes=4_194_304)
     packages = lock.get("packages") if isinstance(lock, dict) else None
-    expected = {"": None, "node_modules/playwright": "1.66.0", "node_modules/playwright-core": "1.66.0"}
+    expected = {"": None, **{f"node_modules/{name}": pin for name, pin in npm_pins.items()}}
     if (
         not isinstance(lock, dict)
         or lock.get("lockfileVersion") != 3
@@ -325,11 +328,10 @@ def validate_lock_closure(raw_lock: bytes) -> None:
         or not isinstance(packages[""], dict)
     ):
         raise ValueError("E_LOCK_CLOSURE")
-    for name, version in expected.items():
-        if version is None:
+    for name, pin in expected.items():
+        if pin is None:
             continue
         package_name = name.rsplit("/", 1)[1]
-        pin = NPM_PINS[package_name]
         package = packages[name]
         required = {"version", "resolved", "integrity"}
         if package_name == "playwright":
@@ -337,41 +339,56 @@ def validate_lock_closure(raw_lock: bytes) -> None:
         if (
             not isinstance(package, dict)
             or set(package) != required
-            or package.get("version") != version
-            or package.get("resolved") != pin[1]
-            or package.get("integrity") != pin[3]
-            or (package_name == "playwright" and package["dependencies"] != {"playwright-core": "1.66.0"})
+            or package.get("version") != pin["version"]
+            or package.get("resolved") != pin["url"]
+            or package.get("integrity") != pin["integrity"]
+            or (package_name == "playwright" and package["dependencies"] != {"playwright-core": npm_pins["playwright-core"]["version"]})
         ):
             raise ValueError("E_LOCK_CLOSURE")
 
 
-def validate_registry(
-    index: dict[str, Any],
-    child: dict[str, Any],
-    config: dict[str, Any],
-    approved_pins: dict[str, Any],
-) -> list[dict[str, Any]]:
-    required = {"version", "image", "index_digest", "linux_amd64_digest", "config_digest", "license", "owner"}
-    if not isinstance(approved_pins, dict) or set(approved_pins) != required:
-        raise EvidenceError("E_SCHEMA")
-    index_digest = approved_pins["index_digest"]
-    child_digest = approved_pins["linux_amd64_digest"]
-    config_digest = approved_pins["config_digest"]
+def validate_npm_metadata(raw: bytes, name: str, pin: dict[str, str]) -> str:
+    metadata = strict_json_loads(raw, max_bytes=4_194_304)
+    dist = metadata.get("dist") if isinstance(metadata, dict) else None
+    integrity = dist.get("integrity") if isinstance(dist, dict) else None
+    if (
+        not isinstance(metadata, dict)
+        or metadata.get("name") != name
+        or metadata.get("version") != pin["version"]
+        or not isinstance(dist, dict)
+        or dist.get("tarball") != pin["tarball"]
+        or not isinstance(integrity, str)
+        or re.fullmatch(r"sha512-[A-Za-z0-9+/]{86}==", integrity) is None
+    ):
+        raise ValueError("E_NPM_METADATA_MISMATCH")
+    return integrity
+
+
+def _child_digest(index: object) -> str:
+    """The single linux/amd64 child an index names; the caller has already checked the index bytes."""
     descriptors = index.get("manifests") if isinstance(index, dict) else None
     if not isinstance(descriptors, list):
         raise EvidenceError("E_SCHEMA")
-    expected_platform = {"os": "linux", "architecture": "amd64"}
     matches = [
-        descriptor for descriptor in descriptors
-        if isinstance(descriptor, dict)
-        and descriptor.get("digest") == child_digest
-        and descriptor.get("platform") == expected_platform
+        descriptor.get("digest") for descriptor in descriptors
+        if isinstance(descriptor, dict) and descriptor.get("platform") == {"os": "linux", "architecture": "amd64"}
     ]
-    if len(matches) != 1:
+    if len(matches) != 1 or not isinstance(matches[0], str) or DIGEST.fullmatch(matches[0]) is None:
         raise ValueError("E_SUPPLY_MISMATCH_INDEX_CHILD")
-    child_config = child.get("config") if isinstance(child, dict) else None
-    if not isinstance(child_config, dict) or child_config.get("digest") != config_digest:
+    return matches[0]
+
+
+def _config_digest(child: object) -> str:
+    config = child.get("config") if isinstance(child, dict) else None
+    digest = config.get("digest") if isinstance(config, dict) else None
+    if not isinstance(digest, str) or DIGEST.fullmatch(digest) is None:
         raise ValueError("E_SUPPLY_MISMATCH_CONFIG")
+    return digest
+
+
+def validate_registry(index: object, child: object, config: object) -> list[dict[str, Any]]:
+    _child_digest(index)
+    _config_digest(child)
     if not isinstance(config, dict) or config.get("os") != "linux" or config.get("architecture") != "amd64":
         raise ValueError("E_SUPPLY_MISMATCH_CONFIG_PLATFORM")
     layers = child.get("layers") if isinstance(child, dict) else None
@@ -394,31 +411,16 @@ def _image_has_no_declared_volumes(config: Any) -> bool:
     return isinstance(image_config, dict) and image_config.get("Volumes") in (None, {})
 
 
-def validate_image_metadata(index_raw: bytes, child_raw: bytes, config_raw: bytes, pins: tuple[str, str, str, str]) -> list[dict[str, Any]]:
-    index_digest, child_digest, config_digest, _platform = pins
+def validate_image_metadata(index_raw: bytes, child_raw: bytes, config_raw: bytes, index_digest: str) -> tuple[str, str, list[dict[str, Any]]]:
+    """Bind the index to its pin, then the child and config to the digests the index and child name."""
     verify_blob(index_raw, index_digest, "sha256")
-    verify_blob(child_raw, child_digest, "sha256")
-    verify_blob(config_raw, config_digest, "sha256")
     index = strict_json_loads(index_raw)
+    child_digest = _child_digest(index)
+    verify_blob(child_raw, child_digest, "sha256")
     child = strict_json_loads(child_raw)
-    config = strict_json_loads(config_raw)
-    selected = {
-        "version": "pinned",
-        "image": "pinned",
-        "index_digest": index_digest,
-        "linux_amd64_digest": child_digest,
-        "config_digest": config_digest,
-        "license": "pinned",
-        "owner": "pinned",
-    }
-    return validate_registry(index, child, config, selected)
-
-
-def validate_review_gate(supply_sha256: str, review: dict[str, Any], adoption: dict[str, Any]) -> None:
-    if review.get("verdict") != "pass" or review.get("candidate_sha256") != supply_sha256:
-        raise ValueError("E_REVIEW_NOT_ACCEPTED")
-    if adoption.get("verdict") != "adopt" or adoption.get("candidate_sha256") != supply_sha256 or adoption.get("review_sha256") != review.get("review_sha256"):
-        raise ValueError("E_ADOPTION_NOT_ACCEPTED")
+    config_digest = _config_digest(child)
+    verify_blob(config_raw, config_digest, "sha256")
+    return child_digest, config_digest, validate_registry(index, child, strict_json_loads(config_raw))
 
 
 def reject_secret_material(buffers: list[bytes], canaries: list[bytes]) -> None:
@@ -428,124 +430,6 @@ def reject_secret_material(buffers: list[bytes], canaries: list[bytes]) -> None:
         encoded = {canary, base64.b64encode(canary), canary.hex().encode("ascii"), quote_from_bytes(canary, safe="").encode("ascii")}
         if any(secret in data for secret in encoded for data in buffers):
             raise ValueError("E_CANARY_DETECTED")
-
-
-RELEASE_TOP_KEYS = ("schema_version", "contract", "supply_adoption", "harness_adoption")
-EXPORT_KEYS = (
-    "schema_version", "phase", "verdict", "target_sha256", "review_sha256",
-    "contract_sha256", "ci_payload_sha256", "overlay_sha256",
-    "source_manifest_sha256", "supply_sha256", "decision_sha256",
-)
-REVIEW_KEYS = (
-    "verdict", "candidate_digest", "start_digest", "end_digest", "reviewed_files",
-    "blocking", "important", "not_verified", "findings", "commands",
-)
-SOURCE_PATHS = {
-    ".github/workflows/identity-realidp.yaml": "release_workflow_v1",
-    "scripts/ci/identity-realidp.py": "raw",
-    "scripts/ci/test-identity-realidp-supply.py": "raw",
-    "scripts/ci/tool-pins.json": "raw",
-    "scripts/ci/dispatcher.py": "raw",
-    "scripts/ci/test-dispatcher-fixtures.py": "raw",
-    "docs/development/ci.md": "release_doc_v1",
-}
-
-
-class GateFailure(ValueError):
-    """A private, test-observable G denial with a safe public code."""
-
-    def __init__(self, code: int, owner: str):
-        self.code = code
-        self.owner = owner
-        super().__init__("E_INPUT_INVALID" if code == 65 else "E_NOT_AUTHORIZED")
-
-
-@dataclass(frozen=True)
-class ParsedSupplyAdoption:
-    bundle: dict[str, Any]
-    bundle_raw: bytes
-    bundle_sha256: str
-    root: Path
-    context: dict[str, str]
-    source_inventory: tuple[tuple[str, str], ...]
-    private_root: Path | None = None
-
-
-@dataclass(frozen=True)
-class ParsedHarnessAdoption:
-    record: dict[str, Any]
-
-
-@dataclass(frozen=True)
-class VerifiedSupplyArtifact:
-    supply_sha256: str
-    closure_sha256: str
-    audit_source_manifest_sha256: str
-    audit_checkout_oid: str
-    review_sha256: str
-    adoption_sha256: str
-    decision_sha256: str
-    manifest: dict[str, Any]
-    closure_inventory: tuple[tuple[str, str], ...]
-
-
-@dataclass(frozen=True)
-class VerifiedSupplyAdoption:
-    bundle: dict[str, Any]
-    bundle_raw: bytes
-    bundle_sha256: str
-    root: Path
-    platform_context: dict[str, str]
-    source_inventory: tuple[tuple[str, str], ...]
-    code_manifest_sha256: str
-    artifact: VerifiedSupplyArtifact | None
-    pins: dict[str, Any]
-    pins_sha256: str
-    context: TrustedCheckout
-    private_root: Path | None = None
-
-
-@dataclass(frozen=True)
-class ActorContext:
-    repository_id: int
-    owner: str
-    owner_id: int
-    actor: str
-    actor_id: int
-    triggering_actor: str
-    run_attempt: int
-
-
-@dataclass(frozen=True)
-class TrustedCheckout:
-    repository: str
-    ref: str
-    checkout_oid: str
-    workflow_sha: str
-    workflow_ref: str
-    bundle_sha256: str
-    workflow_raw_sha256: str
-    doc_raw_sha256: str
-    source_inventory: tuple[tuple[str, str], ...]
-    actor_context: ActorContext
-
-
-@dataclass(frozen=True)
-class VerifiedHarnessAdoption:
-    source_manifest_sha256: str
-    supply_sha256: str
-    review_sha256: str
-    adoption_sha256: str
-    decision_sha256: str
-    source_inventory: tuple[tuple[str, str], ...]
-    allowed_runtime_command_plan: None = None
-
-
-@dataclass(frozen=True)
-class AllowedExecution:
-    argv_tuple: tuple[str, ...]
-    supply_adoption: VerifiedSupplyAdoption
-    harness_adoption: VerifiedHarnessAdoption | None
 
 
 def strict_release_json(raw: bytes, max_bytes: int) -> dict[str, Any]:
@@ -620,102 +504,6 @@ def strict_release_json(raw: bytes, max_bytes: int) -> dict[str, Any]:
     return value
 
 
-def _canonical_bytes(value: object) -> bytes:
-    try:
-        return (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=False, allow_nan=False) + "\n").encode("utf-8", errors="strict")
-    except (TypeError, ValueError, UnicodeEncodeError) as error:
-        raise EvidenceError("E_SCHEMA") from error
-
-
-def _exact_keys(value: object, keys: tuple[str, ...] | set[str], owner: str) -> dict[str, Any]:
-    if not isinstance(value, dict) or set(value) != set(keys):
-        raise GateFailure(65, owner)
-    return value
-
-
-def _hex64(value: object, owner: str) -> str:
-    if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
-        raise GateFailure(65, owner)
-    return value
-
-
-def _review(raw: bytes, target: str, owner: str) -> dict[str, Any]:
-    review = strict_release_json(raw, 2_097_152)
-    _exact_keys(review, REVIEW_KEYS, owner + ":schema")
-    if review["verdict"] not in {"pass", "changes_required"}:
-        raise GateFailure(65, owner + ":verdict_schema")
-    for key in ("candidate_digest", "start_digest", "end_digest"):
-        _hex64(review[key], owner + ":" + key)
-        if review[key] != target:
-            raise GateFailure(69, owner + ":target")
-    if not isinstance(review["reviewed_files"], list) or not review["reviewed_files"] or len(review["reviewed_files"]) > 65_536:
-        raise GateFailure(65, owner + ":reviewed_files")
-    files: list[tuple[str, str]] = []
-    for row in review["reviewed_files"]:
-        _exact_keys(row, {"path", "sha256"}, owner + ":reviewed_file")
-        if not isinstance(row["path"], str) or not row["path"]:
-            raise GateFailure(65, owner + ":reviewed_path")
-        files.append((row["path"], _hex64(row["sha256"], owner + ":reviewed_sha")))
-    if len({path for path, _ in files}) != len(files):
-        raise GateFailure(65, owner + ":reviewed_duplicate")
-    for key in ("blocking", "important", "not_verified"):
-        values = review[key]
-        if not isinstance(values, list) or any(not isinstance(item, str) or not item for item in values):
-            raise GateFailure(65, owner + ":" + key)
-        if key != "not_verified" and len(set(values)) != len(values):
-            raise GateFailure(65, owner + ":" + key + "_duplicate")
-    if not isinstance(review["findings"], list):
-        raise GateFailure(65, owner + ":findings")
-    finding_ids: set[str] = set()
-    important_finding = False
-    for finding in review["findings"]:
-        _exact_keys(finding, {"id", "severity", "path", "line", "evidence", "required_change"}, owner + ":finding")
-        if any(not isinstance(finding[key], str) or not finding[key] for key in ("id", "path", "evidence", "required_change")):
-            raise GateFailure(65, owner + ":finding_text")
-        if type(finding["line"]) is not int or finding["line"] < 1 or finding["severity"] not in {"blocking", "important", "minor"}:
-            raise GateFailure(65, owner + ":finding_shape")
-        if finding["id"] in finding_ids:
-            raise GateFailure(65, owner + ":finding_duplicate")
-        finding_ids.add(finding["id"])
-        important_finding |= finding["severity"] in {"blocking", "important"}
-    if not isinstance(review["commands"], list) or not review["commands"]:
-        raise GateFailure(65, owner + ":commands")
-    for command in review["commands"]:
-        _exact_keys(command, {"cmd", "cwd", "exit"}, owner + ":command")
-        if not isinstance(command["cmd"], str) or not command["cmd"] or not isinstance(command["cwd"], str) or not command["cwd"] or type(command["exit"]) is not int:
-            raise GateFailure(65, owner + ":command_shape")
-    if review["verdict"] != "pass" or review["blocking"] or review["important"] or important_finding:
-        raise GateFailure(69, owner + ":not_accepted")
-    return review
-
-
-def _export(raw: bytes, expected_phase: str, target: str, review_raw: bytes, source_sha: str | None, supply_sha: str | None, owner: str) -> dict[str, Any]:
-    value = strict_release_json(raw, 262_144)
-    _exact_keys(value, EXPORT_KEYS, owner + ":schema")
-    if tuple(value) != EXPORT_KEYS or _canonical_bytes(value) != raw:
-        raise GateFailure(65, owner + ":canonical")
-    if type(value["schema_version"]) is not int or value["schema_version"] != 1:
-        raise GateFailure(65, owner + ":version")
-    if value["phase"] not in {"contract", "supply_code", "supply_artifact", "harness_code"} or value["verdict"] not in {"adopt", "reject"}:
-        raise GateFailure(65, owner + ":enum")
-    digests = ("target_sha256", "review_sha256", "contract_sha256", "ci_payload_sha256", "overlay_sha256", "decision_sha256")
-    for key in digests:
-        _hex64(value[key], owner + ":" + key)
-    for key, expected in (("source_manifest_sha256", source_sha), ("supply_sha256", supply_sha)):
-        if expected is None:
-            if value[key] is not None:
-                raise GateFailure(65, owner + ":" + key)
-        elif _hex64(value[key], owner + ":" + key) != expected:
-            raise GateFailure(69, owner + ":" + key)
-    if value["phase"] != expected_phase or value["target_sha256"] != target or value["review_sha256"] != hashlib.sha256(review_raw).hexdigest():
-        raise GateFailure(69, owner + ":binding")
-    if value["contract_sha256"] != CONTRACT_CRAW or value["ci_payload_sha256"] != CONTRACT_SHA256 or value["overlay_sha256"] != CONTRACT_COV:
-        raise GateFailure(69, owner + ":contract")
-    if value["verdict"] != "adopt":
-        raise GateFailure(69, owner + ":rejected")
-    return value
-
-
 def _safe_relative_path(value: object, owner: str) -> str:
     if not isinstance(value, str) or not value or len(value.encode("utf-8", errors="strict")) > 1024 or "\\" in value or value.startswith("/") or re.match(r"^[A-Za-z]:", value):
         raise GateFailure(65, owner)
@@ -725,511 +513,10 @@ def _safe_relative_path(value: object, owner: str) -> str:
     return value
 
 
-def _project_source(root: Path, path: str, projection: str) -> bytes:
-    raw = (root / path).read_bytes()
-    if projection == "raw":
-        return raw
-    if projection == "release_doc_v1":
-        return _replace_release_block(raw, b"null\n")
-    if projection == "release_workflow_v1":
-        matches = list(re.finditer(rb'(?m)^      RELEASE_BUNDLE_SHA256: "[0-9a-f]{64}"\n', raw))
-        if len(matches) != 1:
-            raise GateFailure(65, "source_workflow_anchor")
-        match = matches[0]
-        return raw[:match.start()] + b'      RELEASE_BUNDLE_SHA256: "' + b"0" * 64 + b'"\n' + raw[match.end():]
-    raise GateFailure(65, "source_projection")
-
-
-def _release_block_bounds(raw: bytes) -> tuple[int, int]:
-    begin = b"<!-- identity-realidp-release:v1:begin -->\n"
-    end = b"<!-- identity-realidp-release:v1:end -->"
-    if raw.count(begin) != 1 or raw.count(end) != 1:
-        raise GateFailure(65, "release_marker_count")
-    first = raw.index(begin) + len(begin)
-    last = raw.index(end)
-    if last <= first:
-        raise GateFailure(65, "release_marker_order")
-    return first, last
-
-
-def _replace_release_block(raw: bytes, body: bytes) -> bytes:
-    first, last = _release_block_bounds(raw)
-    return raw[:first] + body + raw[last:]
-
-
-def _embedded_string(value: object, limit: int, owner: str) -> bytes:
-    if not isinstance(value, str) or len(value.encode("utf-8", errors="strict")) < 2 or len(value.encode("utf-8")) > limit:
-        raise GateFailure(65, owner)
-    return value.encode("utf-8", errors="strict")
-
-
-def _proof(value: object, owner: str) -> tuple[bytes, bytes]:
-    proof = _exact_keys(value, {"review_json", "adoption_json"}, owner + ":proof")
-    return _embedded_string(proof["review_json"], 2_097_152, owner + ":review_raw"), _embedded_string(proof["adoption_json"], 262_144, owner + ":adoption_raw")
-
-
-def _reviewed_file_map(review: dict[str, Any]) -> dict[str, str]:
-    return {row["path"]: row["sha256"] for row in review["reviewed_files"]}
-
-
-def _verify_contract(bundle: dict[str, Any]) -> None:
-    contract = _exact_keys(bundle["contract"], {"candidate_sha256", "ci_payload_sha256", "overlay_sha256", "proof"}, "contract_schema")
-    for key, expected in (("candidate_sha256", CONTRACT_CRAW), ("ci_payload_sha256", CONTRACT_SHA256), ("overlay_sha256", CONTRACT_COV)):
-        if _hex64(contract[key], "contract_" + key) != expected:
-            raise GateFailure(69, "contract_digest_binding")
-    review_raw, adoption_raw = _proof(contract["proof"], "contract")
-    review = _review(review_raw, CONTRACT_CRAW, "contract_review")
-    expected_files = {"design.json", "design.md", "SHA256SUMS"}
-    if set(_reviewed_file_map(review)) != expected_files:
-        raise GateFailure(69, "contract_review_file_set")
-    _export(adoption_raw, "contract", CONTRACT_CRAW, review_raw, None, None, "contract_adoption")
-
-
-def _verify_source_manifest(raw: bytes, proof_value: object, root: Path) -> tuple[str, tuple[tuple[str, str], ...]]:
-    manifest = strict_release_json(raw, 262_144)
-    _exact_keys(manifest, ("schema_version", "kind", "members"), "source_manifest_schema")
-    if tuple(manifest) != ("schema_version", "kind", "members") or _canonical_bytes(manifest) != raw:
-        raise GateFailure(65, "source_manifest_canonical")
-    if type(manifest["schema_version"]) is not int or manifest["schema_version"] != 1 or manifest["kind"] != "supply_code":
-        raise GateFailure(65, "source_manifest_kind")
-    rows = manifest["members"]
-    if not isinstance(rows, list) or len(rows) != len(SOURCE_PATHS):
-        raise GateFailure(65, "source_manifest_members")
-    inventory: list[tuple[str, str]] = []
-    previous = b""
-    root_real = root.resolve(strict=True)
-    for row in rows:
-        _exact_keys(row, {"path", "projection", "sha256"}, "source_manifest_member")
-        path = _safe_relative_path(row["path"], "source_manifest_path")
-        expected_projection = SOURCE_PATHS.get(path)
-        if expected_projection is None or row["projection"] != expected_projection:
-            raise GateFailure(65, "source_manifest_projection")
-        sort_key = path.encode("utf-8", errors="strict")
-        if previous and sort_key <= previous:
-            raise GateFailure(65, "source_manifest_order")
-        previous = sort_key
-        digest = _hex64(row["sha256"], "source_manifest_digest")
-        candidate = root / path
-        current = root
-        for part in PurePosixPath(path).parts:
-            current = current / part
-            if current.is_symlink():
-                raise GateFailure(65, "source_member_symlink")
-        resolved = candidate.resolve(strict=True)
-        if root_real not in resolved.parents or not resolved.is_file():
-            raise GateFailure(65, "source_member_path")
-        observed = _project_source(root, path, row["projection"])
-        if hashlib.sha256(observed).hexdigest() != digest:
-            raise GateFailure(69, "source_member_digest")
-        inventory.append((path, digest))
-    manifest_sha = hashlib.sha256(raw).hexdigest()
-    review_raw, adoption_raw = _proof(proof_value, "supply_code")
-    review = _review(review_raw, manifest_sha, "supply_code_review")
-    reviewed = _reviewed_file_map(review)
-    expected_reviewed = {"source-manifest.json": manifest_sha}
-    expected_reviewed.update({("projection/" if projection != "raw" else "") + path: digest for path, digest in inventory for projection in (SOURCE_PATHS[path],)})
-    if reviewed != expected_reviewed:
-        raise GateFailure(69, "source_review_file_set")
-    _export(adoption_raw, "supply_code", manifest_sha, review_raw, manifest_sha, None, "supply_code_adoption")
-    return manifest_sha, tuple(inventory)
-
-
-def _verify_artifact_adoption(value: object, source_raw: bytes, source_sha: str) -> VerifiedSupplyArtifact:
-    artifact = _exact_keys(value, {"supply_json", "closure_manifest_json", "audit_source_manifest_json", "proof"}, "artifact_schema")
-    supply_raw = _embedded_string(artifact["supply_json"], 8_388_608, "artifact_supply_raw")
-    supply = strict_release_json(supply_raw, 8_388_608)
-    _exact_keys(supply, {"schema_version", "contract_sha256", "checkout_oid", "images", "npm", "components", "files", "audit"}, "artifact_supply_schema")
-    if type(supply["schema_version"]) is not int or supply["schema_version"] != 1:
-        raise GateFailure(65, "artifact_supply_version")
-    if supply["contract_sha256"] != CONTRACT_SHA256:
-        raise GateFailure(69, "artifact_supply_verified")
-    if not isinstance(supply["checkout_oid"], str) or re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", supply["checkout_oid"]) is None:
-        raise GateFailure(65, "artifact_checkout_oid")
-    if not isinstance(supply["images"], list) or not isinstance(supply["npm"], list) or not isinstance(supply["components"], list) or not isinstance(supply["audit"], dict) or not isinstance(supply["files"], list) or not supply["files"]:
-        raise GateFailure(65, "artifact_supply_schema")
-    file_inventory: dict[str, str] = {}
-    roles = {"license", "notice", "sbom", "public_manifest", "lock", "audit_report"}
-    prefixes = {"license": "legal/", "notice": "notice/", "sbom": "sbom/", "public_manifest": "metadata/", "lock": "metadata/", "audit_report": "metadata/"}
-    for row in supply["files"]:
-        _exact_keys(row, {"path", "sha256", "role"}, "artifact_supply_file")
-        path = _safe_relative_path(row["path"], "artifact_supply_path")
-        digest = _hex64(row["sha256"], "artifact_supply_file_digest")
-        if row["role"] not in roles or not path.startswith(prefixes[row["role"]]) or path in {"supply.json", "SHA256SUMS"} or path in file_inventory:
-            raise GateFailure(65, "artifact_supply_file_set")
-        file_inventory[path] = digest
-
-    supply_sha = hashlib.sha256(supply_raw).hexdigest()
-    closure_raw = _embedded_string(artifact["closure_manifest_json"], 8_388_608, "artifact_closure_raw")
-    closure = strict_release_json(closure_raw, 8_388_608)
-    _exact_keys(closure, ("schema_version", "supply_sha256", "members"), "artifact_closure_schema")
-    if tuple(closure) != ("schema_version", "supply_sha256", "members") or _canonical_bytes(closure) != closure_raw:
-        raise GateFailure(65, "artifact_closure_canonical")
-    if type(closure["schema_version"]) is not int or closure["schema_version"] != 1:
-        raise GateFailure(65, "artifact_closure_version")
-    if closure["supply_sha256"] != supply_sha:
-        raise GateFailure(69, "artifact_supply_verified")
-    checksum_inputs = {"supply.json": supply_sha, **file_inventory}
-    checksums = "".join(f"{digest}  {path}\n" for path, digest in sorted(checksum_inputs.items()))
-    expected_members = {**checksum_inputs, "SHA256SUMS": hashlib.sha256(checksums.encode("ascii")).hexdigest()}
-    members = closure["members"]
-    if not isinstance(members, list):
-        raise GateFailure(65, "artifact_closure_members")
-    closure_inventory: list[tuple[str, str]] = []
-    previous = b""
-    for row in members:
-        _exact_keys(row, {"path", "sha256"}, "artifact_closure_member")
-        path = _safe_relative_path(row["path"], "artifact_closure_path")
-        digest = _hex64(row["sha256"], "artifact_closure_digest")
-        key = path.encode("utf-8", errors="strict")
-        if previous and key <= previous:
-            raise GateFailure(65, "artifact_closure_order")
-        previous = key
-        closure_inventory.append((path, digest))
-    if dict(closure_inventory) != expected_members or len(closure_inventory) != len(expected_members):
-        raise GateFailure(69, "artifact_closure_verified")
-
-    audit_source_raw = _embedded_string(artifact["audit_source_manifest_json"], 262_144, "artifact_audit_source_raw")
-    audit_source_sha = hashlib.sha256(audit_source_raw).hexdigest()
-    review_raw, adoption_raw = _proof(artifact["proof"], "artifact")
-    adoption = strict_release_json(adoption_raw, 262_144)
-    _exact_keys(adoption, EXPORT_KEYS, "artifact_adoption_schema")
-    adopted_supply_sha = _hex64(adoption["target_sha256"], "artifact_adoption_target")
-    if supply_sha != adopted_supply_sha:
-        raise GateFailure(69, "artifact_supply_verified")
-    if audit_source_sha != source_sha or audit_source_raw != source_raw or adoption["source_manifest_sha256"] != audit_source_sha:
-        raise GateFailure(69, "artifact_audit_source_verified")
-    review = _review(review_raw, supply_sha, "artifact_review_verified")
-    reviewed = {**expected_members, "source-manifest.json": audit_source_sha}
-    if _reviewed_file_map(review) != reviewed:
-        raise GateFailure(69, "artifact_review_file_set")
-    export = _export(adoption_raw, "supply_artifact", supply_sha, review_raw, audit_source_sha, supply_sha, "artifact_adoption")
-    return VerifiedSupplyArtifact(
-        supply_sha, hashlib.sha256(closure_raw).hexdigest(), audit_source_sha, supply["checkout_oid"],
-        hashlib.sha256(review_raw).hexdigest(), hashlib.sha256(adoption_raw).hexdigest(), export["decision_sha256"],
-        supply, tuple(closure_inventory),
-    )
-
-
-def _verify_harness_adoption(parsed: ParsedHarnessAdoption, root: Path, supply_sha: str) -> VerifiedHarnessAdoption:
-    record = _exact_keys(parsed.record, {"schema_version", "source_manifest_json", "supply_sha256", "proof"}, "harness_adoption_schema")
-    if type(record["schema_version"]) is not int or record["schema_version"] != 1:
-        raise GateFailure(65, "harness_adoption_version")
-    if _hex64(record["supply_sha256"], "harness_supply_digest") != supply_sha:
-        raise GateFailure(69, "harness_supply_verified")
-    source_raw = _embedded_string(record["source_manifest_json"], 262_144, "harness_source_raw")
-    manifest = strict_release_json(source_raw, 262_144)
-    _exact_keys(manifest, ("schema_version", "kind", "members"), "harness_source_schema")
-    if tuple(manifest) != ("schema_version", "kind", "members") or _canonical_bytes(manifest) != source_raw:
-        raise GateFailure(65, "harness_source_canonical")
-    if type(manifest["schema_version"]) is not int or manifest["schema_version"] != 1 or manifest["kind"] != "harness_code":
-        raise GateFailure(65, "harness_source_kind")
-    rows = manifest["members"]
-    if not isinstance(rows, list) or not rows or len(rows) > len(SOURCE_PATHS):
-        raise GateFailure(65, "harness_source_members")
-    inventory: list[tuple[str, str]] = []
-    previous = b""
-    root_real = root.resolve(strict=True)
-    for row in rows:
-        _exact_keys(row, {"path", "projection", "sha256"}, "harness_source_member")
-        path = _safe_relative_path(row["path"], "harness_source_path")
-        key = path.encode("utf-8", errors="strict")
-        if previous and key <= previous:
-            raise GateFailure(65, "harness_source_order")
-        previous = key
-        digest = _hex64(row["sha256"], "harness_source_digest")
-        if path not in SOURCE_PATHS or row["projection"] != "raw":
-            raise GateFailure(65, "harness_source_projection")
-        candidate = root / path
-        current = root
-        for part in PurePosixPath(path).parts:
-            current = current / part
-            if current.is_symlink():
-                raise GateFailure(65, "harness_source_symlink")
-        resolved = candidate.resolve(strict=True)
-        if root_real not in resolved.parents or not resolved.is_file():
-            raise GateFailure(65, "harness_source_path")
-        if hashlib.sha256(resolved.read_bytes()).hexdigest() != digest:
-            raise GateFailure(69, "harness_source_digest")
-        inventory.append((path, digest))
-    source_sha = hashlib.sha256(source_raw).hexdigest()
-    review_raw, adoption_raw = _proof(record["proof"], "harness")
-    review = _review(review_raw, source_sha, "harness_review_verified")
-    expected_reviewed = {"source-manifest.json": source_sha, **dict(inventory)}
-    if _reviewed_file_map(review) != expected_reviewed:
-        raise GateFailure(69, "harness_review_file_set")
-    export = _export(adoption_raw, "harness_code", source_sha, review_raw, source_sha, supply_sha, "harness_adoption")
-    return VerifiedHarnessAdoption(
-        source_sha, supply_sha, hashlib.sha256(review_raw).hexdigest(), hashlib.sha256(adoption_raw).hexdigest(),
-        export["decision_sha256"], tuple(inventory), None,
-    )
-
-
-def _parse_bundle(raw: bytes, root: Path, context: dict[str, str]) -> ParsedSupplyAdoption:
-    bundle = strict_release_json(raw, 33_554_432)
-    _exact_keys(bundle, RELEASE_TOP_KEYS, "release_bundle_schema")
-    if tuple(bundle) != RELEASE_TOP_KEYS or _canonical_bytes(bundle) != raw:
-        raise GateFailure(65, "release_bundle_canonical")
-    if type(bundle["schema_version"]) is not int or bundle["schema_version"] != 1:
-        raise GateFailure(65, "release_bundle_version")
-    return ParsedSupplyAdoption(bundle, raw, hashlib.sha256(raw).hexdigest(), root, context, ())
-
-
-def _validate_actor_context(context: dict[str, str]) -> None:
-    required = (
-        "repository", "repository_id", "repository_owner", "repository_owner_id", "event_name", "ref",
-        "workflow_ref", "workflow_sha", "sha", "actor", "actor_id", "triggering_actor", "run_attempt",
-        "default_branch", "mode", "release_sha256", "bundle_sha256",
-    )
-    if any(key not in context or context[key] == "" for key in required):
-        raise GateFailure(69, "actor_context_missing")
-    for key in ("repository", "repository_owner", "actor", "triggering_actor", "workflow_ref"):
-        value = context[key]
-        try:
-            encoded = value.encode("ascii", errors="strict")
-        except UnicodeEncodeError as error:
-            raise GateFailure(65, "actor_context_ascii") from error
-        maximum = 255 if key in {"repository", "workflow_ref"} else 39
-        if not 1 <= len(encoded) <= maximum:
-            raise GateFailure(65, "actor_context_length")
-    decimal_keys = ("repository_id", "repository_owner_id", "actor_id", "run_attempt")
-    for key in decimal_keys:
-        value = context[key]
-        try:
-            encoded = value.encode("ascii", errors="strict")
-        except UnicodeEncodeError as error:
-            raise GateFailure(65, "actor_context_numeric_ascii") from error
-        if not 1 <= len(encoded) <= 20 or re.fullmatch(r"0|[1-9][0-9]*", value) is None:
-            raise GateFailure(65, "actor_context_numeric_shape")
-    for key in ("workflow_sha", "sha"):
-        if re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", context[key]) is None:
-            raise GateFailure(65, "actor_context_oid_shape")
-    _hex64(context["release_sha256"], "release_input_sha256")
-    _hex64(context["bundle_sha256"], "release_anchor_sha256")
-    if (
-        context["repository"] != "AkatukiSora/personal-os"
-        or context["repository_id"] != "1483793791"
-        or context["repository_owner"] != "AkatukiSora"
-        or context["repository_owner_id"] != "80885196"
-        or context["event_name"] != "workflow_dispatch"
-        or context["default_branch"] != "main"
-        or context["ref"] != "refs/heads/main"
-        or context["workflow_ref"] != "AkatukiSora/personal-os/.github/workflows/identity-realidp.yaml@refs/heads/main"
-        or context["workflow_sha"] != context["sha"]
-        or context["actor"] != "AkatukiSora"
-        or context["actor_id"] != "80885196"
-        or context["triggering_actor"] != "AkatukiSora"
-        or context["run_attempt"] != "1"
-    ):
-        raise GateFailure(69, "actor_context_binding")
-    if context["release_sha256"] != context["bundle_sha256"]:
-        raise GateFailure(69, "release_input_anchor")
-
-
-def _read_anchor(root: Path) -> str:
-    raw = (root / ".github/workflows/identity-realidp.yaml").read_bytes()
-    matches = list(re.finditer(rb'(?m)^      RELEASE_BUNDLE_SHA256: "([0-9a-f]{64})"\n', raw))
-    if len(matches) != 1:
-        raise GateFailure(65, "release_anchor_literal")
-    line = raw[matches[0].start():matches[0].end()]
-    if b"${{" in line or b"}}" in line:
-        raise GateFailure(65, "release_anchor_expression")
-    return matches[0].group(1).decode("ascii")
-
-
-def _read_bundle_from_docs(root: Path) -> bytes:
-    raw = (root / "docs/development/ci.md").read_bytes()
-    first, last = _release_block_bounds(raw)
-    return raw[first:last]
-
-
-def _main_context(env: dict[str, str]) -> dict[str, str]:
-    event_path = env.get("GITHUB_EVENT_PATH", "")
-    default_branch = ""
-    if event_path:
-        path = Path(event_path)
-        if path.is_symlink() or not path.is_file():
-            raise GateFailure(69, "platform_event_file")
-        event = strict_json_loads(path.read_bytes(), 1_048_576)
-        repository = event.get("repository") if isinstance(event, dict) else None
-        if isinstance(repository, dict) and isinstance(repository.get("default_branch"), str):
-            default_branch = repository["default_branch"]
-        if isinstance(repository, dict):
-            if repository.get("full_name") != "AkatukiSora/personal-os":
-                raise GateFailure(69, "platform_event_repository")
-            event_owner = repository.get("owner")
-            if isinstance(event_owner, dict) and event_owner.get("id") != 80885196:
-                raise GateFailure(69, "platform_event_owner")
-    return {
-        "repository": env.get("GITHUB_REPOSITORY", ""),
-        "repository_id": env.get("IDENTITY_REPOSITORY_ID", ""),
-        "repository_owner": env.get("IDENTITY_REPOSITORY_OWNER", ""),
-        "repository_owner_id": env.get("IDENTITY_REPOSITORY_OWNER_ID", ""),
-        "event_name": env.get("GITHUB_EVENT_NAME", ""),
-        "ref": env.get("GITHUB_REF", ""),
-        "workflow_ref": env.get("GITHUB_WORKFLOW_REF", ""),
-        "workflow_sha": env.get("GITHUB_WORKFLOW_SHA", ""),
-        "sha": env.get("GITHUB_SHA", ""),
-        "actor": env.get("IDENTITY_ACTOR", ""),
-        "actor_id": env.get("IDENTITY_ACTOR_ID", ""),
-        "triggering_actor": env.get("IDENTITY_TRIGGERING_ACTOR", ""),
-        "run_attempt": env.get("IDENTITY_RUN_ATTEMPT", ""),
-        "default_branch": default_branch,
-        "mode": env.get("IDENTITY_MODE", ""),
-        "release_sha256": env.get("IDENTITY_RELEASE_SHA256", ""),
-        "bundle_sha256": env.get("RELEASE_BUNDLE_SHA256", ""),
-    }
-
-
-def _actor_context(context: dict[str, str]) -> ActorContext:
-    return ActorContext(
-        int(context["repository_id"]), context["repository_owner"], int(context["repository_owner_id"]),
-        context["actor"], int(context["actor_id"]), context["triggering_actor"], int(context["run_attempt"]),
-    )
-
-
-def _initial_g(parsed: ParsedSupplyAdoption) -> VerifiedSupplyAdoption:
-    context = parsed.context
-    _validate_actor_context(context)
-    root = parsed.root
-    checkout_oid = _checkout_oid(root)
-    if checkout_oid != context["sha"] or checkout_oid != context["workflow_sha"]:
-        raise GateFailure(69, "actor_context_binding")
-    workflow_raw = (root / ".github/workflows/identity-realidp.yaml").read_bytes()
-    docs_raw = (root / "docs/development/ci.md").read_bytes()
-    if (
-        _read_anchor(root) != context["bundle_sha256"]
-        or _read_bundle_from_docs(root) != parsed.bundle_raw
-        or hashlib.sha256(parsed.bundle_raw).hexdigest() != context["bundle_sha256"]
-    ):
-        raise GateFailure(69, "release_bundle_anchor")
-    bundle = parsed.bundle
-    _verify_contract(bundle)
-    supply = _exact_keys(bundle["supply_adoption"], {"schema_version", "code", "artifact"}, "supply_adoption_schema")
-    if type(supply["schema_version"]) is not int or supply["schema_version"] != 1:
-        raise GateFailure(65, "supply_adoption_version")
-    code = _exact_keys(supply["code"], {"source_manifest_json", "proof"}, "supply_code_schema")
-    source_raw = _embedded_string(code["source_manifest_json"], 262_144, "source_manifest_raw")
-    source_sha, inventory = _verify_source_manifest(source_raw, code["proof"], root)
-    artifact_wire = supply["artifact"]
-    harness_wire = bundle["harness_adoption"]
-    if artifact_wire is not None and not isinstance(artifact_wire, dict):
-        raise GateFailure(65, "supply_artifact_shape")
-    if harness_wire is not None and not isinstance(harness_wire, dict):
-        raise GateFailure(65, "harness_adoption_shape")
-    artifact = _verify_artifact_adoption(artifact_wire, source_raw, source_sha) if context["mode"] == "runtime" and artifact_wire is not None else None
-    pins_raw = (root / "scripts/ci/tool-pins.json").read_bytes()
-    try:
-        pins = validate_pins(pins_raw, CONTRACT_SHA256)
-    except (EvidenceError, ValueError) as error:
-        raise GateFailure(69, "pins_initial_binding") from error
-    trusted = TrustedCheckout(
-        context["repository"], context["ref"], checkout_oid, context["workflow_sha"], context["workflow_ref"],
-        context["bundle_sha256"], hashlib.sha256(workflow_raw).hexdigest(), hashlib.sha256(docs_raw).hexdigest(),
-        inventory, _actor_context(context),
-    )
-    return VerifiedSupplyAdoption(
-        bundle, parsed.bundle_raw, parsed.bundle_sha256, root, context, inventory, source_sha, artifact,
-        pins, hashlib.sha256(pins_raw).hexdigest(), trusted, parsed.private_root,
-    )
-
-
-def _recheck_live(verified: VerifiedSupplyAdoption) -> dict[str, Any]:
-    root = verified.root
-    context = verified.platform_context
-    _validate_actor_context(context)
-    if _checkout_oid(root) != verified.context.checkout_oid:
-        raise GateFailure(69, "actor_context_binding")
-    workflow_raw = (root / ".github/workflows/identity-realidp.yaml").read_bytes()
-    docs_raw = (root / "docs/development/ci.md").read_bytes()
-    if (
-        hashlib.sha256(workflow_raw).hexdigest() != verified.context.workflow_raw_sha256
-        or hashlib.sha256(docs_raw).hexdigest() != verified.context.doc_raw_sha256
-        or _read_anchor(root) != verified.context.bundle_sha256
-        or _read_bundle_from_docs(root) != verified.bundle_raw
-    ):
-        raise GateFailure(69, "release_postgate_drift")
-    if _actor_context(context) != verified.context.actor_context:
-        raise GateFailure(69, "actor_postgate_drift")
-    for path, digest in verified.source_inventory:
-        if hashlib.sha256(_project_source(root, path, SOURCE_PATHS[path])).hexdigest() != digest:
-            raise GateFailure(69, "source_postgate_drift")
-    pins_raw = (root / "scripts/ci/tool-pins.json").read_bytes()
-    if hashlib.sha256(pins_raw).hexdigest() != verified.pins_sha256:
-        raise GateFailure(69, "pins_postgate_drift")
-    return validate_pins(pins_raw, CONTRACT_SHA256)
-
-
-def authorize_execution(mode: str, argv: tuple[str, ...] | None, supply_adoption: ParsedSupplyAdoption | VerifiedSupplyAdoption, harness_adoption: ParsedHarnessAdoption | VerifiedHarnessAdoption | None) -> AllowedExecution:
-    """G validates live trust before selecting a supply command or denying runtime."""
-    if isinstance(supply_adoption, ParsedSupplyAdoption):
-        supply_adoption = _initial_g(supply_adoption)
-    elif not isinstance(supply_adoption, VerifiedSupplyAdoption):
-        raise GateFailure(65, "g_supply_type")
-    pins = _recheck_live(supply_adoption)
-    bundle = supply_adoption.bundle
-    artifact = bundle["supply_adoption"]["artifact"]
-    harness_wire = bundle["harness_adoption"]
-    if mode == "runtime":
-        if supply_adoption.artifact is None:
-            raise GateFailure(69, "runtime_artifact_present")
-        if harness_wire is None or harness_adoption is None:
-            raise GateFailure(69, "runtime_harness_present")
-        if isinstance(harness_adoption, ParsedHarnessAdoption):
-            harness_adoption = _verify_harness_adoption(harness_adoption, supply_adoption.root, supply_adoption.artifact.supply_sha256)
-        elif not isinstance(harness_adoption, VerifiedHarnessAdoption):
-            raise GateFailure(65, "g_harness_type")
-        if harness_adoption.supply_sha256 != supply_adoption.artifact.supply_sha256:
-            raise GateFailure(69, "harness_supply_verified")
-        raise GateFailure(69, "bootstrap_runtime_denied")
-    if mode != "supply" or artifact is not None or harness_wire is not None or harness_adoption is not None:
-        raise GateFailure(69, "supply_phase_binding")
-    if argv == ():
-        return AllowedExecution((), supply_adoption, None)
-    if not isinstance(argv, tuple) or not argv or "authentik" in " ".join(argv).lower():
-        raise GateFailure(69, "supply_argv_shape")
-    image_names = {name: pins[1].rsplit(":", 1)[0] for name, pins in IMAGE_PINS.items()}
-    image_refs = {name: f"{image_names[name]}@{IMAGE_PINS[name][3]}" for name in IMAGE_PINS}
-    expected: list[tuple[str, ...]] = []
-    for name, image_ref in image_refs.items():
-        expected.append(("docker", "pull", "--platform", "linux/amd64", image_ref))
-    private_root = supply_adoption.private_root
-    if private_root is not None:
-        run_name = private_root.name
-        if re.fullmatch(r"identity-realidp-[A-Za-z0-9-]+", run_name) is None:
-            raise GateFailure(69, "private_root_binding")
-        for name, image_ref in image_refs.items():
-            expected.append(("docker", "save", "--output", str(private_root / f"{name}.tar"), image_ref))
-            container = f"identity-realidp-{run_name}-{name}"
-            expected.extend((
-                ("docker", "create", "--name", container, "--network", "none", "--read-only", "--entrypoint", "/__identity_never_started__", image_ref),
-                ("docker", "cp", f"{container}:/", str(private_root / f"{name}-root")),
-                ("docker", "rm", container),
-                ("docker", "ps", "-aq", "--filter", f"name={container}"),
-            ))
-    if argv in expected:
-        return AllowedExecution(argv, supply_adoption, None)
-    if private_root is not None:
-        syft = shutil.which("syft")
-        if syft is not None:
-            syft_path = Path(syft)
-            syft_commands = [
-                (str(syft_path), "scan", f"docker-archive:{private_root / (name + '.tar')}", "-o", f"spdx-json={private_root / (name + '.spdx.json')}")
-                for name in image_refs
-            ]
-            if argv in syft_commands:
-                expected_syft_sha = pins["syft"]["binary_sha256"]
-                if syft_path.is_symlink() or not syft_path.is_file() or hashlib.sha256(syft_path.read_bytes()).hexdigest() != expected_syft_sha:
-                    raise GateFailure(69, "syft_binary_pin")
-                return AllowedExecution(argv, supply_adoption, None)
-    raise GateFailure(69, "supply_argv_exact")
-
-
-def validate_supply(manifest: bytes, public_files: dict[str, bytes], approved_supply: str) -> dict[str, Any]:
-    """Validate the raw S commitment and every referenced public member."""
+def validate_supply(manifest: bytes, public_files: dict[str, bytes], pins: dict[str, Any]) -> dict[str, Any]:
+    """Validate the supply manifest and every referenced public member."""
     if not isinstance(manifest, bytes) or not isinstance(public_files, dict):
         raise EvidenceError("E_SCHEMA")
-    if _hex64(approved_supply, "supply_sha256") != hashlib.sha256(manifest).hexdigest():
-        raise GateFailure(69, "artifact_supply_verified")
     parsed_manifest = strict_json_loads(manifest, max_bytes=16_777_216)
     if not isinstance(parsed_manifest, dict):
         raise EvidenceError("E_SCHEMA")
@@ -1253,10 +540,10 @@ def validate_supply(manifest: bytes, public_files: dict[str, bytes], approved_su
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_bytes(manifest)
         manifest_path.chmod(0o600)
-        return validate_supply_manifest(manifest, root)
+        return validate_supply_manifest(manifest, root, pins)
 
 
-def verify_supply_root(root: Path) -> dict[str, Any]:
+def verify_supply_root(root: Path, pins: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(root, Path) or root.is_symlink() or not root.is_dir():
         raise GateFailure(65, "verify_root")
     manifest_path = root / "metadata/supply.json"
@@ -1304,8 +591,7 @@ def verify_supply_root(root: Path) -> dict[str, Any]:
     ).encode("ascii")
     if (root / "SHA256SUMS").read_bytes() != checksum_text:
         raise GateFailure(69, "verify_checksums")
-    digest = hashlib.sha256(manifest).hexdigest()
-    return validate_supply(manifest, files, digest)
+    return validate_supply(manifest, files, pins)
 
 
 def release_artifact(mode: str, public_tree: dict[str, Path], controlled_buffers: dict[str, bytes], private_canaries: list[bytes], cleanup_readback: Any) -> list[str]:
@@ -1441,64 +727,21 @@ def _npm_package_evidence(name: str, archive_raw: bytes, pinned: dict[str, Any])
     return package_json, members
 
 
-def _checkout_oid(root: Path) -> str:
-    marker = root / ".git"
-    if marker.is_symlink() or not marker.exists():
-        raise GateFailure(69, "checkout_oid")
-    if marker.is_dir():
-        gitdir = marker.resolve(strict=True)
-    else:
-        match = re.fullmatch(r"gitdir: ([^\r\n]+)\n?", marker.read_text(encoding="ascii"))
-        if match is None:
-            raise GateFailure(69, "checkout_oid")
-        gitdir = (root / match.group(1)).resolve(strict=True)
-    common_dir = gitdir
-    commondir = gitdir / "commondir"
-    if commondir.exists():
-        if commondir.is_symlink() or not commondir.is_file():
-            raise GateFailure(69, "checkout_oid")
-        common_dir = (gitdir / commondir.read_text(encoding="ascii").strip()).resolve(strict=True)
-    head_path = gitdir / "HEAD"
-    if head_path.is_symlink() or not head_path.is_file():
-        raise GateFailure(69, "checkout_oid")
-    head = head_path.read_text(encoding="ascii").strip()
-    if re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", head):
-        return head
-    match = re.fullmatch(r"ref: (refs/[A-Za-z0-9._/-]+)", head)
-    if match is None or any(part in {".", ".."} for part in PurePosixPath(match.group(1)).parts):
-        raise GateFailure(69, "checkout_oid")
-    reference = match.group(1)
-    for base in (gitdir, common_dir):
-        path = base / reference
-        if path.is_symlink():
-            raise GateFailure(69, "checkout_oid")
-        if path.is_file():
-            oid = path.read_text(encoding="ascii").strip()
-            if re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", oid):
-                return oid
-    for base in (gitdir, common_dir):
-        packed = base / "packed-refs"
-        if packed.is_symlink() or not packed.is_file():
-            continue
-        for line in packed.read_text(encoding="ascii").splitlines():
-            oid, separator, ref = line.partition(" ")
-            if separator and ref == reference and re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", oid):
-                return oid
-    raise GateFailure(69, "checkout_oid")
+def _run(argv: tuple[str, ...], private_root: Path | None, controlled_buffers: dict[str, bytes]) -> bytes:
+    authorize_execution("supply", argv, private_root)
+    completed = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    controlled_buffers[f"process-{len(controlled_buffers)}"] = completed.stdout + completed.stderr
+    if completed.returncode != 0:
+        raise GateFailure(69, "supply_process")
+    return completed.stdout
 
 
-def run_supply(parsed: VerifiedSupplyAdoption) -> int:
-    root = parsed.root
-    pinned = _recheck_live(parsed)
-    pins_raw = (root / "scripts/ci/tool-pins.json").read_bytes()
-    if hashlib.sha256(pins_raw).hexdigest() != parsed.pins_sha256:
-        raise GateFailure(69, "pins_postgate_drift")
-    identity = pinned["identity_realidp"]
-    artifacts = {item["name"]: item for item in pinned["verified_artifacts"]}
-    controlled_buffers: dict[str, bytes] = {"tool-pins": pins_raw}
+def run_supply(pins: dict[str, Any], checkout_oid: str, root: Path) -> int:
+    controlled_buffers: dict[str, bytes] = {}
     public_files: dict[str, bytes] = {}
     file_roles: dict[str, str] = {}
     images: list[dict[str, Any]] = []
+    image_refs: dict[str, str] = {}
     npm_packages: list[dict[str, Any]] = []
     components: list[dict[str, Any]] = []
 
@@ -1508,43 +751,47 @@ def run_supply(parsed: VerifiedSupplyAdoption) -> int:
         public_files[path] = data
         file_roles[path] = role
 
-    def fetch(name: str, integrity: str | None = None, accept: str | None = None) -> bytes:
-        artifact = artifacts[name]
-        request = Request(artifact["url"], headers={"Accept": accept} if accept else {})
+    def fetch(name: str, url: str, expected: str, algorithm: str, accept: str | None = None) -> bytes:
+        request = Request(url, headers={"Accept": accept} if accept else {})
         with urlopen(request, timeout=60) as response:
             raw = response.read()
-        validate_blob(raw, artifact["sha256"], integrity)
+        verify_blob(raw, expected, algorithm)
         controlled_buffers[name] = raw
         return raw
 
-    for name, pin in identity["images"].items():
-        accept = ", ".join((
-            "application/vnd.oci.image.index.v1+json",
-            "application/vnd.oci.image.manifest.v1+json",
-            "application/vnd.docker.distribution.manifest.list.v2+json",
-            "application/vnd.docker.distribution.manifest.v2+json",
-        ))
-        index_raw = fetch(f"{name}-oci-index", accept=accept)
-        child_raw = fetch(f"{name}-amd64-manifest", accept=accept)
-        config_raw = fetch(f"{name}-image-config")
-        layers = validate_image_metadata(index_raw, child_raw, config_raw, (
-            pin["index_digest"], pin["linux_amd64_digest"], pin["config_digest"], identity["platform"],
-        ))
+    accept = ", ".join((
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+    ))
+    for name, pin in pins["images"].items():
+        base = f"https://{pin['host']}/v2/{pin['repository']}"
+        index_raw = fetch(f"{name}-index", f"{base}/manifests/{pin['index_digest']}", pin["index_digest"], "sha256", accept)
+        child_digest = _child_digest(strict_json_loads(index_raw))
+        child_raw = fetch(f"{name}-child", f"{base}/manifests/{child_digest}", child_digest, "sha256", accept)
+        config_digest = _config_digest(strict_json_loads(child_raw))
+        config_raw = fetch(f"{name}-config", f"{base}/blobs/{config_digest}", config_digest, "sha256")
+        child_digest, config_digest, layers = validate_image_metadata(index_raw, child_raw, config_raw, pin["index_digest"])
         if not _image_has_no_declared_volumes(strict_json_loads(config_raw)):
             raise GateFailure(69, "image_volume_binding")
-        child = strict_json_loads(child_raw)
+        image_refs[name] = f"{pin['image']}@{child_digest}"
         images.append({
-            "name": name, "version": pin["version"], "platform": identity["platform"],
-            "index_digest": pin["index_digest"], "child_digest": pin["linux_amd64_digest"],
-            "config_digest": pin["config_digest"], "manifest_sha256": hashlib.sha256(child_raw).hexdigest(),
+            "name": name, "version": pin["version"], "platform": "linux/amd64",
+            "index_digest": pin["index_digest"], "child_digest": child_digest,
+            "config_digest": config_digest, "manifest_sha256": hashlib.sha256(child_raw).hexdigest(),
             "layers": layers,
         })
         add_public(f"metadata/{name}-index.json", index_raw, "public_manifest")
         add_public(f"metadata/{name}-child.json", child_raw, "public_manifest")
         add_public(f"metadata/{name}-config.json", config_raw, "public_manifest")
 
-    for name, pin in identity["npm"].items():
-        tarball = fetch(f"{name}-1.66.0-tarball", integrity=pin["integrity"])
+    for name, pin in pins["npm"].items():
+        with urlopen(Request(pin["metadata"]), timeout=60) as response:
+            registry_metadata = response.read()
+        controlled_buffers[f"{name}-metadata"] = registry_metadata
+        integrity = validate_npm_metadata(registry_metadata, name, pin)
+        tarball = fetch(f"{name}-tarball", pin["tarball"], integrity, "sha512")
         _metadata, members = _npm_package_evidence(name, tarball, pin)
         legal_refs: list[dict[str, str]] = []
         license_refs: list[dict[str, str]] = []
@@ -1555,8 +802,8 @@ def run_supply(parsed: VerifiedSupplyAdoption) -> int:
             legal_refs.append(ref)
             (notice_refs if role == "notice" else license_refs).append(ref)
         npm_packages.append({
-            "name": name, "version": pin["version"], "url": pin["tarball"], "sha256": pin["sha256"],
-            "integrity": pin["integrity"], "legal_members": legal_refs,
+            "name": name, "version": pin["version"], "url": pin["tarball"], "sha256": hashlib.sha256(tarball).hexdigest(),
+            "integrity": integrity, "legal_members": legal_refs,
         })
         components.append({
             "supply": "playwright-npm" if name == "playwright" else "playwright-core-npm",
@@ -1566,39 +813,27 @@ def run_supply(parsed: VerifiedSupplyAdoption) -> int:
             "decision_reference": "docs/licensing/dependency-policy.md",
         })
 
+    npm_by_name = {package["name"]: package for package in npm_packages}
+    playwright, core = npm_by_name["playwright"], npm_by_name["playwright-core"]
     lock = {"name": "identity-realidp-supply", "lockfileVersion": 3, "requires": True, "packages": {"": {},
-        "node_modules/playwright": {"version": "1.66.0", "resolved": identity["npm"]["playwright"]["tarball"], "integrity": identity["npm"]["playwright"]["integrity"], "dependencies": {"playwright-core": "1.66.0"}},
-        "node_modules/playwright-core": {"version": "1.66.0", "resolved": identity["npm"]["playwright-core"]["tarball"], "integrity": identity["npm"]["playwright-core"]["integrity"]},
+        "node_modules/playwright": {"version": playwright["version"], "resolved": playwright["url"], "integrity": playwright["integrity"], "dependencies": {"playwright-core": core["version"]}},
+        "node_modules/playwright-core": {"version": core["version"], "resolved": core["url"], "integrity": core["integrity"]},
     }}
     add_public("metadata/package-lock.json", (json.dumps(lock, sort_keys=True, separators=(",", ":")) + "\n").encode(), "lock")
 
     private_temp = tempfile.TemporaryDirectory(prefix="identity-realidp-", dir=os.environ.get("TMPDIR"))
     private_root = Path(private_temp.name)
-    process_parsed = replace(parsed, private_root=private_root)
     container_names: list[str] = []
     created_containers: list[str] = []
     syft = shutil.which("syft")
     if syft is None:
         private_temp.cleanup()
         raise GateFailure(69, "syft_binary_missing")
-    syft_path = str(Path(syft))
 
     def execute(argv: tuple[str, ...]) -> bytes:
-        allowed = authorize_execution("supply", argv, process_parsed, None)
-        completed = subprocess.run(
-            allowed.argv_tuple, cwd=root, stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
-        )
-        controlled_buffers[f"process-{len(controlled_buffers)}"] = completed.stdout + completed.stderr
-        if completed.returncode != 0:
-            raise GateFailure(69, "supply_process")
-        return completed.stdout
+        return _run(argv, private_root, controlled_buffers)
 
     try:
-        image_refs = {
-            name: f"{IMAGE_PINS[name][1].rsplit(':', 1)[0]}@{IMAGE_PINS[name][3]}"
-            for name in IMAGE_PINS
-        }
         for image_ref in image_refs.values():
             execute(("docker", "pull", "--platform", "linux/amd64", image_ref))
         for name, image_ref in image_refs.items():
@@ -1613,7 +848,7 @@ def run_supply(parsed: VerifiedSupplyAdoption) -> int:
             if execute(("docker", "ps", "-aq", "--filter", f"name={container}")).strip():
                 raise GateFailure(69, "container_cleanup")
             sbom_path = private_root / f"{name}.spdx.json"
-            execute((syft_path, "scan", f"docker-archive:{private_root / (name + '.tar')}", "-o", f"spdx-json={sbom_path}"))
+            execute((syft, "scan", f"docker-archive:{private_root / (name + '.tar')}", "-o", f"spdx-json={sbom_path}"))
             if sbom_path.is_symlink() or not sbom_path.is_file():
                 raise GateFailure(69, "syft_output")
             sbom_raw = sbom_path.read_bytes()
@@ -1629,10 +864,9 @@ def run_supply(parsed: VerifiedSupplyAdoption) -> int:
             {"supply": item["supply"], "name": item["name"], "version": item["version"], "purl": item["purl"]}
             for item in components if not item["notice_files"]
         ]
-        scanned_layers = {image["name"]: image["layers"] for image in images}
         audit_report = {
             "scanner_version": "v1.57.2", "unresolved_count": 0,
-            "notice_absent": notice_absent, "scanned_layers": scanned_layers,
+            "notice_absent": notice_absent, "scan_scope": "squashed",
         }
         add_public("metadata/audit-report.json", (json.dumps(audit_report, sort_keys=True, separators=(",", ":")) + "\n").encode(), "audit_report")
         file_rows = [
@@ -1640,12 +874,12 @@ def run_supply(parsed: VerifiedSupplyAdoption) -> int:
             for path, data in sorted(public_files.items())
         ]
         manifest_value = {
-            "schema_version": 1, "contract_sha256": CONTRACT_SHA256, "checkout_oid": parsed.context.checkout_oid,
+            "schema_version": 1, "checkout_oid": checkout_oid,
             "images": images, "npm": npm_packages, "components": components, "files": file_rows,
-            "audit": {"status": "pass", "unresolved_count": 0, "complete_layer_coverage": True, "scanner_version": "v1.57.2"},
+            "audit": {"status": "pass", "unresolved_count": 0, "scan_scope": "squashed", "scanner_version": "v1.57.2"},
         }
         manifest = (json.dumps(manifest_value, sort_keys=True, separators=(",", ":")) + "\n").encode()
-        validate_supply(manifest, public_files, hashlib.sha256(manifest).hexdigest())
+        validate_supply(manifest, public_files, pins)
         checksum_inputs = {**public_files, "metadata/supply.json": manifest}
         checksum_text = "".join(f"{hashlib.sha256(data).hexdigest()}  {path}\n" for path, data in sorted(checksum_inputs.items())).encode("ascii")
         artifact_path = private_root / "supply-evidence.tar"
@@ -1681,7 +915,6 @@ def run_supply(parsed: VerifiedSupplyAdoption) -> int:
 
     if released != [".ci-evidence/identity-realidp-supply/supply-evidence.tar"]:
         raise GateFailure(69, "artifact_allowlist")
-    _recheck_live(parsed)
     destination = root / released[0]
     current = root
     for part in PurePosixPath(released[0]).parts[:-1]:
@@ -1702,36 +935,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mode", choices=("supply",))
     parser.add_argument("--root", type=Path)
     args = parser.parse_args(argv)
+    env = dict(os.environ)
     try:
         if args.command == "verify":
             if args.mode != "supply" or args.root is None:
                 raise GateFailure(65, "verify_arguments")
-            verify_supply_root(args.root)
+            verify_supply_root(args.root, read_env_pins(env))
             return 0
         if args.mode is not None or args.root is not None:
             raise GateFailure(65, "supply_arguments")
-        root = Path(__file__).resolve().parents[2]
-        context = _main_context(dict(os.environ))
-        if args.command != context["mode"]:
-            raise GateFailure(69, "cli_mode_binding")
-        bundle_raw = _read_bundle_from_docs(root)
-        parsed = _parse_bundle(bundle_raw, root, context)
+        authorize_dispatch(env)
         if args.command == "runtime":
-            harness_wire = parsed.bundle["harness_adoption"]
-            parsed_harness = ParsedHarnessAdoption(harness_wire) if isinstance(harness_wire, dict) else None
-            authorize_execution("runtime", None, parsed, parsed_harness)
-        allowed = authorize_execution("supply", (), parsed, None)
-        return run_supply(allowed.supply_adoption)
+            authorize_execution("runtime", (), None)
+        if re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", env.get("GITHUB_SHA", "")) is None:
+            raise GateFailure(65, "checkout_oid")
+        return run_supply(read_env_pins(env), env["GITHUB_SHA"], Path(__file__).resolve().parents[2])
     except GateFailure as error:
         print("E_INPUT_INVALID" if error.code == 65 else "E_NOT_AUTHORIZED", file=sys.stderr)
         return error.code
-    except EvidenceError as error:
+    except EvidenceError:
         print("E_INPUT_INVALID", file=sys.stderr)
         return 65
-    except OSError:
-        print("E_NOT_AUTHORIZED", file=sys.stderr)
-        return 69
-    except ValueError:
+    except (OSError, ValueError):
         print("E_NOT_AUTHORIZED", file=sys.stderr)
         return 69
 

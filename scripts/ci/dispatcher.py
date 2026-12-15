@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import math
 import os
@@ -40,7 +39,7 @@ from evidence import (
 )
 
 
-CONTRACT_SHA256 = "b7fe2d1e5118197bce2620068ee221bf237e75576845ed7a7360dad5638e9ac4"
+CONTRACT_SHA256 = "6c2e30e001e0920c7b01265bcdeb67250e3ceb1454adef33a15d665ea91b0dbe"
 MAX_GO_CASES = 10_000
 MAX_GO_PACKAGES = 1_000
 MAX_STRICT_CASES = 100_000
@@ -403,19 +402,10 @@ def validate_workflow(root: Path, pins: dict[str, Any]) -> None:
 
 
 def validate_pins(root: Path) -> dict[str, Any]:
-    pin_path = root / "scripts/ci/tool-pins.json"
-    identity_path = pin_path.with_name("identity-realidp.py")
-    identity_spec = importlib.util.spec_from_file_location("identity_realidp", identity_path)
-    if identity_spec is None or identity_spec.loader is None:
-        raise EvidenceError("E_INPUT_MISSING")
-    identity_module = importlib.util.module_from_spec(identity_spec)
-    sys.modules[identity_spec.name] = identity_module
-    identity_spec.loader.exec_module(identity_module)
-    identity_module.validate_pins(pin_path.read_bytes(), CONTRACT_SHA256)
-    pins = read_json(pin_path)
+    pins = read_json(root / "scripts/ci/tool-pins.json")
     required_top_keys = {
         "schema_version", "contract_sha256", "verified_artifacts", "go", "atlas",
-        "sqlc", "dbos", "golangci_lint", "syft", "postgres", "identity_realidp", "actions",
+        "sqlc", "dbos", "golangci_lint", "syft", "postgres", "actions",
     }
     if (
         not isinstance(pins, dict)
@@ -431,7 +421,6 @@ def validate_pins(root: Path) -> dict[str, Any]:
     require_secret_free(contract, env, 4096)
     if contract != CONTRACT_SHA256:
         raise ValueError("tool pin manifest is not bound to the adopted contract")
-    identity_pins = pins
     section_keys = {
         "go": {"version", "binary_sha256", "setup_go_release", "setup_go_archive_sha256", "archive_sha256", "source_url", "setup_go_archive_url", "license", "owner"},
         "atlas": {"version", "edition", "url", "binary_sha256", "source_archive_sha256", "license", "owner"},
@@ -440,15 +429,12 @@ def validate_pins(root: Path) -> dict[str, Any]:
         "golangci_lint": {"version", "url", "archive_sha256", "license", "owner"},
         "syft": {"version", "url", "archive_sha256", "binary_sha256", "license", "owner"},
         "postgres": {"image", "index_digest", "linux_amd64_digest", "config_digest", "server_version_num", "license", "owner"},
-        "identity_realidp": {"platform", "images", "npm", "owner", "use", "excluded", "audit_required_before_start"},
         "actions": {"checkout", "setup_go", "golangci_lint", "upload_artifact"},
     }
     for section, keys in section_keys.items():
         value = pins.get(section)
         if not isinstance(value, dict) or set(value) != keys:
             raise EvidenceError("E_SCHEMA")
-        if section == "identity_realidp":
-            continue
         for field, item in value.items():
             if not isinstance(item, str):
                 raise EvidenceError("E_SCHEMA")
@@ -471,14 +457,6 @@ def validate_pins(root: Path) -> dict[str, Any]:
         ("golangci-lint-linux-amd64-archive", "https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-linux-amd64.tar.gz", "9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea"),
         ("syft-linux-amd64-archive", "https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz", "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b"),
         ("postgres-18.7-bookworm-oci-index", "docker.io/library/postgres:18.7-bookworm", "e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35"),
-        ("pocket-id-oci-index", "https://ghcr.io/v2/pocket-id/pocket-id/manifests/v3.0.0", "1245337d448f53626d7dad60babd8971360ffc1feef7950a49664b6ba69d7002"),
-        ("pocket-id-amd64-manifest", "https://ghcr.io/v2/pocket-id/pocket-id/manifests/sha256:68a6777b39013c693357d6d102386141603df058e43e7f5d9c1d93ef89bee89c", "68a6777b39013c693357d6d102386141603df058e43e7f5d9c1d93ef89bee89c"),
-        ("pocket-id-image-config", "https://ghcr.io/v2/pocket-id/pocket-id/blobs/sha256:b2ca0963c73f490a6298a3fd5d60b15c5b69972a620852065e9849171c98834d", "b2ca0963c73f490a6298a3fd5d60b15c5b69972a620852065e9849171c98834d"),
-        ("playwright-oci-index", "https://mcr.microsoft.com/v2/playwright/manifests/v1.66.0-noble", "34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe"),
-        ("playwright-amd64-manifest", "https://mcr.microsoft.com/v2/playwright/manifests/sha256:53d5d5e3cd8179ce4918b00797931f5bc2c4ea4963349bef423e6d43628308e9", "53d5d5e3cd8179ce4918b00797931f5bc2c4ea4963349bef423e6d43628308e9"),
-        ("playwright-image-config", "https://mcr.microsoft.com/v2/playwright/blobs/sha256:4a2f204daed3246485dcb89b1acf670414e59dbd51aa4e8a49471e9eebcf15bd", "4a2f204daed3246485dcb89b1acf670414e59dbd51aa4e8a49471e9eebcf15bd"),
-        ("playwright-1.66.0-tarball", "https://registry.npmjs.org/playwright/-/playwright-1.66.0.tgz", "b32ea4c01fcedb2ed06dbb1c220834880fd7429f5f34070430fd44f0d1ea4569"),
-        ("playwright-core-1.66.0-tarball", "https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.0.tgz", "48c71e982a7bfa578df2dd534f26aab915d19e85ea7aa931ea550da25ef30890"),
     ]
     if not isinstance(artifacts, list) or len(artifacts) != len(expected_artifacts):
         raise EvidenceError("E_SCHEMA")
@@ -558,21 +536,6 @@ def validate_pins(root: Path) -> dict[str, Any]:
             "license": "PostgreSQL (database); Debian/GNU components remain separate",
             "owner": "C-platform",
         },
-        "identity_realidp": {
-            "platform": "linux/amd64",
-            "images": {
-                "pocket-id": {"version": "v3.0.0", "image": "ghcr.io/pocket-id/pocket-id:v3.0.0", "index_digest": "sha256:1245337d448f53626d7dad60babd8971360ffc1feef7950a49664b6ba69d7002", "linux_amd64_digest": "sha256:68a6777b39013c693357d6d102386141603df058e43e7f5d9c1d93ef89bee89c", "config_digest": "sha256:b2ca0963c73f490a6298a3fd5d60b15c5b69972a620852065e9849171c98834d", "license": "BSD-2-Clause", "owner": "D-identity / C-platform"},
-                "playwright": {"version": "v1.66.0-noble", "image": "mcr.microsoft.com/playwright:v1.66.0-noble", "index_digest": "sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe", "linux_amd64_digest": "sha256:53d5d5e3cd8179ce4918b00797931f5bc2c4ea4963349bef423e6d43628308e9", "config_digest": "sha256:4a2f204daed3246485dcb89b1acf670414e59dbd51aa4e8a49471e9eebcf15bd", "license": "Playwright Apache-2.0; Chromium/BSD and third-party; Ubuntu/GNU mixed", "owner": "C-platform"},
-            },
-            "npm": {
-                "playwright": {"version": "1.66.0", "tarball": "https://registry.npmjs.org/playwright/-/playwright-1.66.0.tgz", "sha256": "b32ea4c01fcedb2ed06dbb1c220834880fd7429f5f34070430fd44f0d1ea4569", "integrity": "sha512-GG19jftmeefQi14e+ovv4xQP+ZSZubqV7ZMcszvP27vE9Ke2SX/RlwmToHvq+IWCTZnidHuEWgdG3j8tqgwTfg==", "license": "Apache-2.0", "owner": "C-platform"},
-                "playwright-core": {"version": "1.66.0", "tarball": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.0.tgz", "sha256": "48c71e982a7bfa578df2dd534f26aab915d19e85ea7aa931ea550da25ef30890", "integrity": "sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA==", "license": "Apache-2.0", "owner": "C-platform"},
-            },
-            "owner": "C-platform supply; D-identity tests",
-            "use": "synthetic_hosted_CI_only",
-            "excluded": ["authentik", "new_postgres_service"],
-            "audit_required_before_start": True,
-        },
         "actions": {
             "checkout": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
             "setup_go": "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
@@ -582,7 +545,7 @@ def validate_pins(root: Path) -> dict[str, Any]:
     }
     for section, fields in expected_fields.items():
         actual = pins.get(section)
-        if not isinstance(actual, dict) or (actual != fields if section == "identity_realidp" else any(actual[key] != value for key, value in fields.items())):
+        if not isinstance(actual, dict) or any(actual[key] != value for key, value in fields.items()):
             raise ValueError(section + " pins differ from the adopted contract")
     validate_workflow(root, pins)
     return {
@@ -599,7 +562,6 @@ def validate_pins(root: Path) -> dict[str, Any]:
         "golangci_lint": {key: pins["golangci_lint"][key] for key in section_keys["golangci_lint"]},
         "syft": {key: pins["syft"][key] for key in section_keys["syft"]},
         "postgres": {key: pins["postgres"][key] for key in section_keys["postgres"]},
-        "identity_realidp": identity_pins["identity_realidp"],
         "actions": {key: pins["actions"][key] for key in section_keys["actions"]},
     }
 

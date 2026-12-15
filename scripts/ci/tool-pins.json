@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "contract_sha256": "b7fe2d1e5118197bce2620068ee221bf237e75576845ed7a7360dad5638e9ac4",
+  "contract_sha256": "6c2e30e001e0920c7b01265bcdeb67250e3ceb1454adef33a15d665ea91b0dbe",
   "verified_artifacts": [
     {
       "name": "go-official-linux-amd64",
@@ -46,46 +46,6 @@
       "name": "postgres-18.7-bookworm-oci-index",
       "url": "docker.io/library/postgres:18.7-bookworm",
       "sha256": "e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35"
-    },
-    {
-      "name": "pocket-id-oci-index",
-      "url": "https://ghcr.io/v2/pocket-id/pocket-id/manifests/v3.0.0",
-      "sha256": "1245337d448f53626d7dad60babd8971360ffc1feef7950a49664b6ba69d7002"
-    },
-    {
-      "name": "pocket-id-amd64-manifest",
-      "url": "https://ghcr.io/v2/pocket-id/pocket-id/manifests/sha256:68a6777b39013c693357d6d102386141603df058e43e7f5d9c1d93ef89bee89c",
-      "sha256": "68a6777b39013c693357d6d102386141603df058e43e7f5d9c1d93ef89bee89c"
-    },
-    {
-      "name": "pocket-id-image-config",
-      "url": "https://ghcr.io/v2/pocket-id/pocket-id/blobs/sha256:b2ca0963c73f490a6298a3fd5d60b15c5b69972a620852065e9849171c98834d",
-      "sha256": "b2ca0963c73f490a6298a3fd5d60b15c5b69972a620852065e9849171c98834d"
-    },
-    {
-      "name": "playwright-oci-index",
-      "url": "https://mcr.microsoft.com/v2/playwright/manifests/v1.66.0-noble",
-      "sha256": "34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe"
-    },
-    {
-      "name": "playwright-amd64-manifest",
-      "url": "https://mcr.microsoft.com/v2/playwright/manifests/sha256:53d5d5e3cd8179ce4918b00797931f5bc2c4ea4963349bef423e6d43628308e9",
-      "sha256": "53d5d5e3cd8179ce4918b00797931f5bc2c4ea4963349bef423e6d43628308e9"
-    },
-    {
-      "name": "playwright-image-config",
-      "url": "https://mcr.microsoft.com/v2/playwright/blobs/sha256:4a2f204daed3246485dcb89b1acf670414e59dbd51aa4e8a49471e9eebcf15bd",
-      "sha256": "4a2f204daed3246485dcb89b1acf670414e59dbd51aa4e8a49471e9eebcf15bd"
-    },
-    {
-      "name": "playwright-1.66.0-tarball",
-      "url": "https://registry.npmjs.org/playwright/-/playwright-1.66.0.tgz",
-      "sha256": "b32ea4c01fcedb2ed06dbb1c220834880fd7429f5f34070430fd44f0d1ea4569"
-    },
-    {
-      "name": "playwright-core-1.66.0-tarball",
-      "url": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.0.tgz",
-      "sha256": "48c71e982a7bfa578df2dd534f26aab915d19e85ea7aa931ea550da25ef30890"
     }
   ],
   "go": {
@@ -149,51 +109,6 @@
     "server_version_num": "180007",
     "license": "PostgreSQL (database); Debian/GNU components remain separate",
     "owner": "C-platform"
-  },
-  "identity_realidp": {
-    "platform": "linux/amd64",
-    "images": {
-      "pocket-id": {
-        "version": "v3.0.0",
-        "image": "ghcr.io/pocket-id/pocket-id:v3.0.0",
-        "index_digest": "sha256:1245337d448f53626d7dad60babd8971360ffc1feef7950a49664b6ba69d7002",
-        "linux_amd64_digest": "sha256:68a6777b39013c693357d6d102386141603df058e43e7f5d9c1d93ef89bee89c",
-        "config_digest": "sha256:b2ca0963c73f490a6298a3fd5d60b15c5b69972a620852065e9849171c98834d",
-        "license": "BSD-2-Clause",
-        "owner": "D-identity / C-platform"
-      },
-      "playwright": {
-        "version": "v1.66.0-noble",
-        "image": "mcr.microsoft.com/playwright:v1.66.0-noble",
-        "index_digest": "sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe",
-        "linux_amd64_digest": "sha256:53d5d5e3cd8179ce4918b00797931f5bc2c4ea4963349bef423e6d43628308e9",
-        "config_digest": "sha256:4a2f204daed3246485dcb89b1acf670414e59dbd51aa4e8a49471e9eebcf15bd",
-        "license": "Playwright Apache-2.0; Chromium/BSD and third-party; Ubuntu/GNU mixed",
-        "owner": "C-platform"
-      }
-    },
-    "npm": {
-      "playwright": {
-        "version": "1.66.0",
-        "tarball": "https://registry.npmjs.org/playwright/-/playwright-1.66.0.tgz",
-        "sha256": "b32ea4c01fcedb2ed06dbb1c220834880fd7429f5f34070430fd44f0d1ea4569",
-        "integrity": "sha512-GG19jftmeefQi14e+ovv4xQP+ZSZubqV7ZMcszvP27vE9Ke2SX/RlwmToHvq+IWCTZnidHuEWgdG3j8tqgwTfg==",
-        "license": "Apache-2.0",
-        "owner": "C-platform"
-      },
-      "playwright-core": {
-        "version": "1.66.0",
-        "tarball": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.0.tgz",
-        "sha256": "48c71e982a7bfa578df2dd534f26aab915d19e85ea7aa931ea550da25ef30890",
-        "integrity": "sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA==",
-        "license": "Apache-2.0",
-        "owner": "C-platform"
-      }
-    },
-    "owner": "C-platform supply; D-identity tests",
-    "use": "synthetic_hosted_CI_only",
-    "excluded": ["authentik", "new_postgres_service"],
-    "audit_required_before_start": true
   },
   "actions": {
     "checkout": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",

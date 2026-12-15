@@ -10,10 +10,6 @@ on:
         options:
           - supply
           - runtime
-      release_sha256:
-        description: Bare lowercase SHA-256 of the anchored release bundle
-        type: string
-        required: true
 
 permissions:
   contents: read
@@ -24,20 +20,14 @@ concurrency:
 
 jobs:
   supply:
-    if: ${{ github.repository == 'AkatukiSora/personal-os' && github.repository_id == '1483793791' && github.repository_owner == 'AkatukiSora' && github.event.repository.owner.id == 80885196 && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' && github.workflow_ref == 'AkatukiSora/personal-os/.github/workflows/identity-realidp.yaml@refs/heads/main' && github.workflow_sha == github.sha && github.actor == 'AkatukiSora' && github.actor_id == '80885196' && github.triggering_actor == 'AkatukiSora' && github.run_attempt == '1' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor_id == '80885196' && github.triggering_actor == 'AkatukiSora' && inputs.mode == 'supply' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
       IDENTITY_MODE: ${{ inputs.mode }}
-      IDENTITY_RELEASE_SHA256: ${{ inputs.release_sha256 }}
-      RELEASE_BUNDLE_SHA256: "0000000000000000000000000000000000000000000000000000000000000000"
-      IDENTITY_REPOSITORY_ID: ${{ github.repository_id }}
-      IDENTITY_REPOSITORY_OWNER: ${{ github.repository_owner }}
-      IDENTITY_REPOSITORY_OWNER_ID: ${{ github.event.repository.owner.id }}
-      IDENTITY_ACTOR: ${{ github.actor }}
-      IDENTITY_ACTOR_ID: ${{ github.actor_id }}
-      IDENTITY_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
-      IDENTITY_RUN_ATTEMPT: ${{ github.run_attempt }}
+      IDENTITY_POCKET_ID_IMAGE: ghcr.io/pocket-id/pocket-id:v3.0.0@sha256:1245337d448f53626d7dad60babd8971360ffc1feef7950a49664b6ba69d7002
+      IDENTITY_PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+      IDENTITY_PLAYWRIGHT_NPM_VERSION: 1.66.0
     steps:
       - name: Checkout the workflow revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
