@@ -29,8 +29,8 @@ EXPECTED_SELECTORS = (
     ("SUP-015_layer_blob_hash_mismatch", "single"),
     ("SUP-016_missing_license_or_notice", "remove referenced LICENSE"),
     ("SUP-016_missing_license_or_notice", "remove referenced NOTICE"),
-    ("SUP-017_unknown_or_unapproved_license_block", "NOASSERTION"),
-    ("SUP-017_unknown_or_unapproved_license_block", "unapproved weak-copyleft"),
+    ("SUP-017_license_expression_unresolved", "NOASSERTION"),
+    ("SUP-017_unreviewed_license_record", "weak-copyleft"),
     ("SUP-018_SBOM_incomplete_coverage_block", "single"),
     ("SUP-020_outside_or_symlink_artifact_reject", "absolute outside path"),
     ("SUP-020_outside_or_symlink_artifact_reject", "symlink"),
@@ -148,7 +148,20 @@ def pin_env() -> dict[str, str]:
 VALID_ENV = {"GITHUB_SHA": "c" * 40, **pin_env()}
 
 
-def refresh_supply_fixture(root: Path, record: dict) -> bytes:
+def refresh_supply_fixture(root: Path, record: dict, public_files: dict[str, bytes] | None = None) -> bytes:
+    report_path = root / "metadata/audit-report.json"
+    report = json.loads(report_path.read_bytes())
+    license_unreviewed = [
+        {"name": item["name"], "version": item["version"], "purl": item["purl"], "license_expression": item["license_expression"]}
+        for item in record["components"] if item["decision"] == "unreviewed"
+    ]
+    if report["license_unreviewed"] != license_unreviewed:
+        report["license_unreviewed"] = license_unreviewed
+        report_raw = json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
+        report_path.write_bytes(report_raw)
+        if public_files is not None:
+            public_files["metadata/audit-report.json"] = report_raw
+        next(item for item in record["files"] if item["path"] == "metadata/audit-report.json")["sha256"] = sha(report_raw)
     raw = json.dumps(record, ensure_ascii=False, indent=2).encode() + b"\n"
     (root / "metadata/supply.json").write_bytes(raw)
     inputs = {"metadata/supply.json": raw}
@@ -222,7 +235,7 @@ def write_supply_fixture(module, root: Path):
     }}
     add_file("metadata/package-lock.json", json.dumps(lock, separators=(",", ":")).encode(), "lock")
     absent = [{"supply": item["supply"], "name": item["name"], "version": item["version"], "purl": item["purl"]} for item in components if not item["notice_files"]]
-    report = {"scanner_version": "v1.57.2", "unresolved_count": 0, "license_absent": [], "notice_absent": absent, "scan_scope": "squashed"}
+    report = {"scanner_version": "v1.57.2", "unresolved_count": 0, "license_absent": [], "notice_absent": absent, "license_unreviewed": [], "scan_scope": "squashed"}
     add_file("metadata/audit-report.json", json.dumps(report, separators=(",", ":")).encode(), "audit_report")
     record = {
         "schema_version": 1, "checkout_oid": "c" * 40,
@@ -250,7 +263,7 @@ def rewrite_supply_fixture(root: Path, record: dict, files: dict[str, bytes], pa
     changed_files[path] = data
     (root / path).write_bytes(data)
     next(item for item in changed_record["files"] if item["path"] == path)["sha256"] = sha(data)
-    manifest = refresh_supply_fixture(root, changed_record)
+    manifest = refresh_supply_fixture(root, changed_record, changed_files)
     return changed_record, changed_files, manifest
 
 
@@ -368,7 +381,10 @@ class IdentitySupplyContractTests(unittest.TestCase):
                     legal.write_bytes(b"Apache license")
             elif argv[1] == "scan":
                 sbom_path = Path(argv[-1].removeprefix("spdx-json="))
-                sbom_path.write_bytes(json.dumps(sbom_fixture(sbom_path.name.removesuffix(".spdx.json"))).encode())
+                sbom = sbom_fixture(sbom_path.name.removesuffix(".spdx.json"))
+                if sbom_path.name == "pocket-id.spdx.json":
+                    sbom["packages"][0]["licenseConcluded"] = "MPL-2.0"
+                sbom_path.write_bytes(json.dumps(sbom).encode())
             return subprocess.CompletedProcess(argv, 0, b"", b"")
 
         with tempfile.TemporaryDirectory() as directory:
@@ -389,6 +405,11 @@ class IdentitySupplyContractTests(unittest.TestCase):
                 "supply": "pocket-id", "name": package["name"], "version": package["versionInfo"],
                 "purl": package["externalRefs"][0]["referenceLocator"],
             }])
+            self.assertEqual(report["license_unreviewed"], [{
+                "name": package["name"], "version": package["versionInfo"],
+                "purl": package["externalRefs"][0]["referenceLocator"], "license_expression": "MPL-2.0",
+            }])
+            self.assertEqual(next(item for item in record["components"] if item["name"] == package["name"])["decision"], "unreviewed")
             self.assertNotIn("complete_layer_coverage", record["audit"])
             self.assertEqual(
                 {package["name"]: package["integrity"] for package in record["npm"]},
@@ -519,12 +540,13 @@ class IdentitySupplyContractTests(unittest.TestCase):
                 "creationInfo": {"creators": ["Tool: Syft v1.57.2"]},
                 "packages": [{
                     "name": "libexample", "SPDXID": "SPDXRef-libexample", "versionInfo": "1.0",
-                    "licenseConcluded": "Apache-2.0",
+                    "licenseConcluded": "MPL-2.0",
                     "externalRefs": [{"referenceType": "purl", "referenceLocator": "pkg:deb/ubuntu/libexample@1.0"}],
                 }],
             }
             components, files = module._syft_component_evidence("pocket-id", "pocket-id", json.dumps(sbom).encode(), rootfs)
             self.assertEqual(len(components), 1)
+            self.assertEqual(components[0]["decision"], "unreviewed")
             self.assertEqual(components[0]["license_files"][0]["path"], "legal/image/pocket-id/usr/share/doc/libexample/copyright")
             self.assertEqual(files[components[0]["license_files"][0]["path"]], b"Apache license")
             legal.unlink()
@@ -692,13 +714,12 @@ class IdentitySupplyContractTests(unittest.TestCase):
                 module.validate_supply(raw, missing_notice, pins)
             self.assertEqual(notice_error.exception.owner, "supply_file_closure")
             mark_selector(("SUP-016_missing_license_or_notice", "remove referenced NOTICE"))
-            for variant, expression in (("NOASSERTION", "NOASSERTION"), ("unapproved weak-copyleft", "MPL-2.0")):
-                changed_record = json.loads(raw)
-                changed_record["components"][0]["license_expression"] = expression
-                changed_manifest = refresh_supply_fixture(root, changed_record)
-                with self.subTest(variant=variant), self.assertRaisesRegex(ValueError, "E_LICENSE_UNRESOLVED"):
-                    module.validate_supply(changed_manifest, baseline_files, pins)
-                mark_selector(("SUP-017_unknown_or_unapproved_license_block", variant))
+            changed_record = json.loads(raw)
+            changed_record["components"][0]["license_expression"] = "NOASSERTION"
+            changed_manifest = refresh_supply_fixture(root, changed_record)
+            with self.assertRaisesRegex(ValueError, "E_LICENSE_UNRESOLVED"):
+                module.validate_supply(changed_manifest, baseline_files, pins)
+            mark_selector(("SUP-017_license_expression_unresolved", "NOASSERTION"))
             record["audit"]["scan_scope"] = "all_layers"
             blocked = json.dumps(record, ensure_ascii=False, indent=2).encode() + b"\n"
             with self.assertRaises(module.EvidenceError):
@@ -856,16 +877,19 @@ class IdentitySupplyContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "E_EVIDENCE_REFERENCE"):
                 module.validate_supply(changed_raw, changed_files, pins)
 
-    # Why/Risk/Contract: removing an SPDX expression cannot make unresolved licensing acceptable.
+    # Why/Risk/Contract: malformed expressions must not be mislabeled as policy-allowed evidence.
     def test_supply_rejects_missing_license_expression(self):
         module = load_supply_module()
         pins = module.read_env_pins(pin_env())
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             record, files, _ = valid_supply_fixture(module, root)
-            record["components"][0]["license_expression"] = ""
-            with self.assertRaisesRegex(ValueError, "E_LICENSE_UNRESOLVED"):
-                module.validate_supply(refresh_supply_fixture(root, record), files, pins)
+            for expression in ("", "MIT OR AND Apache-2.0", "MIT\u00a0OR\u00a0Apache-2.0", "MIT WITH Apache-2.0", "MIT and MPL-2.0", "Not-A-Real-SPDX-License"):
+                with self.subTest(expression=expression):
+                    record["components"][0]["license_expression"] = expression
+                    raw = refresh_supply_fixture(root, record)
+                    with self.assertRaisesRegex(ValueError, "E_LICENSE_UNRESOLVED"):
+                        module.validate_supply(raw, files, pins)
 
     # Why/Risk/Contract: NOASSERTION in the actual SBOM mapping must block supply acceptance.
     def test_supply_rejects_noassertion_license(self):
@@ -882,20 +906,26 @@ class IdentitySupplyContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "E_LICENSE_UNRESOLVED"):
                 module.validate_supply(changed_raw, changed_files, pins)
 
-    # Why/Risk/Contract: an unapproved weak-copyleft license cannot be made admissible by a pass audit.
-    def test_supply_rejects_unapproved_weak_copyleft(self):
+    # Why/Risk/Contract: a non-allowlisted SPDX expression must remain visible as unreviewed, not be misrepresented as approved.
+    def test_supply_records_unreviewed_weak_copyleft(self):
         module = load_supply_module()
         pins = module.read_env_pins(pin_env())
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             record, files, _ = valid_supply_fixture(module, root)
-            record["components"][0]["license_expression"] = "MPL-2.0"
+            record["components"][0]["license_expression"] = "mpl-2.0 WITH classpath-exception-2.0"
+            record["components"][0]["decision"] = "unreviewed"
             sbom_path = "sbom/pocket-id.spdx.json"
             sbom = json.loads(files[sbom_path])
-            sbom["packages"][0]["licenseConcluded"] = "MPL-2.0"
+            sbom["packages"][0]["licenseConcluded"] = "mpl-2.0 WITH classpath-exception-2.0"
             _, changed_files, changed_raw = rewrite_supply_fixture(root, record, files, sbom_path, json.dumps(sbom).encode())
-            with self.assertRaisesRegex(ValueError, "E_LICENSE_UNRESOLVED"):
-                module.validate_supply(changed_raw, changed_files, pins)
+            validated = module.validate_supply(changed_raw, changed_files, pins)
+            self.assertEqual(validated["components"][0]["decision"], "unreviewed")
+            self.assertEqual(json.loads(changed_files["metadata/audit-report.json"])["license_unreviewed"], [{
+                "name": validated["components"][0]["name"], "version": "1.0",
+                "purl": validated["components"][0]["purl"], "license_expression": "mpl-2.0 WITH classpath-exception-2.0",
+            }])
+            mark_selector(("SUP-017_unreviewed_license_record", "weak-copyleft"))
 
     # Why/Risk/Contract: actual SBOM package mappings must reconcile before the supply record passes.
     def test_supply_rejects_unmapped_sbom_component(self):
