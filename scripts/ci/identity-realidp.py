@@ -141,7 +141,9 @@ def validate_supply_manifest(raw: bytes, root: Path, pins: dict[str, Any]) -> di
         expression = component["license_expression"]
         if not isinstance(expression, str) or not expression or component["decision"] == "blocked" or any(token not in allowed_licenses and token not in {"AND", "OR", "WITH", "(", ")"} for token in re.findall(r"[A-Za-z0-9.-]+|[()]", expression)):
             raise ValueError("E_LICENSE_UNRESOLVED")
-        if not isinstance(component["license_files"], list) or not component["license_files"] or not isinstance(component["notice_files"], list):
+        if not isinstance(component["license_files"], list) or (
+            component["supply"] in {"playwright-npm", "playwright-core-npm"} and not component["license_files"]
+        ) or not isinstance(component["notice_files"], list):
             raise ValueError("E_LICENSE_UNRESOLVED")
         for ref in component["license_files"] + component["notice_files"]:
             _add_reference(needed, ref)
@@ -217,9 +219,9 @@ def _validate_supply_inventory(record: dict[str, Any], root: Path, roles: dict[s
         {package["name"]: package for package in record["npm"]},
     )
     audit_report = strict_json_loads((root / "metadata/audit-report.json").read_bytes())
-    if not isinstance(audit_report, dict) or set(audit_report) != {"scanner_version", "unresolved_count", "notice_absent", "scan_scope"}:
+    if not isinstance(audit_report, dict) or set(audit_report) != {"scanner_version", "unresolved_count", "notice_absent", "license_absent", "scan_scope"}:
         raise EvidenceError("E_SCHEMA")
-    if audit_report["scanner_version"] != "v1.57.2" or type(audit_report["unresolved_count"]) is not int or audit_report["scan_scope"] != "squashed":
+    if audit_report["scanner_version"] != "v1.57.2" or type(audit_report["unresolved_count"]) is not int or not isinstance(audit_report["license_absent"], list) or audit_report["scan_scope"] != "squashed":
         raise EvidenceError("E_SCHEMA")
 
     expected_components: list[tuple[str, str, str, str | None, str]] = []
@@ -258,11 +260,15 @@ def _validate_supply_inventory(record: dict[str, Any], root: Path, roles: dict[s
     if len(actual_components) != len(set(actual_components)) or sorted(actual_components) != sorted(expected_components):
         raise ValueError("E_INVENTORY_MISMATCH")
 
-    absent = [
+    license_absent = [
+        {"supply": item["supply"], "name": item["name"], "version": item["version"], "purl": item["purl"]}
+        for item in record["components"] if not item["license_files"]
+    ]
+    notice_absent = [
         {"supply": item["supply"], "name": item["name"], "version": item["version"], "purl": item["purl"]}
         for item in record["components"] if not item["notice_files"]
     ]
-    if audit_report["unresolved_count"] != 0 or audit_report["notice_absent"] != absent:
+    if audit_report["unresolved_count"] != 0 or audit_report["license_absent"] != license_absent or audit_report["notice_absent"] != notice_absent:
         raise ValueError("E_LICENSE_UNRESOLVED")
 
 
@@ -652,8 +658,6 @@ def _syft_component_evidence(image_name: str, supply_name: str, sbom_raw: bytes,
             public_files[path] = data
             ref = {"path": path, "sha256": hashlib.sha256(data).hexdigest()}
             (notice_files if role == "notice" else license_files).append(ref)
-        if not license_files:
-            raise GateFailure(65, "syft_license_missing")
         components.append({
             "supply": supply_name, "name": package["name"], "version": package["versionInfo"], "purl": purls[0],
             "license_expression": expression, "license_files": license_files, "notice_files": notice_files,
@@ -860,13 +864,17 @@ def run_supply(pins: dict[str, Any], checkout_oid: str, root: Path) -> int:
                 add_public(path, data, "notice" if path.startswith("notice/") else "license")
             add_public(f"sbom/{name}.spdx.json", sbom_raw, "sbom")
 
+        license_absent = [
+            {"supply": item["supply"], "name": item["name"], "version": item["version"], "purl": item["purl"]}
+            for item in components if not item["license_files"]
+        ]
         notice_absent = [
             {"supply": item["supply"], "name": item["name"], "version": item["version"], "purl": item["purl"]}
             for item in components if not item["notice_files"]
         ]
         audit_report = {
             "scanner_version": "v1.57.2", "unresolved_count": 0,
-            "notice_absent": notice_absent, "scan_scope": "squashed",
+            "license_absent": license_absent, "notice_absent": notice_absent, "scan_scope": "squashed",
         }
         add_public("metadata/audit-report.json", (json.dumps(audit_report, sort_keys=True, separators=(",", ":")) + "\n").encode(), "audit_report")
         file_rows = [

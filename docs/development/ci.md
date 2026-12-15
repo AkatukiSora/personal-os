@@ -40,7 +40,9 @@ dispatcher は suite ごとに `.ci-evidence/<suite>/summary.json`、`events.jso
 
 実行する外部コマンドは固定の argv だけである。
 
-供給監査の Syft は既定の squashed scope で走査し、全 layer を監査したとは主張しない。供給成果物はprivate一時領域で検証し、secret canary検査とcleanup readbackが通った場合だけ `.ci-evidence/identity-realidp-supply/supply-evidence.tar` を明示uploadする。workflowはこの単一archive以外をuploadしない。Node、browser、PostgreSQL service、authentikは起動しない。
+供給監査の Syft は既定の squashed scope で走査し、全 layer を監査したとは主張しない。image 内で対応するライセンス全文を見つけられない component は、`metadata/audit-report.json` の `license_absent` に name・version・purl を記録する。見つかった license の収録・照合は維持する。
+
+供給成果物は private 一時領域で検証し、secret canary 検査と cleanup readback が通った場合だけ `.ci-evidence/identity-realidp-supply/supply-evidence.tar` を明示 upload する。workflow はこの単一 archive 以外を upload しない。Node、browser、PostgreSQL service、authentik は起動しない。
 
 ## 完了条件の境界
 

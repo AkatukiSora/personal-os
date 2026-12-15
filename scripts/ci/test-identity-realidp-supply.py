@@ -222,7 +222,7 @@ def write_supply_fixture(module, root: Path):
     }}
     add_file("metadata/package-lock.json", json.dumps(lock, separators=(",", ":")).encode(), "lock")
     absent = [{"supply": item["supply"], "name": item["name"], "version": item["version"], "purl": item["purl"]} for item in components if not item["notice_files"]]
-    report = {"scanner_version": "v1.57.2", "unresolved_count": 0, "notice_absent": absent, "scan_scope": "squashed"}
+    report = {"scanner_version": "v1.57.2", "unresolved_count": 0, "license_absent": [], "notice_absent": absent, "scan_scope": "squashed"}
     add_file("metadata/audit-report.json", json.dumps(report, separators=(",", ":")).encode(), "audit_report")
     record = {
         "schema_version": 1, "checkout_oid": "c" * 40,
@@ -354,9 +354,10 @@ class IdentitySupplyContractTests(unittest.TestCase):
                 Path(argv[3]).write_bytes(b"synthetic image archive")
             elif argv[:2] == ("docker", "cp"):
                 rootfs = Path(argv[3])
-                legal = rootfs / f"usr/share/doc/synthetic-{rootfs.name.removesuffix('-root')}-component/copyright"
-                legal.parent.mkdir(parents=True)
-                legal.write_bytes(b"Apache license")
+                if rootfs.name != "pocket-id-root":
+                    legal = rootfs / f"usr/share/doc/synthetic-{rootfs.name.removesuffix('-root')}-component/copyright"
+                    legal.parent.mkdir(parents=True)
+                    legal.write_bytes(b"Apache license")
             elif argv[1] == "scan":
                 sbom_path = Path(argv[-1].removeprefix("spdx-json="))
                 sbom_path.write_bytes(json.dumps(sbom_fixture(sbom_path.name.removesuffix(".spdx.json"))).encode())
@@ -374,6 +375,12 @@ class IdentitySupplyContractTests(unittest.TestCase):
             record = module.verify_supply_root(evidence, pins)
             self.assertEqual((record["audit"]["status"], record["checkout_oid"]), ("pass", "c" * 40))
             self.assertEqual(record["audit"]["scan_scope"], "squashed")
+            report = json.loads((evidence / "metadata/audit-report.json").read_bytes())
+            package = sbom_fixture("pocket-id")["packages"][0]
+            self.assertEqual(report["license_absent"], [{
+                "supply": "pocket-id", "name": package["name"], "version": package["versionInfo"],
+                "purl": package["externalRefs"][0]["referenceLocator"],
+            }])
             self.assertNotIn("complete_layer_coverage", record["audit"])
             self.assertEqual(
                 {package["name"]: package["integrity"] for package in record["npm"]},
@@ -487,8 +494,7 @@ class IdentitySupplyContractTests(unittest.TestCase):
         self.assertTrue(module._image_has_no_declared_volumes({"config": {"Volumes": None}}))
         self.assertFalse(module._image_has_no_declared_volumes({"config": {"Volumes": {"/data": {}}}}))
 
-    # Why/Risk/Contract: an image component is releasable only when the
-    # checksum-verified Syft inventory has matching on-image license evidence.
+    # Why/Risk/Contract: available license evidence must remain attached, while an absent full text is reported rather than hiding the SBOM component.
     def test_syft_components_require_matching_rootfs_license_files(self):
         module = load_supply_module()
         with tempfile.TemporaryDirectory() as directory:
@@ -510,8 +516,11 @@ class IdentitySupplyContractTests(unittest.TestCase):
             self.assertEqual(components[0]["license_files"][0]["path"], "legal/image/pocket-id/usr/share/doc/libexample/copyright")
             self.assertEqual(files[components[0]["license_files"][0]["path"]], b"Apache license")
             legal.unlink()
-            with self.assertRaises(module.GateFailure):
-                module._syft_component_evidence("pocket-id", "pocket-id", json.dumps(sbom).encode(), rootfs)
+            missing_components, missing_files = module._syft_component_evidence(
+                "pocket-id", "pocket-id", json.dumps(sbom).encode(), rootfs,
+            )
+            self.assertEqual(missing_components[0]["license_files"], [])
+            self.assertEqual(missing_files, {})
 
     # Why/Risk/Contract: the fetched tarball's SHA-512 must match registry metadata's `dist.integrity` before its legal members enter evidence.
     def test_npm_package_evidence_extracts_members_from_registry_integrity_checked_tarball(self):
