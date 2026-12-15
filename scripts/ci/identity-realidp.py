@@ -16,7 +16,7 @@ import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import quote_from_bytes
+from urllib.parse import quote_from_bytes, urlencode
 from urllib.request import Request, urlopen
 
 from evidence import EvidenceError, strict_json_loads
@@ -736,8 +736,10 @@ def run_supply(pins: dict[str, Any], checkout_oid: str, root: Path) -> int:
         public_files[path] = data
         file_roles[path] = role
 
-    def fetch(name: str, url: str, expected: str, algorithm: str, accept: str | None = None) -> bytes:
-        request = Request(url, headers={"Accept": accept} if accept else {})
+    def fetch(name: str, url: str, expected: str, algorithm: str, headers: dict[str, str] | None = None, bearer_token: str | None = None) -> bytes:
+        request = Request(url, headers=headers or {})
+        if bearer_token is not None:
+            request.add_unredirected_header("Authorization", f"Bearer {bearer_token}")
         with urlopen(request, timeout=60) as response:
             raw = response.read()
         verify_blob(raw, expected, algorithm)
@@ -750,13 +752,26 @@ def run_supply(pins: dict[str, Any], checkout_oid: str, root: Path) -> int:
         "application/vnd.docker.distribution.manifest.list.v2+json",
         "application/vnd.docker.distribution.manifest.v2+json",
     ))
+    registry_tokens: list[bytes] = []
     for name, pin in pins["images"].items():
+        auth_headers: dict[str, str] = {"Accept": accept}
+        bearer_token = None
+        if pin["host"] == "ghcr.io":
+            token_query = urlencode({"service": pin["host"], "scope": f"repository:{pin['repository']}:pull"})
+            with urlopen(Request(f"https://{pin['host']}/token?{token_query}", headers={"Accept": "application/json"}), timeout=60) as response:
+                token_response = response.read()
+            token_record = strict_json_loads(token_response)
+            token = token_record.get("token") if isinstance(token_record, dict) else None
+            if not isinstance(token, str) or not token:
+                raise GateFailure(69, "registry_auth_token")
+            registry_tokens.append(token.encode("ascii"))
+            bearer_token = token
         base = f"https://{pin['host']}/v2/{pin['repository']}"
-        index_raw = fetch(f"{name}-index", f"{base}/manifests/{pin['index_digest']}", pin["index_digest"], "sha256", accept)
+        index_raw = fetch(f"{name}-index", f"{base}/manifests/{pin['index_digest']}", pin["index_digest"], "sha256", auth_headers, bearer_token)
         child_digest = _child_digest(strict_json_loads(index_raw))
-        child_raw = fetch(f"{name}-child", f"{base}/manifests/{child_digest}", child_digest, "sha256", accept)
+        child_raw = fetch(f"{name}-child", f"{base}/manifests/{child_digest}", child_digest, "sha256", auth_headers, bearer_token)
         config_digest = _config_digest(strict_json_loads(child_raw))
-        config_raw = fetch(f"{name}-config", f"{base}/blobs/{config_digest}", config_digest, "sha256")
+        config_raw = fetch(f"{name}-config", f"{base}/blobs/{config_digest}", config_digest, "sha256", auth_headers, bearer_token)
         child_digest, config_digest, layers = validate_image_metadata(index_raw, child_raw, config_raw, pin["index_digest"])
         if not _image_has_no_declared_volumes(strict_json_loads(config_raw)):
             raise GateFailure(69, "image_volume_binding")
@@ -890,7 +905,7 @@ def run_supply(pins: dict[str, Any], checkout_oid: str, root: Path) -> int:
             # Images declaring volumes are rejected before Docker create; no volume command is issued.
             return {"containers": remaining, "volumes": [], "private_root_exists": private_root.exists()}
 
-        released = release_artifact({"supply-evidence.tar": artifact_path}, controlled_buffers, [os.urandom(32) for _ in range(3)], cleanup_readback)
+        released = release_artifact({"supply-evidence.tar": artifact_path}, controlled_buffers, registry_tokens + [os.urandom(32) for _ in range(3)], cleanup_readback)
     finally:
         for container in reversed(created_containers):
             execute(("docker", "rm", container))

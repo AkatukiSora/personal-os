@@ -325,7 +325,7 @@ class IdentitySupplyContractTests(unittest.TestCase):
             network.assert_not_called()
             process.assert_not_called()
 
-    # Why/Risk/Contract: the producer's commands must use the same fixed argv accepted by the supply boundary; otherwise the hosted audit cannot complete safely.
+    # Why/Risk/Contract: the producer must keep fixed argv and GHCR pull-only auth; leaking bearer auth on redirect or requesting write scope would widen CI authority.
     def test_run_supply_uses_fixed_argv_and_produces_verifiable_evidence(self):
         module = load_supply_module()
         pins = module.read_env_pins(pin_env())
@@ -341,6 +341,12 @@ class IdentitySupplyContractTests(unittest.TestCase):
             served[f"https://registry.npmjs.org/{name}/-/{name}-{NPM_VERSION}.tgz"] = tarball
 
         def fake_urlopen(request, timeout):
+            if request.full_url.startswith("https://ghcr.io/token?"):
+                self.assertEqual(request.full_url, "https://ghcr.io/token?service=ghcr.io&scope=repository%3Apocket-id%2Fpocket-id%3Apull")
+                return io.BytesIO(b'{"token":"synthetic-anonymous-pull-token"}')
+            if request.full_url.startswith("https://ghcr.io/v2/"):
+                self.assertEqual(request.get_header("Authorization"), "Bearer synthetic-anonymous-pull-token")
+                self.assertNotIn("Authorization", request.headers)
             return io.BytesIO(served[request.full_url])
 
         def fake_run(argv, **kwargs):
@@ -530,16 +536,28 @@ class IdentitySupplyContractTests(unittest.TestCase):
     def test_main_supply_reaches_transport_and_stops_before_process_on_io_failure(self):
         module = load_supply_module()
         with patch.dict(module.os.environ, VALID_ENV, clear=True), patch("sys.stderr", new=io.StringIO()):
-            with patch.object(module, "urlopen", side_effect=OSError("synthetic registry transport failure")) as read, \
+            def fail_manifest(request, timeout):
+                if "/token?" in request.full_url:
+                    return io.BytesIO(b'{"token":"synthetic-anonymous-pull-token"}')
+                raise OSError("synthetic registry transport failure")
+
+            with patch.object(module, "urlopen", side_effect=fail_manifest) as read, \
                  patch.object(module.subprocess, "run") as run:
                 self.assertEqual(module.main(["supply"]), 69)
             read.assert_called()
-            self.assertTrue(read.call_args.args[0].full_url.endswith(VALID_ENV["IDENTITY_POCKET_ID_IMAGE"].rsplit("@", 1)[1]))
+            self.assertTrue(read.call_args_list[-1].args[0].full_url.endswith(VALID_ENV["IDENTITY_POCKET_ID_IMAGE"].rsplit("@", 1)[1]))
             run.assert_not_called()
-            with patch.object(module, "urlopen", return_value=io.BytesIO(b"tampered pinned manifest")) as read_bad, \
+
+            def return_tampered_manifest(request, timeout):
+                if "/token?" in request.full_url:
+                    return io.BytesIO(b'{"token":"synthetic-anonymous-pull-token"}')
+                return io.BytesIO(b"tampered pinned manifest")
+
+            with patch.object(module, "urlopen", side_effect=return_tampered_manifest) as read_bad, \
                  patch.object(module.subprocess, "run") as run_bad:
                 self.assertEqual(module.main(["supply"]), 69)
             read_bad.assert_called()
+            self.assertTrue(read_bad.call_args_list[-1].args[0].full_url.endswith(VALID_ENV["IDENTITY_POCKET_ID_IMAGE"].rsplit("@", 1)[1]))
             run_bad.assert_not_called()
 
     # Why/Risk/Contract: artifact publication must reject canaries, unknown
