@@ -628,7 +628,7 @@ def _syft_component_evidence(image_name: str, supply_name: str, sbom_raw: bytes,
             if not basename.startswith(("license", "licence", "copying", "copyright", "notice", "third-party-notices")):
                 continue
             if path.is_symlink() or not path.is_file():
-                raise GateFailure(65, "rootfs_legal_file_type")
+                continue
             role = "notice" if basename.startswith(("notice", "third-party-notices")) else "license"
             relative = path.relative_to(rootfs).as_posix()
             legal_files.append((relative, role, path.read_bytes()))

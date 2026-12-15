@@ -516,6 +516,9 @@ class IdentitySupplyContractTests(unittest.TestCase):
             self.assertEqual(components[0]["license_files"][0]["path"], "legal/image/pocket-id/usr/share/doc/libexample/copyright")
             self.assertEqual(files[components[0]["license_files"][0]["path"]], b"Apache license")
             legal.unlink()
+            outside_license = rootfs.parent / "synthetic-outside-license"
+            outside_license.write_bytes(b"Apache license")
+            legal.symlink_to(outside_license)
             missing_components, missing_files = module._syft_component_evidence(
                 "pocket-id", "pocket-id", json.dumps(sbom).encode(), rootfs,
             )
