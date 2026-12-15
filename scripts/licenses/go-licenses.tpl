@@ -1,0 +1,1 @@
+{{range .}}{{.Name}}{{"\t"}}{{.Version}}{{"\t"}}{{.LicenseName}}{{"\t"}}{{.LicenseURL}}{{"\t"}}{{.LicensePath}}{{"\n"}}{{end}}

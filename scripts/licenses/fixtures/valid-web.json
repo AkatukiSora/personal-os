@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "component": {"name": "synthetic-web", "version": "0.0.0-synthetic", "kind": "web"},
+  "detector": {"name": "synthetic-npm-detector", "version": "0.0.0"},
+  "dependencies": [
+    {
+      "name": "example-ui-kit",
+      "version": "3.1.4",
+      "spdx": "Apache-2.0",
+      "repository": "https://example.invalid/example-ui-kit",
+      "license_text": "Apache License\nVersion 2.0\n\n(synthetic full text)",
+      "notice": "Example UI Kit\nCopyright 2024 Example Authors",
+      "scope": "distributed",
+      "direct": true,
+      "copyright": ["Copyright 2024 Example Authors"],
+      "artifact_sha256": null,
+      "source": "supplement",
+      "exception": null
+    }
+  ]
+}

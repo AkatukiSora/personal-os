@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "component": {"name": "synthetic-bundled-oss", "version": "0.0.0-synthetic", "kind": "bundled-oss"},
+  "detector": {"name": "synthetic-manual", "version": "0.0.0"},
+  "dependencies": [
+    {
+      "name": "example-bundled-tool",
+      "version": "1.0.0",
+      "spdx": "MIT",
+      "repository": "https://example.invalid/example-bundled-tool",
+      "license_text": "MIT License\n\nCopyright (c) 2024 Example Authors\n\n(synthetic full text)",
+      "notice": null,
+      "scope": "distributed",
+      "direct": true,
+      "copyright": ["Copyright (c) 2024 Example Authors"],
+      "artifact_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "source": "supplement",
+      "exception": null
+    }
+  ]
+}
