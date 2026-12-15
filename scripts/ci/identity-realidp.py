@@ -933,11 +933,16 @@ def main(argv: list[str] | None = None) -> int:
         return run_supply(read_env_pins(env), env["GITHUB_SHA"], Path(__file__).resolve().parents[2])
     except GateFailure as error:
         print("E_INPUT_INVALID" if error.code == 65 else "E_NOT_AUTHORIZED", file=sys.stderr)
+        print(f"gate_failure_owner={error.owner}", file=sys.stderr)
         return error.code
     except EvidenceError:
         print("E_INPUT_INVALID", file=sys.stderr)
         return 65
-    except (OSError, ValueError):
+    except OSError as error:
+        print("E_NOT_AUTHORIZED", file=sys.stderr)
+        print(f"os_error={type(error).__name__} errno={error.errno}", file=sys.stderr)
+        return 69
+    except ValueError:
         print("E_NOT_AUTHORIZED", file=sys.stderr)
         return 69
 
