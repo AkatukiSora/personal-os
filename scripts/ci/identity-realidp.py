@@ -962,11 +962,10 @@ def main(argv: list[str] | None = None) -> int:
         print("E_INPUT_INVALID", file=sys.stderr)
         print(f"evidence_error_code={error.code}", file=sys.stderr)
         frame = error.__traceback__
-        frames = []
-        while frame is not None:
-            frames.append(frame.tb_frame.f_code.co_name)
-            frame = frame.tb_next
-        print(f"evidence_error_frames={'/'.join(frames[-6:])}", file=sys.stderr)
+        if frame is not None:
+            while frame.tb_next is not None:
+                frame = frame.tb_next
+            print(f"evidence_error_location={frame.tb_frame.f_code.co_name}:{frame.tb_lineno}", file=sys.stderr)
         return 65
     except OSError as error:
         print("E_NOT_AUTHORIZED", file=sys.stderr)

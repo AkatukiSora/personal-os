@@ -736,8 +736,7 @@ class IdentitySupplyContractTests(unittest.TestCase):
                 self.assertEqual(module.main(args), 65)
             diagnostics = stderr.getvalue().splitlines()
             self.assertEqual(diagnostics[:2], ["E_INPUT_INVALID", "evidence_error_code=E_SCHEMA"])
-            self.assertTrue(diagnostics[2].startswith("evidence_error_frames="))
-            self.assertIn("validate_supply_manifest", diagnostics[2])
+            self.assertTrue(diagnostics[2].startswith("evidence_error_location=validate_supply_manifest:"))
             record["audit"]["scan_scope"] = "squashed"
             sbom_path = root / "sbom/pocket-id.spdx.json"
             sbom = json.loads(sbom_path.read_bytes())
