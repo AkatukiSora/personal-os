@@ -1186,6 +1186,17 @@ def main(argv: list[str] | None = None) -> int:
         if frame is not None:
             while frame.tb_next is not None:
                 frame = frame.tb_next
+            if frame.tb_frame.f_code.co_name == "identifier":
+                local = frame.tb_frame.f_locals
+                if local.get("token") in {"NONE", "NOASSERTION"}:
+                    owner = "license_expression_unasserted"
+                elif local.get("plus") and not local.get("allow_plus"):
+                    owner = "license_expression_plus_not_allowed"
+                elif local.get("exception"):
+                    owner = "spdx_exception_unrecognized"
+                else:
+                    owner = "spdx_license_expression_invalid"
+                print(f"value_error_owner={owner}", file=sys.stderr)
             if frame.tb_frame.f_code.co_name == "validate_supply_manifest":
                 component = frame.tb_frame.f_locals.get("component")
                 license_files = component.get("license_files") if isinstance(component, dict) else None
