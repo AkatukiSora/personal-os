@@ -325,6 +325,14 @@ class IdentitySupplyContractTests(unittest.TestCase):
             network.assert_not_called()
             process.assert_not_called()
 
+        stderr = io.StringIO()
+        with patch.dict(module.os.environ, VALID_ENV, clear=True), \
+             patch.object(module, "run_supply", side_effect=ValueError("must not expose a message")), \
+             patch("sys.stderr", new=stderr):
+            self.assertEqual(module.main(["supply"]), 69)
+        self.assertRegex(stderr.getvalue(), r"value_error_location=\w+:\d+")
+        self.assertNotIn("must not expose a message", stderr.getvalue())
+
     # Why/Risk/Contract: the producer must keep fixed argv and GHCR pull-only auth; leaking bearer auth on redirect or requesting write scope would widen CI authority.
     def test_run_supply_uses_fixed_argv_and_produces_verifiable_evidence(self):
         module = load_supply_module()

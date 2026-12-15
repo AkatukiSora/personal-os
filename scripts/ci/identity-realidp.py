@@ -971,8 +971,13 @@ def main(argv: list[str] | None = None) -> int:
         print("E_NOT_AUTHORIZED", file=sys.stderr)
         print(f"os_error={type(error).__name__} errno={error.errno}", file=sys.stderr)
         return 69
-    except ValueError:
+    except ValueError as error:
         print("E_NOT_AUTHORIZED", file=sys.stderr)
+        frame = error.__traceback__
+        if frame is not None:
+            while frame.tb_next is not None:
+                frame = frame.tb_next
+            print(f"value_error_location={frame.tb_frame.f_code.co_name}:{frame.tb_lineno}", file=sys.stderr)
         return 69
 
 
