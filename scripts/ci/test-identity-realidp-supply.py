@@ -734,7 +734,10 @@ class IdentitySupplyContractTests(unittest.TestCase):
             refresh_supply_fixture(root, record)
             with patch("sys.stderr", new=io.StringIO()) as stderr:
                 self.assertEqual(module.main(args), 65)
-            self.assertEqual(stderr.getvalue().splitlines(), ["E_INPUT_INVALID", "evidence_error_code=E_SCHEMA"])
+            diagnostics = stderr.getvalue().splitlines()
+            self.assertEqual(diagnostics[:2], ["E_INPUT_INVALID", "evidence_error_code=E_SCHEMA"])
+            self.assertTrue(diagnostics[2].startswith("evidence_error_frames="))
+            self.assertIn("validate_supply_manifest", diagnostics[2])
             record["audit"]["scan_scope"] = "squashed"
             sbom_path = root / "sbom/pocket-id.spdx.json"
             sbom = json.loads(sbom_path.read_bytes())
