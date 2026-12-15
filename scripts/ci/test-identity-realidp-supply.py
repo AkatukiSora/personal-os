@@ -429,7 +429,11 @@ class IdentitySupplyContractTests(unittest.TestCase):
     def test_registry_rejects_index_child_mismatch(self):
         module = load_supply_module()
         index, child, config = (json.loads(raw) for raw in image_fixture("pocket-id"))
-        self.assertEqual(module.validate_registry(index, child, config), child["layers"])
+        child["layers"][0]["mediaType"] = "application/vnd.oci.image.layer.v1.tar+gzip"
+        self.assertEqual(
+            module.validate_registry(index, child, config),
+            [{"digest": child["layers"][0]["digest"], "size": child["layers"][0]["size"]}],
+        )
         index["manifests"].clear()
         with self.assertRaisesRegex(ValueError, "E_SUPPLY_MISMATCH_INDEX_CHILD") as mismatch:
             module.validate_registry(index, child, config)

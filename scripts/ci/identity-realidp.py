@@ -394,7 +394,7 @@ def validate_registry(index: object, child: object, config: object) -> list[dict
             or layer["size"] < 1
         ):
             raise EvidenceError("E_SCHEMA")
-    return layers
+    return [{"digest": layer["digest"], "size": layer["size"]} for layer in layers]
 
 
 def _image_has_no_declared_volumes(config: Any) -> bool:
