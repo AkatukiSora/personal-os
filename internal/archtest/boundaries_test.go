@@ -5,7 +5,6 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -74,6 +73,7 @@ func domainMayImport(modulePath, own, importPath string) bool {
 		strings.HasPrefix(importPath, internalRoot+own+"/domain/")
 }
 
+// Contract: ARCH-001 / ARCH-002 / boundary-violations-detected
 // Why: A violation must be reported whichever rule it breaks, and a legal ID reference must not be blocked.
 // Risk: A checker that misses one violation kind lets context coupling grow unnoticed; one that over-reports blocks legitimate ID sharing.
 func TestBoundaryRules(t *testing.T) {
@@ -135,6 +135,7 @@ func TestBoundaryRules(t *testing.T) {
 	}
 }
 
+// Contract: ARCH-001 / ARCH-002 / repository-respects-boundaries
 // Why: Context boundaries must hold in the real code, not only in fragments.
 // Risk: Without scanning the repository, a violating import merges silently and ARCH-001/002 stay unenforced.
 func TestRepositoryRespectsBoundaries(t *testing.T) {
@@ -157,7 +158,7 @@ func TestRepositoryRespectsBoundaries(t *testing.T) {
 	}
 
 	err = filepath.WalkDir(filepath.Join(root, "internal"), func(p string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil || entry.IsDir() || path.Ext(p) != ".go" {
+		if walkErr != nil || entry.IsDir() || filepath.Ext(p) != ".go" {
 			return walkErr
 		}
 		src, err := os.ReadFile(p)
