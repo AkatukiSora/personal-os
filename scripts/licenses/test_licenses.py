@@ -208,6 +208,18 @@ class LicenseCheckerTest(unittest.TestCase):
                     self.assertEqual(validate(tmp, doc)[0], 0)
         self.assertTrue({"backend", "web", "pc-agent", "android", "bundled-oss"} <= kinds)
 
+    def test_external_test_package_is_part_of_main_module(self):
+        # Why: Go names an external root test package as <module>_test, not <module>/....
+        # Risk: the license hook rejects a valid module before it can inspect test-only dependencies.
+        # Contract: local main-module packages never become third-party license entries.
+        app_test = (f"{APP[0]}_test", "v1.0.0", "MIT", MIT_TEXT)
+        with tempfile.TemporaryDirectory() as tmp:
+            detector = FakeDetector(tmp, [APP, LIB], [], [app_test])
+            code, err = detector.build()
+            self.assertEqual(code, 0, err)
+            document = json.loads(detector.out.read_text(encoding="utf-8"))
+            self.assertEqual(document["dependencies"], [])
+
     def test_build_keeps_versions_apart_and_decides_test_only_by_difference(self):
         # Why: test-only status decides whether a license is shown to users and whether Rapid may pass.
         # Risk: merging same-name different-version (or different-text) entries, or marking a shipped package test-only.

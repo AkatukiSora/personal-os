@@ -377,6 +377,8 @@ def validate_workflow(root: Path, pins: dict[str, Any]) -> None:
         "include-hidden-files: true",
         "- name: Install pinned Syft",
         "run: bash scripts/ci/install-syft.sh",
+        "- name: Install pinned go-licenses",
+        "run: bash tools/licensing/install.sh",
     ]
     missing = [fragment for fragment in required if fragment not in text]
     if observed_uses != expected_uses:
@@ -405,7 +407,7 @@ def validate_pins(root: Path) -> dict[str, Any]:
     pins = read_json(root / "scripts/ci/tool-pins.json")
     required_top_keys = {
         "schema_version", "contract_sha256", "verified_artifacts", "go", "atlas",
-        "sqlc", "dbos", "golangci_lint", "syft", "postgres", "actions",
+        "sqlc", "dbos", "golangci_lint", "syft", "go_licenses", "postgres", "actions",
     }
     if (
         not isinstance(pins, dict)
@@ -428,6 +430,7 @@ def validate_pins(root: Path) -> dict[str, Any]:
         "dbos": {"module", "version", "source_commit", "module_sum", "go_mod_sum", "zip_sha256", "license", "owner"},
         "golangci_lint": {"version", "url", "archive_sha256", "license", "owner"},
         "syft": {"version", "url", "archive_sha256", "binary_sha256", "license", "owner"},
+        "go_licenses": {"module", "version", "url", "zip_sha256", "license", "owner"},
         "postgres": {"image", "index_digest", "linux_amd64_digest", "config_digest", "server_version_num", "license", "owner"},
         "actions": {"checkout", "setup_go", "golangci_lint", "upload_artifact"},
     }
@@ -456,6 +459,7 @@ def validate_pins(root: Path) -> dict[str, Any]:
         ("dbos-go-module-zip", "https://proxy.golang.org/github.com/dbos-inc/dbos-transact-golang/@v/v1.10.0.zip", "89cc78f0996e23d9f60c35ab97478d2e618d35c6a3c573c59c828445b360dd7a"),
         ("golangci-lint-linux-amd64-archive", "https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-linux-amd64.tar.gz", "9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea"),
         ("syft-linux-amd64-archive", "https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz", "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b"),
+        ("go-licenses-v2.0.1-module-zip", "https://proxy.golang.org/github.com/google/go-licenses/v2/@v/v2.0.1.zip", "caa4e1930299b96430f3b3fc98296b008cb38e0909caaaebdee270595c30b9ec"),
         ("postgres-18.7-bookworm-oci-index", "docker.io/library/postgres:18.7-bookworm", "e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35"),
     ]
     if not isinstance(artifacts, list) or len(artifacts) != len(expected_artifacts):
@@ -527,6 +531,14 @@ def validate_pins(root: Path) -> dict[str, Any]:
             "license": "Apache-2.0",
             "owner": "C-platform",
         },
+        "go_licenses": {
+            "module": "github.com/google/go-licenses/v2",
+            "version": "v2.0.1",
+            "url": "https://proxy.golang.org/github.com/google/go-licenses/v2/@v/v2.0.1.zip",
+            "zip_sha256": "caa4e1930299b96430f3b3fc98296b008cb38e0909caaaebdee270595c30b9ec",
+            "license": "Apache-2.0",
+            "owner": "M-license",
+        },
         "postgres": {
             "image": "docker.io/library/postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35",
             "index_digest": "sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35",
@@ -561,6 +573,7 @@ def validate_pins(root: Path) -> dict[str, Any]:
         "dbos": {key: pins["dbos"][key] for key in section_keys["dbos"]},
         "golangci_lint": {key: pins["golangci_lint"][key] for key in section_keys["golangci_lint"]},
         "syft": {key: pins["syft"][key] for key in section_keys["syft"]},
+        "go_licenses": {key: pins["go_licenses"][key] for key in section_keys["go_licenses"]},
         "postgres": {key: pins["postgres"][key] for key in section_keys["postgres"]},
         "actions": {key: pins["actions"][key] for key in section_keys["actions"]},
     }

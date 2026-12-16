@@ -218,6 +218,9 @@ def build(args):
         for pkg, version, spdx, _url, license_path in rows:
             owners = [m for m in modules if pkg == m["Path"] or pkg.startswith(m["Path"] + "/")]
             if not owners:
+                # Go external tests use the main module path with a `_test` suffix.
+                owners = [m for m in modules if m.get("Main") and pkg == m["Path"] + "_test"]
+            if not owners:
                 raise InputError(f"package {pkg} is not in `go list -m all`")
             module = max(owners, key=lambda m: len(m["Path"]))
             if module.get("Main"):
