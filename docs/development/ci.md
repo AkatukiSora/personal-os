@@ -34,6 +34,18 @@ dispatcher は suite ごとに `.ci-evidence/<suite>/summary.json`、`events.jso
 
 `runtime-smoke` の shell event は、まず `.ci-evidence` の外にある private な一時 directory（mode `0700`、file は `0600`）へ書く。dispatcher が検証した canonical な event だけを公開 evidence に置き、正常終了または検出した失敗では一時 directory を削除する。SIGTERM（job の cancel を含む）、SIGKILL、runner の crash など、削除の前に処理が強制停止される場合は、producer が出した認証情報を含み得る raw な shell JSONL が、runner の file system に残り得る。これは upload の対象外だが、削除や安全な消去の保証ではない。同じ UID または特権を持つ runner 上の主体からの参照は、この mode では防げない。ゼロ化、完全な削除、runner の破棄時期は保証しない。
 
+## Identity 供給監査
+
+`.github/workflows/identity-realidp.yaml` は対象ファイルを変更する pull request と手動実行で走り、固定済み Pocket ID、Playwright、npm package の供給監査を行う。取得する image の tag と sha256 digest、および npm package の version は workflow の `env` で pin する。npm は version metadata の `dist.integrity` と取得 tarball の sha512 を照合し、不一致なら拒否する。pin の更新は Renovate が PR にし、自動 merge は行わない。
+
+実行する外部コマンドは固定の argv だけである。
+
+供給監査の Syft は既定の squashed scope で走査し、全 layer を監査したとは主張しない。image 内で対応するライセンス全文を見つけられない component は、`metadata/audit-report.json` の `license_absent` に name・version・purl を記録する。
+
+許可リスト外でも SPDX 2.3 の構文上有効な expression は失敗にせず、`metadata/supply.json` の component に expression をそのまま残して `decision: unreviewed` とする。`NONE` / `NOASSERTION` も同様に原文のまま記録する。`metadata/audit-report.json` の `license_unreviewed` には name・version・purl・license_expression を列挙する。識別子は SPDX license-list 3.29.0 に照合する（SPDX 2.3 の演算子は大文字小文字を区別する）。この合成 CI 監査は再配布物のライセンス適合判断ではなく、適合性はプロジェクトのライセンス方針に従って別途確認する。見つかったライセンス全文の収録・照合、空 expression や `blocked` decision の拒否は維持する。
+
+供給成果物は private 一時領域で検証し、secret canary 検査と cleanup readback が通った場合だけ `.ci-evidence/identity-realidp-supply/supply-evidence.tar` を明示 upload する。workflow はこの単一 archive 以外を upload しない。Node、browser、PostgreSQL service、authentik は起動しない。
+
 ## 完了条件の境界
 
 `runtime-smoke` は固定 PostgreSQL service への接続、合成データの書込・読取・cleanup を確認する。これは POC-018 の Testcontainers による障害再現、必要権限、実行コマンド、観測結果、採否の証明ではない。POC-018 の独立検証と採用、および M-integration の全 Wave 1 suite に対する clean `strict-wave1` CI が終わるまで、Issue #91 は閉じない。
