@@ -21,7 +21,7 @@
 |---|---|---|---|
 | 001 | DDD による Bounded Context の分離 | 採用方針 | [domain-model.md](../domain-model.md) |
 | 002 | CQRS による Read Model の分離 | 採用方針 | [domain-model.md](../domain-model.md) |
-| 003 | CloudEvents による公開イベント契約 | 採用（2026-12-16 利用者決定。Go/TypeScript の PoC 範囲で確認済み。Kotlin・実回線は未検証で利用前の残件）／文書間で不一致（technology.md=候補、domain-model.md=PoC 待ち） | [technology.md](../technology.md)、[domain-model.md](../domain-model.md) |
+| 003 | CloudEvents による公開イベント契約 | 採用（2026-12-16 利用者決定。Go/TypeScript の PoC 範囲で確認済み。Kotlin・実回線は未検証で利用前の残件） | [technology.md](../technology.md)、[domain-model.md](../domain-model.md) |
 | 004 | Transactional Outbox / Inbox | 採用方針 | [domain-model.md](../domain-model.md) |
 | 005 | At-least-once Delivery と Idempotent Consumer | 採用方針 | [domain-model.md](../domain-model.md) |
 | 006 | 楽観的並行性制御 | 採用方針 | [domain-model.md](../domain-model.md) |
@@ -67,11 +67,11 @@
 | 041 | 独自実装時の理由・代替案の記録 | 提案・一部採用未確認（理由の記録は規定。代替案の記録は未確認） | [AGENTS.md](../../AGENTS.md) |
 | 042 | 類似 OSS の設計判断を参照 | 提案・採用未確認（現行文書で確認できず） | — |
 | 043 | Go を Core Runtime の第一候補とする | 確定（Core は Go） | [technology.md](../technology.md) |
-| 044 | Watermill による EDA 基盤 | 採用（2026-12-16 利用者決定。範囲は実測済みの Outbox/Inbox と DBOS 引継ぎ。exactly-once は主張しない）／文書間で不一致（technology.md=PoC 待ち） | [technology.md](../technology.md) |
+| 044 | Watermill による EDA 基盤 | 採用（2026-12-16 利用者決定。範囲は実測済みの Outbox/Inbox と DBOS 引継ぎ。exactly-once は主張しない） | [technology.md](../technology.md) |
 | 045 | DBOS Go SDK による Durable Execution | 確定（実装方法を PoC で確認） | [technology.md](../technology.md) |
 | 046 | CEL による宣言的な条件式評価 | PoC 待ち | [technology.md](../technology.md) |
 | 047 | PostgreSQL 中心の Standalone 構成 | PostgreSQL は採用。Standalone 構成の採用範囲は未確認 | [technology.md](../technology.md)、[architecture.md](../architecture.md) |
-| 048 | Connect RPC による Agent 通信 | 採用（2026-12-16 利用者決定。範囲は Go/TypeScript の PoC）／文書間で不一致（technology.md=候補） | [technology.md](../technology.md) |
+| 048 | Connect RPC による Agent 通信 | 採用（2026-12-16 利用者決定。範囲は Go/TypeScript の PoC） | [technology.md](../technology.md) |
 | 049 | ActivityWatch・OwnTracks の再利用 | 候補 | [technology.md](../technology.md) |
 | 050 | 既存 AI 基盤を Reasoning Provider として利用 | Provider の交換可能性は採用方針。具体的な基盤の採用は未確認 | [technology.md](../technology.md) |
 | 051 | 依存関係のライセンス・保守性検証 | 採用方針 | [AGENTS.md](../../AGENTS.md)、[dependency-policy.md](../licensing/dependency-policy.md) |
@@ -79,7 +79,7 @@
 | 053 | sqlc・pgx・Atlas の採用 | 確定 | [technology.md](../technology.md) |
 | 073 | Backend と Frontend のソースを分離 | 確定 | [technology.md](../technology.md) |
 | 074 | ソース分離とデプロイ分離を独立させ、同梱・独立配布の両方に対応 | 確定 | [technology.md](../technology.md)、[architecture.md](../architecture.md) |
-| 075 | Protobuf を API 契約の正本とする | 採用（2026-12-16 利用者決定。範囲は Go/TypeScript の PoC）／文書間で不一致（technology.md=候補） | [technology.md](../technology.md) |
+| 075 | Protobuf を API 契約の正本とする | 採用（2026-12-16 利用者決定。範囲は Go/TypeScript の PoC） | [technology.md](../technology.md) |
 | 076 | Rapid による Property-based Testing | 確定 | [testing.md](../testing.md)、[dependency-policy.md](../licensing/dependency-policy.md) |
 | 077 | PBT をドメイン不変条件・状態遷移に重点適用 | 採用 | [testing.md](../testing.md) |
 

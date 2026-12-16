@@ -50,7 +50,7 @@ Personal OS 固有の価値を担う Core Domain は **Situation・Intention・P
 
 ### 公開イベントの Envelope
 
-Context 間の公開イベントには CloudEvents 1.0 を使う方針です（PoC 待ち）。
+Context 間の公開イベント契約には CloudEvents 1.0 を採用し、Go/TypeScript の PoC 範囲で確認済みです。Kotlin・実回線は未検証のため、利用前の確認事項として残します。
 
 | 属性 | 用途 |
 |---|---|
