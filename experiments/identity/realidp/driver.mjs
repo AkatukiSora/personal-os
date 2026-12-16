@@ -64,12 +64,18 @@ const browser = await chromium.launch({
   args: [`--ignore-certificate-errors-spki-list=${SPKI}`, '--host-resolver-rules=MAP localhost 127.0.0.1'],
 });
 let blockedRequests = 0;
+let capturing = null;
 
 async function newContext() {
   const context = await browser.newContext();
   await context.route('**/*', (route) => {
-    const origin = new URL(route.request().url()).origin;
-    if (origin === POCKET || origin === RP) {
+    const target = new URL(route.request().url());
+    if (capturing !== null && target.origin === RP && target.pathname === '/callback') {
+      capturing.routeHit = true;
+      capturing.url = route.request().url();
+      return route.abort();
+    }
+    if (target.origin === POCKET || target.origin === RP) {
       return route.continue();
     }
     blockedRequests += 1;
@@ -295,11 +301,9 @@ const handlers = {
     }
   },
   async capture_callback({ url }) {
-    let captured = null;
-    let routeHit = false;
+    const capture = { url: null, routeHit: false };
     let goto = 'none';
     const chain = [];
-    const isCallback = (target) => target.origin === RP && target.pathname === '/callback';
     const mainNavigation = (request) => request.isNavigationRequest() && request.frame() === page.mainFrame();
     const note = (phase, request, status) => {
       if (mainNavigation(request) && chain.length < 10) chain.push({ phase, ...place(request.url()), status });
@@ -310,24 +314,20 @@ const handlers = {
     page.on('request', onRequest);
     page.on('response', onResponse);
     page.on('requestfailed', onFailed);
-    await page.route(isCallback, (route) => {
-      routeHit = true;
-      captured = route.request().url();
-      return route.abort();
-    });
+    capturing = capture;
     try {
       const target = new URL(checkedURL(url));
       await page.goto(target.toString(), { waitUntil: 'commit' }).catch((error) => {
         goto = gotoOutcome(error);
       });
-      if (!(await advanceIdp(() => captured !== null))) {
+      if (!(await advanceIdp(() => capture.url !== null))) {
         const call = target.pathname === '/authorize' ? 'authorize' : target.pathname === '/login' ? 'rp_login' : null;
         if (call && diagnostics.length < 8) {
           const final = place(page.url());
           diagnostics.push({
             call,
             goto,
-            route_hit: routeHit,
+            route_hit: capture.routeHit,
             chain,
             final,
             visible: await Promise.all(idpActions.map((action) => visible(action()))),
@@ -336,12 +336,12 @@ const handlers = {
         }
         throw new StepError('ui_step_failed');
       }
-      return { callback_url: captured };
+      return { callback_url: capture.url };
     } finally {
       page.off('request', onRequest);
       page.off('response', onResponse);
       page.off('requestfailed', onFailed);
-      await page.unroute(isCallback);
+      capturing = null;
     }
   },
   async fresh_get({ urls }) {
