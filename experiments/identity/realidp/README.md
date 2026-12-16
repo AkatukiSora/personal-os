@@ -10,6 +10,7 @@ JWT 署名の検証、PKCE、session、CSRF は既存の RP と library をそ�
 | --- | --- |
 | `scripts/ci/identity-realidp-runtime.py` | Pocket ID と browser container の起動、namespace の検査、結果の検証と削除を担う |
 | `driver.mjs` | 固定した Playwright image の中で Chromium を操作する。Pocket ID の画面から管理者・Passkey・client を作り、RP の test binary を子 process として起動して browser 操作の要求に答える |
+| `callback-capture.mjs` | main page の既存 CDP session で Request-stage Fetch を有効にし、main-frame callback を送信前に中止して URL を private RPC に返す |
 | `../realidp_driver_test.go` | `-tags=realidp` の test。RP を `127.0.0.1:8443` で起動し、各観測を判定して結果を返す |
 
 Pocket ID は `--network=none` で起動する。browser container は同じ network namespace に参加し、RP の test binary もその中で動く。Pocket ID は `https://localhost:1411`、RP の callback は `https://localhost:8443/callback` である。browser の要求はこの 2 つの origin に限り、それ以外は中止して結果に記録する。
@@ -60,7 +61,7 @@ IdP の再認証要求（`idp_reauth_required_after_logout`）と RP の期限�
 
 `.ci-evidence/identity-realidp-runtime/result.json` に、checkout SHA、run ID、image digest、実際のバージョン、項目ごとの status・理由コード・HTTP status・経過時間、制約、cleanup の結果だけを書く。
 
-`diagnostics` は、認可要求の redirect を捕捉する操作（`call` は `authorize` か `rp_login`）が失敗したときだけ、その時点の状態を最大 8 件まで足す。値は固定の語彙・真偽値・数値に限り、URL は origin（`pocket`・`rp`・`other`）と固定した path の集合（それ以外は `other`）だけで表す。この操作の開始から失敗までに main frame で起きた navigation の `request`・`response`・`failed`（時系列、最大 10 件）、`page.goto` の結果の分類、callback の route が発火したか、失敗時点の origin と path、driver が押す 4 種のボタンがそれぞれ見えていたか、Pocket ID の画面で見えているボタンの数（名前は出さない）を含む。query、fragment、cookie、code、ボタンの名前、user 名は含まない。診断がない run では空の配列になる。
+`diagnostics` は、認可要求の redirect を捕捉する操作（`call` は `authorize` か `rp_login`）が失敗したときだけ、その時点の状態を最大 8 件まで足す。値は固定の語彙・真偽値・数値に限り、URL は origin（`pocket`・`rp`・`other`）と固定した path の集合（それ以外は `other`）だけで表す。この操作の開始から失敗までに main frame で起きた navigation の `request`・`response`・`failed`（時系列、最大 10 件）、`page.goto` の結果の分類、CDP callback handler が対象 request を受け取ったか（互換キー `route_hit`。abort の応答完了を示す値ではない）、失敗時点の origin と path、driver が押す 4 種のボタンがそれぞれ見えていたか、Pocket ID の画面で見えているボタンの数（名前は出さない）を含む。query、fragment、cookie、code、ボタンの名前、user 名は含まない。診断がない run では空の配列になる。
 
 次のものは結果にも CI のログにも出さない。raw の URL・header・body、provider の log、HAR、trace、video、screenshot、storage state、`docker inspect` の全体、secret・token・code・verifier・cookie。process の出力はすべて private directory に捕捉し、終了時に削除する。
 

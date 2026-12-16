@@ -277,6 +277,7 @@ def prepare_driver(plan: Plan, pins: dict[str, Any]) -> None:
     """Extract the pinned Playwright packages after checking each tarball against its registry integrity; no install scripts run."""
     driver = plan.path("driver")
     shutil.copyfile(ROOT / "experiments/identity/realidp/driver.mjs", driver / "driver.mjs")
+    shutil.copyfile(ROOT / "experiments/identity/realidp/callback-capture.mjs", driver / "callback-capture.mjs")
     (driver / "package.json").write_text('{"name":"identity-realidp-driver","private":true,"type":"module"}\n')
     for name, pin in pins["npm"].items():
         with urlopen(Request(pin["metadata"]), timeout=60) as response:

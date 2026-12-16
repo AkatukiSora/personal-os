@@ -81,6 +81,8 @@ jobs:
         run: go test -mod=readonly -c -tags=realidp -o "$RUNNER_TEMP/identity-realidp.test" .
       - name: Check the browser driver syntax
         run: node --check experiments/identity/realidp/driver.mjs
+      - name: Test callback capture with fake CDP
+        run: node --test experiments/identity/realidp/callback-capture.test.mjs
 
   # Starts the pinned Pocket ID and browser. Manual dispatch of main only, after the supply audit; never from a pull request.
   runtime:

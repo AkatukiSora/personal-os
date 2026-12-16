@@ -68,6 +68,19 @@ def hosted_env(temp: str) -> dict[str, str]:
 
 
 class RuntimeGateTests(unittest.TestCase):
+    # Why: runtime用driverが相対importする捕捉adapterを配置できず、browser processが観測開始前に失敗する事態を防ぐ。
+    # Risk: repository上のmoduleだけ存在し、read-only /driver mount内では欠落してcallback捕捉処理が動かない。
+    # Contract: POC-013 / callback_capture_before_rp。prepare_driver後、driverの相対module import先はすべて実行用directory内に存在する。
+    def test_prepare_driver_copies_relative_modules(self):
+        with tempfile.TemporaryDirectory() as temp:
+            plan = make_plan(temp)
+            plan.path("driver").mkdir()
+            RT.prepare_driver(plan, {"npm": {}})
+            driver_file = plan.path("driver") / "driver.mjs"
+            imports = re.findall(r"from\s+['\"](\./[^'\"]+)['\"]", driver_file.read_text())
+            self.assertTrue(imports)
+            self.assertTrue(all((driver_file.parent / relative).is_file() for relative in imports))
+
     # Why: 供給監査を通っただけの外部imageを、host資源や外向き通信へ触れる形で起動しない。
     # Risk: containerにhost network・公開port・特権・docker socket・書込可能な根を足す変更が、起動前に気づかれない。
     # Contract: POC-013 / realidp_container_isolation。Pocketは--network=none、browserはPocketのnamespaceだけに参加する。両方ともread-only・全capability破棄・digest固定で、公開port/特権/host PID・IPC/docker socket/env継承を含まない。bind mountは私有領域内で、書込可能なのはexchangeだけである。

@@ -5,6 +5,7 @@
 // 2. starts the RP test binary as a child process and answers its browser requests over stdin/stdout,
 // 3. writes one allowlisted result file. Nothing is printed: raw output stays in the private exchange directory.
 import { chromium } from 'playwright';
+import { captureCallback } from './callback-capture.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import readline from 'node:readline';
@@ -64,17 +65,12 @@ const browser = await chromium.launch({
   args: [`--ignore-certificate-errors-spki-list=${SPKI}`, '--host-resolver-rules=MAP localhost 127.0.0.1'],
 });
 let blockedRequests = 0;
-let capturing = null;
+let captureFailed = false;
 
 async function newContext() {
   const context = await browser.newContext();
   await context.route('**/*', (route) => {
     const target = new URL(route.request().url());
-    if (capturing !== null && target.origin === RP && target.pathname === '/callback') {
-      capturing.routeHit = true;
-      capturing.url = route.request().url();
-      return route.abort();
-    }
     if (target.origin === POCKET || target.origin === RP) {
       return route.continue();
     }
@@ -114,9 +110,9 @@ const idpActions = [
   () => page.getByRole('button', { name: 'Continue with passkey' }),
 ];
 
-async function advanceIdp(done, timeoutMs = 60_000) {
+async function advanceIdp(done, timeoutMs = 60_000, signal) {
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
+  while (!signal?.aborted && Date.now() < deadline) {
     if (done()) return true;
     if (new URL(page.url()).origin === POCKET) {
       for (const action of idpActions) {
@@ -129,7 +125,7 @@ async function advanceIdp(done, timeoutMs = 60_000) {
     }
     await sleep(300);
   }
-  return done();
+  return !signal?.aborted && done();
 }
 
 // Waits for a UI condition; Pocket ID's re-confirmation dialog is answered with the virtual passkey while waiting.
@@ -314,15 +310,26 @@ const handlers = {
     page.on('request', onRequest);
     page.on('response', onResponse);
     page.on('requestfailed', onFailed);
-    capturing = capture;
     try {
       const target = new URL(checkedURL(url));
-      await page.goto(target.toString(), { waitUntil: 'commit' }).catch((error) => {
-        goto = gotoOutcome(error);
-      });
-      if (!(await advanceIdp(() => capture.url !== null))) {
+      try {
+        await captureCallback({
+          cdp,
+          callbackURL: RP_CALLBACK,
+          capture,
+          timeoutMs: 120_000,
+          drive: async (signal) => {
+            await page.goto(target.toString(), { waitUntil: 'commit' }).catch((error) => {
+              goto = gotoOutcome(error);
+            });
+            if (signal.aborted) return;
+            if (!(await advanceIdp(() => capture.url !== null, 60_000, signal))) throw new StepError('ui_step_failed');
+          },
+        });
+      } catch (error) {
+        captureFailed = true;
         const call = target.pathname === '/authorize' ? 'authorize' : target.pathname === '/login' ? 'rp_login' : null;
-        if (call && diagnostics.length < 8) {
+        if (!error.protocolFailure && call && diagnostics.length < 8) {
           const final = place(page.url());
           diagnostics.push({
             call,
@@ -334,14 +341,13 @@ const handlers = {
             buttons: final.origin === 'pocket' ? Math.min(await page.getByRole('button').count().catch(() => 0), 20) : 0,
           });
         }
-        throw new StepError('ui_step_failed');
+        throw new StepError(error instanceof StepError ? error.reason : 'ui_step_failed');
       }
       return { callback_url: capture.url };
     } finally {
       page.off('request', onRequest);
       page.off('response', onResponse);
       page.off('requestfailed', onFailed);
-      capturing = null;
     }
   },
   async fresh_get({ urls }) {
@@ -440,7 +446,9 @@ if (bootstrapped) {
     if (!Number.isInteger(message.rpc) || typeof message.cmd !== 'string') continue;
     let reply;
     try {
-      if (message.cmd === 'result') {
+      if (captureFailed && message.cmd !== 'result') {
+        reply = { rpc: message.rpc, ok: false, code: 'ui_step_failed' };
+      } else if (message.cmd === 'result') {
         goItems = Array.isArray(message.args?.items) ? message.args.items : [];
         reply = { rpc: message.rpc, ok: true, result: {} };
       } else if (Object.hasOwn(handlers, message.cmd)) {
