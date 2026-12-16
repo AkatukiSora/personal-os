@@ -1,15 +1,19 @@
 # 設計判断の記録（ADR）
 
-このページは ADR 番号と、現在の文書で確認できる判断状態・要約への索引です。状態は設計の採否や検証段階を示し、コードの実装完了を意味しません。番号の欠落は撤回・統合・未採用を意味しません。本文や採用状態を確認できない項目は、その旨を記載します。
+このページは ADR 番号と、現在の文書で確認できる判断状態・要約への索引です。本文ファイルがあるのは 093 のみです。他の番号の標題は設計時の記録に基づき、状態は参照文書で確認できた範囲だけを記載します。状態は設計の採否や検証段階を示し、コードの実装完了を意味しません。番号の欠落は撤回・統合・未採用を意味しません。採用状態を確認できない項目は、その旨を記載します。
+
+状態の語は [docs/README.md](../README.md) の「文書の状態」に合わせます。
 
 | 状態 | 意味 |
 |---|---|
-| 確定・採用方針 | 現行の設計文書で決定として記載 |
-| 候補・PoC 待ち | 採用範囲または検証が未確定 |
+| 確定・採用方針・採用 | 現行の設計文書で決定として記載。利用者決定を反映した行は、日付と範囲を併記する |
+| PoC 待ち | 採用方針は決定済み。実装方法と制約を検証する |
+| 候補 | 比較・検討中。未承認 |
+| 未検証 | 公開資料に基づく記述で、実機・実測では確認していない |
+| 採用範囲未確認・未確定 | 採用または存在は確認できるが、適用範囲や詳細が現行文書で確認できない・決まっていない |
 | 提案・採用未確認 | 提案は確認できるが、採用を確認できない |
 | 改訂・撤回・置換 | 後続の判断で元の案が変更または取り下げられた |
 | 文書間で不一致 | 現行資料の状態が一致しない。索引では解消を推定しない |
-| 本文未確認 | 現行リポジトリで判断本文を確認できない |
 
 ## アーキテクチャ
 
@@ -29,13 +33,13 @@
 | 012 | Agent・Capability 単位の認可 | 採用方針 | [security.md](../security.md) |
 | 013 | 各 Context にオニオンアーキテクチャを採用 | 採用方針 | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
 | 014 | Dependency Inversion・Constructor Injection | 採用方針 | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
-| 015 | Operational Loop と Adaptation Loop の分離 | 採用方針 | [architecture.md](../architecture.md) |
-| 016 | Adaptation Bounded Context の追加 | 文書間で不一致（architecture.md は個人適応を記載するが、domain-model.md の Context 一覧にはない） | [architecture.md](../architecture.md)、[domain-model.md](../domain-model.md) |
+| 015 | Operational Loop と Adaptation Loop の分離 | 提案・採用未確認（現行文書に記載なし） | — |
+| 016 | Adaptation Bounded Context の追加 | 文書間で不一致の可能性（architecture.md は Learning Plane として個人適応の学習・評価・提案を記載。domain-model.md の Bounded Context 一覧に Adaptation はない。Plane と Context は別の層のため、不一致に当たるかは未確定） | [architecture.md](../architecture.md)、[domain-model.md](../domain-model.md) |
 | 017 | Intervention Budget による注意資源管理 | 採用方針 | [architecture.md](../architecture.md) |
-| 018 | Policy as Code と Revision 管理 | Revision の方針は記載。Policy as Code の採用状態は未確認 | [architecture.md](../architecture.md) |
+| 018 | Policy as Code と Revision 管理 | 改訂あり。改訂後の要旨は、汎用ポリシーの宣言的管理と Runtime Policy Revision の分離（architecture.md は既定ポリシーを Git、個人適応を実行環境内の Revision Store で管理すると記載）。Policy as Code としての採用状態は未確認 | [architecture.md](../architecture.md) |
 | 019 | 自己改善に対する独立した評価・認可機構 | 採用方針 | [architecture.md](../architecture.md)、[security.md](../security.md) |
-| 020 | Shadow Evaluation・限定適用・Rollback | 採用方針 | [architecture.md](../architecture.md) |
-| 021 | AI によるコード改善を Git・CI/CD 経由に限定 | 提案・採用未確認（現行文書に具体的な変更経路の記載なし） | — |
+| 020 | Shadow Evaluation・限定適用・Rollback | 採用方針（Replay / Shadow 評価と Revision からの巻き戻しを記載。限定適用の記載は確認できない） | [architecture.md](../architecture.md) |
+| 021 | AI によるコード改善を Git・CI/CD 経由に限定 | 改訂あり・採用方針。改訂後の要旨は、ソフトウェア改善と個人適応で独立した変更経路（ソース・既定ポリシー・スキーマは Git、個人適応は実行環境内の Revision Store で版管理し、Git に限定しない） | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
 | 022 | 再配布可能な汎用ソフトウェアとして開発 | 採用方針 | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
 | 023 | 個人データ・個人適応結果を Runtime 内に隔離 | 採用方針 | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
 | 024 | 階層的な設定解決と本人の明示的意思の優先 | 採用方針 | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
@@ -50,7 +54,7 @@
 | 033 | Edge Gateway を介した外部 Agent 接続 | 提案・採用未確認 | — |
 | 034 | Reasoning Gateway による AI 実行基盤の共通化 | 提案・採用未確認 | — |
 | 035 | Context ごとのデータ所有権 | 採用方針 | [domain-model.md](../domain-model.md)、[architecture.md](../architecture.md) |
-| 036 | Standalone・Distributed の両構成をサポート | 採用方針 | [architecture.md](../architecture.md) |
+| 036 | Standalone・Distributed の両構成をサポート | 提案・採用未確認（現行文書に記載なし） | — |
 | 037 | 宣言的拡張・外部 Plugin・コンパイル済み Module の分離 | 提案・採用未確認 | — |
 | 038 | 障害時の Graceful Degradation | 採用方針 | [architecture.md](../architecture.md) |
 | 039 | Architecture Fitness Function による継続的な制約検証 | 採用方針 | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
@@ -63,19 +67,19 @@
 | 041 | 独自実装時の理由・代替案の記録 | 提案・一部採用未確認（理由の記録は規定。代替案の記録は未確認） | [AGENTS.md](../../AGENTS.md) |
 | 042 | 類似 OSS の設計判断を参照 | 提案・採用未確認（現行文書で確認できず） | — |
 | 043 | Go を Core Runtime の第一候補とする | 確定（Core は Go） | [technology.md](../technology.md) |
-| 044 | Watermill による EDA 基盤 | PoC 待ち | [technology.md](../technology.md) |
-| 045 | DBOS Go SDK による Durable Execution | 確定 | [technology.md](../technology.md) |
+| 044 | Watermill による EDA 基盤 | 採用（2026-12-16 利用者決定。範囲は実測済みの Outbox/Inbox と DBOS 引継ぎ。exactly-once は主張しない）／文書間で不一致（technology.md=PoC 待ち） | [technology.md](../technology.md) |
+| 045 | DBOS Go SDK による Durable Execution | 確定（実装方法を PoC で確認） | [technology.md](../technology.md) |
 | 046 | CEL による宣言的な条件式評価 | PoC 待ち | [technology.md](../technology.md) |
 | 047 | PostgreSQL 中心の Standalone 構成 | PostgreSQL は採用。Standalone 構成の採用範囲は未確認 | [technology.md](../technology.md)、[architecture.md](../architecture.md) |
-| 048 | Connect RPC による Agent 通信 | 候補・未承認 | [technology.md](../technology.md) |
-| 049 | ActivityWatch・OwnTracks の再利用 | 候補・PoC 待ち | [technology.md](../technology.md) |
+| 048 | Connect RPC による Agent 通信 | 採用（2026-12-16 利用者決定。範囲は Go/TypeScript の PoC）／文書間で不一致（technology.md=候補） | [technology.md](../technology.md) |
+| 049 | ActivityWatch・OwnTracks の再利用 | 候補 | [technology.md](../technology.md) |
 | 050 | 既存 AI 基盤を Reasoning Provider として利用 | Provider の交換可能性は採用方針。具体的な基盤の採用は未確認 | [technology.md](../technology.md) |
 | 051 | 依存関係のライセンス・保守性検証 | 採用方針 | [AGENTS.md](../../AGENTS.md)、[dependency-policy.md](../licensing/dependency-policy.md) |
 | 052 | Sign in with ChatGPT による利用者の ChatGPT 利用枠への対応 | 候補・未検証 | [security.md](../security.md) |
 | 053 | sqlc・pgx・Atlas の採用 | 確定 | [technology.md](../technology.md) |
 | 073 | Backend と Frontend のソースを分離 | 確定 | [technology.md](../technology.md) |
 | 074 | ソース分離とデプロイ分離を独立させ、同梱・独立配布の両方に対応 | 確定 | [technology.md](../technology.md)、[architecture.md](../architecture.md) |
-| 075 | Protobuf を API 契約の正本とする | 候補・未承認 | [technology.md](../technology.md) |
+| 075 | Protobuf を API 契約の正本とする | 採用（2026-12-16 利用者決定。範囲は Go/TypeScript の PoC）／文書間で不一致（technology.md=候補） | [technology.md](../technology.md) |
 | 076 | Rapid による Property-based Testing | 確定 | [testing.md](../testing.md)、[dependency-policy.md](../licensing/dependency-policy.md) |
 | 077 | PBT をドメイン不変条件・状態遷移に重点適用 | 採用 | [testing.md](../testing.md) |
 
@@ -92,8 +96,8 @@
 | 060 | Credential Broker による認証情報の隔離 | 採用方針 | [security.md](../security.md) |
 | 061 | PoC の再現性・検証目的・合格条件の記録 | 採用方針 | [testing.md](../testing.md)、[development/ci.md](../development/ci.md) |
 | 062 | ソフトウェアサプライチェーンの検証 | 採用方針 | [security.md](../security.md)、[development/ci.md](../development/ci.md) |
-| 063 | 外部 IdP に依存しない標準認証 | 改訂・置換（ADR-071・072・079 の OIDC RP と同梱 Pocket ID の方針へ移行） | [technology.md](../technology.md)、[security.md](../security.md) |
-| 064 | Better Auth への依存を取りやめる（当初の候補案を撤回） | 撤回・置換済み | [technology.md](../technology.md) |
+| 063 | 外部 IdP に依存しない標準認証 | 採用範囲未確認（technology.md は標準配布に Pocket ID を同梱し、外部 SSO を任意の OIDC Provider としている） | [technology.md](../technology.md)、[security.md](../security.md) |
+| 064 | Better Auth への依存を取りやめる（当初の候補案を撤回） | 撤回・置換済み（置換先は ADR-071・072・079。OIDC RP と同梱 Pocket ID の方針） | [technology.md](../technology.md) |
 | 065 | Passkey・外部 OIDC をサポートし、ID/Password を撤回 | 改訂済み・確定 | [technology.md](../technology.md) |
 | 066 | 認証 Identity と Domain Person の分離 | 採用範囲未確認（現行文書は Identity 分離と Person を個別に記載） | [security.md](../security.md)、[domain-model.md](../domain-model.md) |
 | 071 | Personal OS を OIDC Relying Party として実装 | 確定 | [technology.md](../technology.md) |
@@ -139,8 +143,8 @@
 |---|---|---|
 | オニオンアーキテクチャと DI | 013・014 | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
 | 個人適応と配布ソフトウェアの分離、設定の階層化 | 022〜025 | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
-| 個人適応の版管理は Git に限定しない | 023〜025 | [architecture.md](../architecture.md) |
-| Test Intent Policy | 026・067〜070 | [testing.md](../testing.md)、[AGENTS.md](../../AGENTS.md) |
-| Library-first | 040〜042 | [technology.md](../technology.md)、[AGENTS.md](../../AGENTS.md) |
+| 個人適応の版管理は Git に限定しない | 018（改訂）・021（改訂）・031 | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
+| Test Intent Policy | 026・027 | [testing.md](../testing.md)、[AGENTS.md](../../AGENTS.md) |
+| Library-first | 040〜042（状態は各行を参照） | [technology.md](../technology.md)、[AGENTS.md](../../AGENTS.md) |
 
-将来の 0092、0094〜0099 を予約済みとは扱いません。新しい判断を追加するときに実際の採番と本文を確認し、この索引との相互参照を更新します。
+欠番や未使用の番号を予約済みとは扱いません。新しい判断を追加するときは、実際の採番と本文を確認し、この索引との相互参照を更新します。
