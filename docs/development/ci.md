@@ -44,7 +44,19 @@ dispatcher は suite ごとに `.ci-evidence/<suite>/summary.json`、`events.jso
 
 許可リスト外でも SPDX 2.3 の構文上有効な expression は失敗にせず、`metadata/supply.json` の component に expression をそのまま残して `decision: unreviewed` とする。`NONE` / `NOASSERTION` も同様に原文のまま記録する。`metadata/audit-report.json` の `license_unreviewed` には name・version・purl・license_expression を列挙する。識別子は SPDX license-list 3.29.0 に照合する（SPDX 2.3 の演算子は大文字小文字を区別する）。この合成 CI 監査は再配布物のライセンス適合判断ではなく、適合性はプロジェクトのライセンス方針に従って別途確認する。見つかったライセンス全文の収録・照合、空 expression や `blocked` decision の拒否は維持する。
 
-供給成果物は private 一時領域で検証し、secret canary 検査と cleanup readback が通った場合だけ `.ci-evidence/identity-realidp-supply/supply-evidence.tar` を明示 upload する。workflow はこの単一 archive 以外を upload しない。Node、browser、PostgreSQL service、authentik は起動しない。
+供給成果物は private 一時領域で検証し、secret canary 検査と cleanup readback が通った場合だけ `.ci-evidence/identity-realidp-supply/supply-evidence.tar` を明示 upload する。workflow の `supply` job はこの単一 archive 以外を upload せず、Node、browser、PostgreSQL service、authentik は起動しない。`runtime` job の起動と upload は次節に従う。
+
+## Identity 実 IdP の相互運用確認
+
+同じ workflow の `runtime` job は、固定した Pocket ID と既存の Go RP（`experiments/identity` の `NewRP`）が、利用する OIDC プロファイル（Authorization Code + PKCE の S256、RS256）で実際に通信できることを確認する。結果名は `oidc_profile_interop` であり、OIDC 仕様全体への準拠認定ではない。観測項目と実装の詳細は [`experiments/identity/realidp/README.md`](../../experiments/identity/realidp/README.md) にある。
+
+- 起動条件: `workflow_dispatch` で `main` を指定した手動実行だけ。pull request では `supply` と、IdP・browser・container を起動しない `runtime-tests` だけが走る。`runtime` は両 job の成功後に走り、固定した Pocket ID と Playwright を合成 CI で起動してよいという明示的な許可を得てから実行する。`scripts/ci/identity-realidp-runtime.py run` は、GitHub hosted runner 上の `main` の手動実行以外を、外部 command を起動する前に拒否する。
+- 権限: `contents: read` のみ。secret、OIDC federation、実アカウントは使わない。checkout は `persist-credentials: false` である。
+- 供給: image は workflow の `env` にある tag と index digest から linux/amd64 の child digest を選んで起動する。Playwright の npm package は取得時に registry の `dist.integrity` と tarball を照合し、lifecycle script を実行せずに展開する。実行中の取得はない。
+- 隔離: Pocket ID は `--network=none` で起動し、browser container は Pocket ID の network namespace にだけ参加する。host network、公開 port、特権、Docker socket、runner の資格情報は渡さない。root filesystem は read-only、capability はすべて破棄し、書込可能なのは tmpfs と交換用 directory だけである。namespace 内の TCP/UDP listener（IPv4・IPv6、owner を含む）は、起動直後、bootstrap 後、RP 起動後、終了後に allowlist（Pocket ID の TCP 1411 と UDP 1414、RP の TCP 8443）と照合し、一致しなければ停止する。
+- TLS: 使い捨ての localhost CA と leaf を使う。RP は CA で検証する。Chromium だけは leaf の公開鍵（SPKI）に限った例外を使うため、結果に `browser_tls_spki_exception` を記録する。browser の本番 CA 検証は確認しない。
+- 公開する結果: `.ci-evidence/identity-realidp-runtime/result.json` だけを upload する。checkout SHA、run ID、image digest、項目ごとの status と固定 reason、HTTP status、経過時間、制約に限り、URL、header、body、provider log、HAR、trace、screenshot は含めない。結果に秘密が現れた場合は file を書かず、未観測の項目は pass にしない。終了時は container と private directory を削除し、残存がないことを確認する。
+- 限界: Pocket ID の初期設定と client 作成は、固定版の画面を操作する。pin を更新すると画面操作が変わり、`ui_step_failed` になり得る。IdP logout の観測は 1 回の試行であり、user 無効化、同意の取消し、IdP 停止を含む最悪遅延は示さない。仮想 Passkey は物理鍵の保護や本人操作の証明ではない。
 
 ## 完了条件の境界
 
