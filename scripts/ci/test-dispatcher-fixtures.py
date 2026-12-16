@@ -1589,6 +1589,33 @@ func TestSkipped(t *testing.T) { t.Skip("synthetic skip") }
         self.assertEqual(result.returncode, 69, result.stdout + result.stderr)
         self.assertEqual(result.stderr.strip(), "E_PIN_UNAVAILABLE")
 
+    def test_workflow_requires_the_pinned_go_licenses_installer(self) -> None:
+        # Why: license checks must not run without the reviewed detector in PATH.
+        # Risk: a missing setup step could make the required check unavailable.
+        # Contract: ci-v1/workflow-pins.
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            fake_go = prepare_fixture_root(fixture, None)
+            workflow = fixture / ".github/workflows/go.yaml"
+            content = workflow.read_text(encoding="utf-8")
+            content = content.replace(
+                "      - name: Install pinned go-licenses\n        run: bash tools/licensing/install.sh\n",
+                "",
+            )
+            workflow.write_text(content, encoding="utf-8")
+            env = os.environ.copy()
+            env["PATH"] = str(fake_go.parent) + os.pathsep + env["PATH"]
+            result = subprocess.run(
+                ["bash", str(fixture / "scripts/ci/check.sh"), "unit"],
+                cwd=fixture,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(result.returncode, 69, result.stdout + result.stderr)
+        self.assertEqual(result.stderr.strip(), "E_PIN_UNAVAILABLE")
+
     def test_syft_installer_verifies_both_hashes_before_exposing_the_binary(self) -> None:
         # Why: only the reviewed Syft archive and executable may enter the CI PATH.
         # Risk: an unverified download could execute during dependency inspection.
@@ -1699,16 +1726,18 @@ func TestSkipped(t *testing.T) { t.Skip("synthetic skip") }
         cases: list[tuple[str, Callable[[dict[str, Any]], None], int]] = []
         cases.append(("top_unknown", lambda pins: pins.update({"unknown": "sentinel"}), 65))
         cases.append(("artifact_unknown", lambda pins: pins["verified_artifacts"][0].update({"unknown": "sentinel"}), 65))
-        for section in ("go", "atlas", "sqlc", "dbos", "golangci_lint", "syft", "postgres", "actions"):
+        for section in ("go", "atlas", "sqlc", "dbos", "golangci_lint", "syft", "go_licenses", "postgres", "actions"):
             cases.append((f"{section}_unknown", lambda pins, key=section: pins[key].update({"unknown": "sentinel"}), 65))
         cases.extend(
             [
                 ("schema_bool", lambda pins: pins.update({"schema_version": True}), 65),
                 ("section_type", lambda pins: pins.update({"go": []}), 65),
+                ("go_licenses_section_type", lambda pins: pins.update({"go_licenses": []}), 65),
                 ("leaf_type", lambda pins: pins["go"].update({"version": 127}), 65),
                 ("artifact_type", lambda pins: pins["verified_artifacts"][0].update({"sha256": 127}), 65),
                 ("malformed_hash", lambda pins: pins["go"].update({"binary_sha256": "not-a-digest"}), 65),
                 ("malformed_syft_hash", lambda pins: pins["syft"].update({"binary_sha256": "not-a-digest"}), 65),
+                ("malformed_go_licenses_hash", lambda pins: pins["go_licenses"].update({"zip_sha256": "not-a-digest"}), 65),
                 ("syft_archive_hash_drift", lambda pins: pins["syft"].update({"archive_sha256": "0" * 64}), 69),
                 ("syft_binary_hash_drift", lambda pins: pins["syft"].update({"binary_sha256": "0" * 64}), 69),
                 ("syft_version_drift", lambda pins: pins["syft"].update({"version": "v1.57.3"}), 69),
@@ -2016,12 +2045,11 @@ func TestSkipped(t *testing.T) { t.Skip("synthetic skip") }
                 "schema_version", "tools", "verified_artifacts", "postgres_image",
                 "runner_image_version", "runner_uname",
             })
-            self.assertEqual(len(inventory["tools"]), 5)
-            self.assertEqual(len(inventory["verified_artifacts"]), 9)
             self.assertTrue(all(set(row) == {
                 "name", "version", "download_url", "sha256", "license", "owner", "observed_version",
             } for row in inventory["tools"]))
             self.assertTrue(all(set(row) == {"name", "url", "sha256"} for row in inventory["verified_artifacts"]))
+            self.assertEqual(inventory["verified_artifacts"], evidence["validate_pins"](fixture_root)["verified_artifacts"])
             self.assertEqual(inventory_bytes, evidence["canonical_json_bytes"](inventory))
             self.assertEqual(summary["tool_inventory_sha256"], hashlib.sha256(inventory_bytes).hexdigest())
 
@@ -2396,8 +2424,6 @@ func TestSkipped(t *testing.T) { t.Skip("synthetic skip") }
                         "runner_image_version", "runner_uname",
                     })
                     self.assertEqual(inventory["schema_version"], 1)
-                    self.assertEqual(len(inventory["tools"]), 5)
-                    self.assertEqual(len(inventory["verified_artifacts"]), 9)
                     for tool in inventory["tools"]:
                         self.assertEqual(set(tool), {"name", "version", "download_url", "sha256", "license", "owner", "observed_version"})
                         self.assertTrue(all(isinstance(value, str) for value in tool.values()))

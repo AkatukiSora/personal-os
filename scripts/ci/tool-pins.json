@@ -43,6 +43,11 @@
       "sha256": "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b"
     },
     {
+      "name": "go-licenses-v2.0.1-module-zip",
+      "url": "https://proxy.golang.org/github.com/google/go-licenses/v2/@v/v2.0.1.zip",
+      "sha256": "caa4e1930299b96430f3b3fc98296b008cb38e0909caaaebdee270595c30b9ec"
+    },
+    {
       "name": "postgres-18.7-bookworm-oci-index",
       "url": "docker.io/library/postgres:18.7-bookworm",
       "sha256": "e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35"
@@ -100,6 +105,14 @@
     "binary_sha256": "17cc40c1e40dbfdeb8c84b6d9928909bceb793f22e8a8023ef408625f1d96ec5",
     "license": "Apache-2.0",
     "owner": "C-platform"
+  },
+  "go_licenses": {
+    "module": "github.com/google/go-licenses/v2",
+    "version": "v2.0.1",
+    "url": "https://proxy.golang.org/github.com/google/go-licenses/v2/@v/v2.0.1.zip",
+    "zip_sha256": "caa4e1930299b96430f3b3fc98296b008cb38e0909caaaebdee270595c30b9ec",
+    "license": "Apache-2.0",
+    "owner": "M-license"
   },
   "postgres": {
     "image": "docker.io/library/postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35",
