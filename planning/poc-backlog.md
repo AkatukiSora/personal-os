@@ -15,7 +15,7 @@
 | POC-001 DBOS | POC-001（[Issue #5](https://github.com/AkatukiSora/personal-os/issues/5)） |
 | POC-002 Watermill | POC-002（[Issue #6](https://github.com/AkatukiSora/personal-os/issues/6)） |
 | POC-003 cel-go | POC-006（[Issue #10](https://github.com/AkatukiSora/personal-os/issues/10)）。現行 POC-003 はイベント配送と DBOS 起動の境界（[Issue #7](https://github.com/AkatukiSora/personal-os/issues/7)）。 |
-| POC-004 Atlas Community Edition | Atlas Community Edition（[Issue #24](https://github.com/AkatukiSora/personal-os/issues/24)）。manifest に POC-### はなく、番号付き PoC とは別に管理。 |
+| POC-004 Atlas Community Edition | Atlas Community Edition（[Issue #24](https://github.com/AkatukiSora/personal-os/issues/24)）。Issue #24 には POC-### の識別子がないため、番号付き PoC とは別に管理。 |
 | POC-005 Sign in with ChatGPT | POC-004 ローカル OAuth（[Issue #8](https://github.com/AkatukiSora/personal-os/issues/8)）と POC-005 セルフホスト時の認証情報（[Issue #9](https://github.com/AkatukiSora/personal-os/issues/9)）に分割。 |
 | POC-006 awatcher（KDE Wayland） | POC-010 PC Watcher の取得能力と保持設定（[Issue #14](https://github.com/AkatukiSora/personal-os/issues/14)）。 |
 
