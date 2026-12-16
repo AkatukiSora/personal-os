@@ -60,6 +60,8 @@ IdP の再認証要求（`idp_reauth_required_after_logout`）と RP の期限�
 
 `.ci-evidence/identity-realidp-runtime/result.json` に、checkout SHA、run ID、image digest、実際のバージョン、項目ごとの status・理由コード・HTTP status・経過時間、制約、cleanup の結果だけを書く。
 
+`diagnostics` は、認可要求の redirect を捕捉する操作（`call` は `authorize` か `rp_login`）が失敗したときだけ、その時点の状態を最大 8 件まで足す。値は固定の語彙・真偽値・数値に限り、URL は origin（`pocket`・`rp`・`other`）と固定した path の集合（それ以外は `other`）だけで表す。この操作の開始から失敗までに main frame で起きた navigation の `request`・`response`・`failed`（時系列、最大 10 件）、`page.goto` の結果の分類、callback の route が発火したか、失敗時点の origin と path、driver が押す 4 種のボタンがそれぞれ見えていたか、Pocket ID の画面で見えているボタンの数（名前は出さない）を含む。query、fragment、cookie、code、ボタンの名前、user 名は含まない。診断がない run では空の配列になる。
+
 次のものは結果にも CI のログにも出さない。raw の URL・header・body、provider の log、HAR、trace、video、screenshot、storage state、`docker inspect` の全体、secret・token・code・verifier・cookie。process の出力はすべて private directory に捕捉し、終了時に削除する。
 
 ## 制約

@@ -256,6 +256,19 @@ function checkedURL(raw) {
   return url.toString();
 }
 
+// Diagnostics for a callback capture that did not complete. Every value is a fixed word, a boolean or a small number;
+// nothing the page controls (query, fragment, cookie, code, button name, user name) is copied into them.
+const diagnostics = [];
+const DIAGNOSTIC_PATHS = new Set(['/', '/authorize', '/interaction', '/interaction/error', '/login', '/logout', '/callback', '/protected', '/csrf']);
+const place = (raw) => {
+  const url = new URL(raw);
+  return { origin: url.origin === POCKET ? 'pocket' : url.origin === RP ? 'rp' : 'other', path: DIAGNOSTIC_PATHS.has(url.pathname) ? url.pathname : 'other' };
+};
+const gotoOutcome = (error) => {
+  const message = String(error?.message);
+  return message.includes('net::ERR_ABORTED') ? 'aborted' : message.includes('net::ERR_FAILED') ? 'failed' : 'other';
+};
+
 const handlers = {
   async rp_ready() {
     await stage('rp_up');
@@ -283,16 +296,51 @@ const handlers = {
   },
   async capture_callback({ url }) {
     let captured = null;
+    let routeHit = false;
+    let goto = 'none';
+    const chain = [];
     const isCallback = (target) => target.origin === RP && target.pathname === '/callback';
+    const mainNavigation = (request) => request.isNavigationRequest() && request.frame() === page.mainFrame();
+    const note = (phase, request, status) => {
+      if (mainNavigation(request) && chain.length < 10) chain.push({ phase, ...place(request.url()), status });
+    };
+    const onRequest = (request) => note('request', request, null);
+    const onResponse = (response) => note('response', response.request(), response.status());
+    const onFailed = (request) => note('failed', request, null);
+    page.on('request', onRequest);
+    page.on('response', onResponse);
+    page.on('requestfailed', onFailed);
     await page.route(isCallback, (route) => {
+      routeHit = true;
       captured = route.request().url();
       return route.abort();
     });
     try {
-      await page.goto(checkedURL(url), { waitUntil: 'commit' }).catch(() => {});
-      if (!(await advanceIdp(() => captured !== null))) throw new StepError('ui_step_failed');
+      const target = new URL(checkedURL(url));
+      await page.goto(target.toString(), { waitUntil: 'commit' }).catch((error) => {
+        goto = gotoOutcome(error);
+      });
+      if (!(await advanceIdp(() => captured !== null))) {
+        const call = target.pathname === '/authorize' ? 'authorize' : target.pathname === '/login' ? 'rp_login' : null;
+        if (call && diagnostics.length < 8) {
+          const final = place(page.url());
+          diagnostics.push({
+            call,
+            goto,
+            route_hit: routeHit,
+            chain,
+            final,
+            visible: await Promise.all(idpActions.map((action) => visible(action()))),
+            buttons: final.origin === 'pocket' ? Math.min(await page.getByRole('button').count().catch(() => 0), 20) : 0,
+          });
+        }
+        throw new StepError('ui_step_failed');
+      }
       return { callback_url: captured };
     } finally {
+      page.off('request', onRequest);
+      page.off('response', onResponse);
+      page.off('requestfailed', onFailed);
       await page.unroute(isCallback);
     }
   },
@@ -409,5 +457,5 @@ if (bootstrapped) {
 }
 
 record('browser_origin_allowlist', Date.now(), blockedRequests === 0 ? '' : 'unexpected_response');
-fs.writeFileSync(`${EXCHANGE}/result.json`, JSON.stringify({ items: [...items, ...goItems], rp_exit_code: exitCode }), { mode: 0o600 });
+fs.writeFileSync(`${EXCHANGE}/result.json`, JSON.stringify({ items: [...items, ...goItems], rp_exit_code: exitCode, diagnostics }), { mode: 0o600 });
 await browser.close();
