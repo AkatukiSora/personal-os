@@ -56,6 +56,12 @@ REASONS = frozenset({
     "ok", "unexpected_status", "unexpected_response", "oauth_error_mismatch", "claims_invalid", "transport_failed",
     "ui_step_failed", "timeout", "handshake_rejected", "not_reached",
 })
+# What the browser driver may report when a callback capture fails: fixed words, booleans and small numbers only, never page text.
+DIAGNOSTIC_CALLS = ("authorize", "rp_login")
+DIAGNOSTIC_GOTO = ("none", "aborted", "failed", "other")
+DIAGNOSTIC_ORIGINS = ("pocket", "rp", "other")
+DIAGNOSTIC_PATHS = ("/", "/authorize", "/interaction", "/interaction/error", "/login", "/logout", "/callback", "/protected", "/csrf", "other")
+DIAGNOSTIC_PHASES = ("request", "response", "failed")
 CONSTRAINTS = (
     "browser_tls_spki_exception",
     "synthetic_user_and_virtual_passkey_not_a_physical_key",
@@ -353,6 +359,33 @@ def validate_items(raw: bytes) -> list[dict[str, Any]]:
     return [seen.get(name, {"id": name, "status": "not_run", "reason": "not_reached", "http_status": None, "elapsed_ms": 0}) for name in ITEM_IDS]
 
 
+def validate_diagnostics(raw: bytes) -> list[dict[str, Any]]:
+    """Accept only the fixed vocabulary the driver adds when a callback capture fails; a missing key is an empty list."""
+    record = strict_json_loads(raw, max_bytes=1_048_576)
+    diagnostics = record.get("diagnostics", []) if isinstance(record, dict) else None
+    if not isinstance(diagnostics, list) or len(diagnostics) > 8:
+        raise GateFailure(65, "result_schema")
+
+    def in_place(value: Any, extra: tuple[str, ...] = ()) -> bool:
+        return isinstance(value, dict) and set(value) == {"origin", "path", *extra} and value["origin"] in DIAGNOSTIC_ORIGINS and value["path"] in DIAGNOSTIC_PATHS
+
+    def in_chain(link: Any) -> bool:
+        return in_place(link, ("phase", "status")) and link["phase"] in DIAGNOSTIC_PHASES and (
+            type(link["status"]) is int and 100 <= link["status"] <= 599 if link["phase"] == "response" else link["status"] is None
+        )
+
+    for entry in diagnostics:
+        if not (
+            isinstance(entry, dict) and set(entry) == {"call", "goto", "route_hit", "chain", "final", "visible", "buttons"}
+            and entry["call"] in DIAGNOSTIC_CALLS and entry["goto"] in DIAGNOSTIC_GOTO and type(entry["route_hit"]) is bool
+            and isinstance(entry["chain"], list) and len(entry["chain"]) <= 10 and all(in_chain(link) for link in entry["chain"])
+            and in_place(entry["final"]) and isinstance(entry["visible"], list) and len(entry["visible"]) == 4
+            and all(type(flag) is bool for flag in entry["visible"]) and type(entry["buttons"]) is int and 0 <= entry["buttons"] <= 20
+        ):
+            raise GateFailure(65, "result_schema")
+    return diagnostics
+
+
 def passed(items: list[dict[str, Any]], cleanup: dict[str, Any], failure: str | None) -> bool:
     """Success needs every observation to pass, nothing left running, and no gate failure; skipped or unobserved is not a pass."""
     return (
@@ -431,6 +464,7 @@ def run_harness(env: dict[str, str]) -> int:
     runner: Runner | None = None
     canaries: list[bytes] = []
     items: list[dict[str, Any]] = validate_items(b'{"items":[]}')
+    diagnostics: list[dict[str, Any]] = []
     failure: str | None = None
     exit_code = 0
     try:
@@ -465,6 +499,7 @@ def run_harness(env: dict[str, str]) -> int:
         if not result_path.is_file() or result_path.is_symlink():
             raise GateFailure(69, "browser_result_missing")
         items = validate_items(result_path.read_bytes())
+        diagnostics = validate_diagnostics(result_path.read_bytes())
         client_secret = plan.path("exchange") / "client-secret"
         if client_secret.is_file():
             canaries.append(client_secret.read_bytes())
@@ -486,7 +521,7 @@ def run_harness(env: dict[str, str]) -> int:
             for name, pin in pins["images"].items()
         ],
         "playwright_npm_version": pins["npm"]["playwright"]["version"],
-        "items": items, "constraints": list(CONSTRAINTS), "cleanup": cleaned,
+        "items": items, "diagnostics": diagnostics, "constraints": list(CONSTRAINTS), "cleanup": cleaned,
         "elapsed_seconds": int(time.monotonic() - began),
     }
     write_public_result(ROOT / PUBLIC_RESULT, record, canaries)

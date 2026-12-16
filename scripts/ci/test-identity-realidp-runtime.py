@@ -6,7 +6,9 @@ listener gate, the result allowlist and the dispatch guard.
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -46,6 +48,16 @@ def make_plan(root: str):
 
 def passing_items():
     return [{"id": name, "status": "pass", "reason": "ok", "http_status": None, "elapsed_ms": 1} for name in RT.ITEM_IDS]
+
+
+def failure_diagnostic(**changes):
+    """One diagnostic as the driver writes it when a redirect to the RP callback was not captured."""
+    chain = [("request", "pocket", "/authorize", None), ("response", "pocket", "/authorize", 302), ("request", "rp", "/callback", None), ("failed", "rp", "/callback", None)]
+    return {
+        "call": "authorize", "goto": "none", "route_hit": False,
+        "chain": [{"phase": phase, "origin": origin, "path": path, "status": status} for phase, origin, path, status in chain],
+        "final": {"origin": "pocket", "path": "/interaction"}, "visible": [False, False, False, False], "buttons": 2, **changes,
+    }
 
 
 def hosted_env(temp: str) -> dict[str, str]:
@@ -168,6 +180,98 @@ class RuntimeGateTests(unittest.TestCase):
         ):
             with self.subTest(mutation), self.assertRaises(RT.GateFailure):
                 RT.validate_items(json.dumps({"items": [{**first, **mutation}]}).encode())
+
+    # Why: callback捕捉の失敗診断が、pageやIdPの文字列（URLのquery・code・button名）を公開結果へ運ぶ経路にならないようにする。
+    # Risk: 診断の検査が緩み、`?code=` や `state=` を含むpath、未知キー、語彙外の値、上限超過の配列が公開artifactへ載る。
+    # Contract: POC-013 / realidp_diagnostics_allowlist。キーの完全一致、固定語彙、件数（diagnostics 8・chain 10）、数値範囲を満たす値だけを受理する。違反はGateFailureで、診断が無い・空のときは空listになる。
+    def test_diagnostics_accept_only_the_fixed_vocabulary(self):
+        def encode(diagnostics):
+            return json.dumps({"items": [], "diagnostics": diagnostics}).encode()
+
+        sample = failure_diagnostic()
+        link = sample["chain"][0]
+        self.assertEqual(RT.validate_diagnostics(encode([sample])), [sample])
+        self.assertEqual(RT.validate_diagnostics(encode([])), [])
+        self.assertEqual(RT.validate_diagnostics(b'{"items":[]}'), [])
+        self.assertEqual(len(RT.validate_diagnostics(encode([sample] * 8))), 8)
+        self.assertEqual(len(RT.validate_diagnostics(encode([failure_diagnostic(chain=[link] * 10, buttons=20)]))), 1)
+        rejected = {
+            "unknown_key": [{**sample, "url": "https://localhost:1411/authorize"}],
+            "missing_key": [{key: value for key, value in sample.items() if key != "buttons"}],
+            "call_outside_vocabulary": [failure_diagnostic(call="other")],
+            "call_not_hashable": [failure_diagnostic(call=[])],
+            "goto_message": [failure_diagnostic(goto="net::ERR_ABORTED at https://localhost:1411/")],
+            "route_hit_not_bool": [failure_diagnostic(route_hit=1)],
+            "chain_of_11": [failure_diagnostic(chain=[link] * 11)],
+            "chain_path_with_code": [failure_diagnostic(chain=[{**link, "path": "/callback?code=abc&state=xyz"}])],
+            "chain_unknown_key": [failure_diagnostic(chain=[{**link, "location": "/callback"}])],
+            "request_with_status": [failure_diagnostic(chain=[{**link, "status": 200}])],
+            "response_without_status": [failure_diagnostic(chain=[{**link, "phase": "response"}])],
+            "response_status_out_of_range": [failure_diagnostic(chain=[{**link, "phase": "response", "status": 600}])],
+            "final_path_with_fragment": [failure_diagnostic(final={"origin": "rp", "path": "/callback#code=1"})],
+            "final_origin_free_text": [failure_diagnostic(final={"origin": "https://localhost:1411", "path": "/login"})],
+            "visible_of_3": [failure_diagnostic(visible=[False] * 3)],
+            "visible_not_bool": [failure_diagnostic(visible=[0, 0, 0, 0])],
+            "buttons_21": [failure_diagnostic(buttons=21)],
+            "buttons_bool": [failure_diagnostic(buttons=True)],
+            "diagnostics_of_9": [sample] * 9,
+            "not_a_list": {"call": "authorize"},
+        }
+        for name, diagnostics in rejected.items():
+            with self.subTest(name), self.assertRaises(RT.GateFailure):
+                RT.validate_diagnostics(encode(diagnostics))
+
+    # Why: 診断の追加が成否の判定を変えず、診断が公開結果へ届く配線が実起動の前に確かめられるようにする。
+    # Risk: 配線の誤りは実起動の後でしか露見せず、1回の再実行を無駄にする。診断の有無でpassed・not_run・rp_test_exitが変わる。違反した診断が検査を迂回して公開される。
+    # Contract: POC-013 / realidp_diagnostics_wiring。同じresult.jsonから診断を読み、公開resultへ同名で載せる。診断の有無でpassed・failure・itemsは変わらず、無いときは空list、schema違反はresult_schemaで診断を載せず、公開結果に`code=`が現れない。
+    def test_diagnostics_reach_the_public_result_without_changing_the_verdict(self):
+        pins = {
+            "images": {name: {"version": "v1", "index_digest": f"sha256:{'a' * 64}"} for name in ("pocket-id", "playwright")},
+            "npm": {"playwright": {"version": "1.0.0"}},
+        }
+
+        class FakeRunner:
+            def __init__(self, plan, env):
+                self.pid = None
+
+            def run(self, argv, **_):
+                return {"{{.State.Pid}}": b"4242", "{{.State.Running}}": b"true"}.get(argv[-2], b"")
+
+        def run_harness(browser_result):
+            with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as repo:
+                def drive_browser(plan, runner):
+                    plan.path("exchange").joinpath("result.json").write_text(json.dumps(browser_result))
+
+                with (
+                    patch.object(RT.SUPPLY, "read_env_pins", return_value=pins), patch.object(RT, "ROOT", Path(repo)),
+                    patch.object(RT, "new_plan", lambda root, _: make_plan(str(root))), patch.object(RT, "Runner", FakeRunner),
+                    patch.object(RT, "prepare_driver"), patch.object(RT, "make_tls_and_keys", lambda plan, _: (plan, [])),
+                    patch.object(RT, "observe_namespace"), patch.object(RT, "drive_browser", drive_browser),
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()),
+                ):
+                    code = RT.run_harness(hosted_env(temp))
+                return code, (Path(repo) / RT.PUBLIC_RESULT).read_text()
+
+        sample = failure_diagnostic()
+        one_failed = [{**passing_items()[0], "status": "fail", "reason": "ui_step_failed"}, *passing_items()[1:]]
+        for name, (base, expected) in {
+            "all_pass": ({"items": passing_items(), "rp_exit_code": 0}, True),
+            "one_item_failed": ({"items": one_failed, "rp_exit_code": 0}, False),
+            "rp_test_exit": ({"items": passing_items(), "rp_exit_code": 1}, False),
+        }.items():
+            with self.subTest(name):
+                plain_code, plain = run_harness(base)
+                code, text = run_harness({**base, "diagnostics": [sample]})
+                with_diagnostics, without = json.loads(text), json.loads(plain)
+                self.assertEqual(code, plain_code)
+                self.assertIs(without["passed"], expected)
+                for key in ("passed", "failure", "items"):
+                    self.assertEqual(with_diagnostics[key], without[key])
+                self.assertEqual((with_diagnostics["diagnostics"], without["diagnostics"]), ([sample], []))
+        code, text = run_harness({"items": passing_items(), "rp_exit_code": 0, "diagnostics": [failure_diagnostic(final={"origin": "rp", "path": "/callback?code=abc"})]})
+        record = json.loads(text)
+        self.assertEqual((code, record["failure"], record["passed"], record["diagnostics"]), (65, "result_schema", False, []))
+        self.assertNotIn("code=", text)
 
     # Why: 私有領域の秘密が公開artifactに混入しても、そのままuploadされる形で書かない。
     # Risk: client secretやTLS鍵が結果ファイルへ流れ、秘密を含むartifactが残る。
