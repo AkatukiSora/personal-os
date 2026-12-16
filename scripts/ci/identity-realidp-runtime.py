@@ -232,8 +232,8 @@ def parse_sockets(text: str) -> set[tuple[str, str, int | None, frozenset[str]]]
 def check_listeners(stage: str, sockets: str, links: str) -> None:
     """Every TCP/UDP listener in both families, with its owner, must be exactly the stage's allowlist; the only interface is lo."""
     observed = parse_sockets(sockets)
-    expected = {(proto, address, port): {owner} for proto, address, port, owner in STAGE_LISTENERS[stage]}
-    if not observed or {(proto, address, port): set(owners) for proto, address, port, owners in observed} != expected:
+    expected = {(proto, address, port, frozenset({owner})) for proto, address, port, owner in STAGE_LISTENERS[stage]}
+    if observed != expected:
         raise GateFailure(69, "listener_allowlist")
     if re.findall(r"^[0-9]+:\s+([^:@\s]+)", links, flags=re.MULTILINE) != ["lo"]:
         raise GateFailure(69, "interface_allowlist")
@@ -391,7 +391,10 @@ def cleanup(root: Path | None, plan: Plan | None, runner: Runner | None) -> dict
 def drive_browser(plan: Plan, runner: Runner) -> None:
     """Run the browser container and answer its stage handshakes after checking every listener in the shared namespace."""
     exchange = plan.path("exchange")
-    with plan.path("logs").joinpath("browser.out").open("wb") as out, plan.path("logs").joinpath("browser.err").open("wb") as err:
+    logs = [plan.path("logs") / "browser.out", plan.path("logs") / "browser.err"]
+    for log in logs:
+        log.touch(mode=0o600)
+    with logs[0].open("wb") as out, logs[1].open("wb") as err:
         process = runner.start(browser_argv(plan), out, err)
         deadline = time.monotonic() + BROWSER_SECONDS
         pending = ["bootstrap_done", "rp_up"]
@@ -410,6 +413,8 @@ def drive_browser(plan: Plan, runner: Runner) -> None:
             raise
     if process.returncode != 0 and not exchange.joinpath("result.json").exists():
         raise GateFailure(69, "browser_failed")
+    if pending:
+        raise GateFailure(69, "browser_stage_unobserved")
 
 
 def observe_namespace(runner: Runner, stage: str) -> None:
@@ -463,6 +468,9 @@ def run_harness(env: dict[str, str]) -> int:
         client_secret = plan.path("exchange") / "client-secret"
         if client_secret.is_file():
             canaries.append(client_secret.read_bytes())
+        # A driver that reports every item as passed but whose RP test exited non-zero is not a pass; a missing code fails closed.
+        if strict_json_loads(result_path.read_bytes()).get("rp_exit_code") != 0:
+            raise GateFailure(69, "rp_test_exit")
     except GateFailure as error:
         failure, exit_code = error.owner, error.code
         print(f"identity_realidp_runtime failure={error.owner}", file=sys.stderr)

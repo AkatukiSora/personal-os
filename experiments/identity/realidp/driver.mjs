@@ -378,7 +378,7 @@ if (bootstrapped) {
       IDENTITY_REALIDP_TLS_CERT_FILE: '/tls/leaf.pem',
       IDENTITY_REALIDP_TLS_KEY_FILE: '/tls/leaf.key',
     },
-    stdio: ['pipe', 'pipe', fs.openSync(`${EXCHANGE}/rp-stderr.log`, 'w')],
+    stdio: ['pipe', 'pipe', fs.openSync(`${EXCHANGE}/rp-stderr.log`, 'w', 0o600)],
   });
   const exited = new Promise((resolve) => child.on('exit', resolve));
   child.stdin.on('error', () => {});

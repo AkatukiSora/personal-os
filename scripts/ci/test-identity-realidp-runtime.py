@@ -107,7 +107,7 @@ class RuntimeGateTests(unittest.TestCase):
                 run.assert_called_once()
 
     # Why: 外部imageが想定外のportを開いても、未検査のまま認証試験へ進まない。
-    # Risk: IPv6やwildcard bind、未知のowner、検査不能を成功扱いして、共有namespaceの暴露を見逃す。
+    # Risk: IPv6やwildcard bind、未知のowner、同一address:portに別ownerが並ぶ行、検査不能を成功扱いして、共有namespaceの暴露を見逃す。
     # Contract: POC-013 / realidp_listener_gate。段階ごとの許可listenerと完全に一致するときだけ通る。未起動roleの除外は段階表だけで行い、未知listener・owner不明・空出力・loopback以外のinterfaceは拒否する。
     def test_listener_gate_fails_closed(self):
         RT.check_listeners("pocket", POCKET_SOCKETS, LOOPBACK_ONLY)
@@ -120,6 +120,7 @@ class RuntimeGateTests(unittest.TestCase):
             "extra_tcp": ("pocket", POCKET_SOCKETS + "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=1,fd=3))\n", LOOPBACK_ONLY),
             "ipv6_wildcard": ("pocket", POCKET_SOCKETS + "tcp LISTEN 0 4096 [::]:1411 [::]:* users:((\"pocket-id\",pid=7,fd=10))\n", LOOPBACK_ONLY),
             "wrong_owner": ("pocket", POCKET_SOCKETS.replace("pocket-id", "other"), LOOPBACK_ONLY),
+            "second_owner_on_same_port": ("pocket", POCKET_SOCKETS + 'tcp   LISTEN 0 4096 127.0.0.1:1411 0.0.0.0:* users:(("rogue",pid=8,fd=3))\n', LOOPBACK_ONLY),
             "unknown_owner": ("pocket", re.sub(r" users:.*", "", POCKET_SOCKETS), LOOPBACK_ONLY),
             "unreachable": ("pocket", "", LOOPBACK_ONLY),
             "outbound_interface": ("pocket", POCKET_SOCKETS, LOOPBACK_ONLY + "2: eth0@if5: <BROADCAST,UP> mtu 1500\n"),
@@ -127,6 +128,25 @@ class RuntimeGateTests(unittest.TestCase):
         for name, (stage, sockets, links) in rejected.items():
             with self.subTest(name), self.assertRaises(RT.GateFailure):
                 RT.check_listeners(stage, sockets, links)
+
+    # Why: 起動したcontainerが `docker rm` 後も残るとき、cleanup成功として公開結果に載せない。
+    # Risk: rm後に残ったcontainerを数え損ね、残存0と報告して資源を後続の実行へ持ち越す。
+    # Contract: POC-013 / realidp_cleanup_count。cleanupはrm後も残るcontainerだけを数え、全て消えたときは0を返す。
+    def test_cleanup_counts_only_containers_that_survive_removal(self):
+        class FakeDocker:
+            def __init__(self, plan, stubborn):
+                self.alive, self.stubborn = {plan.browser, plan.pocket}, stubborn
+
+            def run(self, argv):
+                if argv[1] == "rm":
+                    if argv[-1] != self.stubborn:
+                        self.alive.discard(argv[-1])
+                    return b""
+                return b"id\n" if argv[-1].removeprefix("name=") in self.alive else b""
+
+        plan = make_plan("/unused")
+        self.assertEqual(RT.cleanup(None, plan, FakeDocker(plan, plan.pocket)), {"containers_remaining": 1, "private_root_removed": True})
+        self.assertEqual(RT.cleanup(None, plan, FakeDocker(plan, None)), {"containers_remaining": 0, "private_root_removed": True})
 
     # Why: IdPやbrowser由来の自由文・未知項目・欠落を、公開結果の成功として扱わない。
     # Risk: 欠落や未観測をpassに数える、固定語彙外の文字列が公開される、cleanup失敗が成功に見える。

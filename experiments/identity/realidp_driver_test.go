@@ -427,7 +427,15 @@ func TestRealIDPDriver(t *testing.T) {
 	} else if !realIDPLoginReached(reply) {
 		reason = reasonStatus
 	}
-	h.record("rp_login_code_pkce_session", started, http.StatusOK, reason)
+	status = 0
+	if err == nil {
+		for _, response := range reply.Responses {
+			if response.Path == "/protected" {
+				status = response.Status
+			}
+		}
+	}
+	h.record("rp_login_code_pkce_session", started, status, reason)
 	loggedIn := reason == ""
 	if loggedIn {
 		started = time.Now()
@@ -496,12 +504,18 @@ func TestRealIDPDriver(t *testing.T) {
 		} else {
 			reply, err = h.browser.call("fresh_get", map[string][]string{"urls": {callback.String(), realIDPRPOrigin + "/protected"}})
 			reason = reasonStatus
+			status = 0
 			if err != nil {
 				reason = reasonUI
-			} else if len(reply.Statuses) == 2 && reply.Statuses[0] == http.StatusBadRequest && reply.Statuses[1] == http.StatusUnauthorized {
-				reason = ""
+			} else {
+				if len(reply.Statuses) > 0 {
+					status = reply.Statuses[0]
+				}
+				if len(reply.Statuses) == 2 && reply.Statuses[0] == http.StatusBadRequest && reply.Statuses[1] == http.StatusUnauthorized {
+					reason = ""
+				}
 			}
-			h.record("callback_other_browser_rejected", started, http.StatusBadRequest, reason)
+			h.record("callback_other_browser_rejected", started, status, reason)
 
 			started = time.Now()
 			query := callback.Query()
