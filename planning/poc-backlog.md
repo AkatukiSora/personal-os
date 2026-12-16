@@ -1,6 +1,6 @@
 # PoC バックログ
 
-以下の識別子・目的・受入条件は、[Issue manifest](https://github.com/AkatukiSora/personal-os/blob/main/issue-manifest.json) に登録された Issue の本文を正本とします。Issue の状態が Open であることだけでは、PoC の未着手・完了を判定しません。
+以下の識別子・目的・受入条件は、各 PoC の登録済み Issue 本文を正本とします。Issue の状態が Open であることだけでは、PoC の未着手・完了を判定しません。
 
 状態の意味:
 
@@ -57,7 +57,7 @@
 
 - 目的: 本人のサブスクリプションを使う AI Provider が公式の許可範囲で成立するか確認する。
 - 手順: 検証日付きで公式資料、対象アプリの許可条件、対応経路、モデル取得・推論・Token Refresh を調べ、許可された環境だけで認証・構造化応答・Refresh・解除を試す。
-- 合格条件: 利用条件と制約を一次資料付きで記録する。許可が不明なら検証・採用を止める。
+- 合格条件: 利用条件と制約を一次資料付きで記録する。store/stream 等の制約、バックグラウンド同意、従量課金への切替禁止の適用方法を明記する。許可が不明なら検証・採用を止める。
 - 状態: 未確認。
 
 ### POC-005 — セルフホスト時の SIWC 認証情報（[Issue #9](https://github.com/AkatukiSora/personal-os/issues/9)）
@@ -148,7 +148,7 @@
 
 - 目的: 失効とブラウザ境界を実測し、即時反映できる範囲を明らかにする。
 - 手順: RP session のローカル失効、IdP logout、CSRF、Token 期限・失効反映を検証し、IdP 側の検知遅延を測る。
-- 合格条件: ローカル失効後の次要求を拒否し、IdP の失効検知方法と最悪遅延を記録する。即時反映できない経路は仕様不一致として残す。
+- 合格条件: ローカル失効後の次要求を拒否し、CSRF と無効 Token も拒否する。IdP の失効検知方法と最悪遅延を記録する。即時反映できない経路は仕様不一致として残す。
 - 状態: 未確認。
 
 ### POC-018 — Testcontainers による永続実行・配送の検証（[Issue #22](https://github.com/AkatukiSora/personal-os/issues/22)）
