@@ -13,13 +13,13 @@
 | データアクセス | sqlc + pgx | 確定 |
 | マイグレーション | Atlas（Community Edition） | 確定 |
 | 永続ワークフロー・Scheduler | DBOS Go SDK | 確定（実装方法を PoC で確認） |
-| イベント配送 | Watermill（PostgreSQL / NATS JetStream） | PoC 待ち |
+| イベント配送 | Watermill（PostgreSQL） | 確定（実測済みの Outbox/Inbox と DBOS 引継ぎの範囲。exactly-once は主張しない） |
 | ポリシー評価 | cel-go | PoC 待ち |
-| API | Connect RPC + Protobuf（契約の正本は Protobuf） | 候補 |
-| 公開イベント | CloudEvents 1.0 | 候補 |
+| API | Connect RPC + Protobuf（契約の正本は Protobuf） | 確定（Go/TypeScript の PoC 範囲で確認済み） |
+| 公開イベント | CloudEvents 1.0 | 確定（Go/TypeScript の PoC 範囲で確認済み。Kotlin・実回線は未検証で利用前に確認） |
 | AI Provider | OpenAI（Sign in with ChatGPT）ほか。Provider は交換可能 | 追加要件 |
 
-DBOS が要求を満たす限り、Durable Scheduler・Workflow Store・Process Manager の永続化・長期処理の障害復旧は自前実装しません。Workflow のドメイン上の意味（計画・介入条件）は Personal OS 側で定義します。Watermill が Context 間のイベント配送、DBOS が状態を持つ長期処理を担い、River は同時に導入しません。
+DBOS が要求を満たす限り、Durable Scheduler・Workflow Store・Process Manager の永続化・長期処理の障害復旧は自前実装しません。Workflow のドメイン上の意味（計画・介入条件）は Personal OS 側で定義します。Watermill は、実測済みの PostgreSQL Outbox/Inbox と DBOS への引継ぎの範囲で使用します。River は同時に導入しません。
 
 ## Frontend
 
@@ -27,7 +27,7 @@ DBOS が要求を満たす限り、Durable Scheduler・Workflow Store・Process 
 |---|---|---|
 | 言語 | TypeScript | 確定 |
 | ビルド | Vite（SSR 用 Runtime は不要） | 確定（Vite は候補扱いで開始） |
-| API 契約 | Protobuf から生成 | 候補 |
+| API 契約 | Protobuf から生成 | 確定（Go/TypeScript の PoC 範囲で確認済み） |
 
 Backend と Frontend はソースを完全に分離し、配布方法（同梱・独立）を選択可能にします。
 
@@ -50,7 +50,7 @@ Backend と Frontend はソースを完全に分離し、配布方法（同梱�
 |---|---|---|
 | PC 観測 | ActivityWatch 系 Watcher（KDE Wayland 環境では awatcher から検証） | 候補 |
 | PC 通知・ローカル保存 | OS 標準通知 API・SQLite | 候補 |
-| Agent の通信 | Connect RPC | 候補 |
+| Agent の通信 | Connect RPC | 確定（Go/TypeScript の PoC 範囲で確認済み） |
 | Android | Kotlin + Jetpack（Compose, Room, WorkManager, Hilt） | 候補 |
 | 位置情報の初期検証 | OwnTracks | 候補 |
 | スマートホーム観測 | Home Assistant Companion App | 候補 |
