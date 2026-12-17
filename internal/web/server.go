@@ -136,7 +136,7 @@ func newHandler(cfg config.Runtime, repo application.Repository, provider oidcPr
 			http.Error(w, "invalid request", http.StatusForbidden)
 		})),
 	)(mux)
-	return sessions.LoadAndSave(csrfHandler)
+	return http.MaxBytesHandler(sessions.LoadAndSave(csrfHandler), 64*1024)
 }
 
 func (s *server) index(w http.ResponseWriter, r *http.Request) {
@@ -220,7 +220,6 @@ func (s *server) saveCapture(w http.ResponseWriter, r *http.Request) {
 	if !s.requireOwner(w, r) {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
 	if err := r.ParseForm(); err != nil {
 		s.renderCaptures(w, r, http.StatusRequestEntityTooLarge, "", "", "入力が大きすぎるため保存できませんでした。")
 		return

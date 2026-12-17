@@ -45,6 +45,7 @@ var (
 type fakeIDP struct {
 	server           *httptest.Server
 	privateKey       *rsa.PrivateKey
+	signingKey       *rsa.PrivateKey
 	expectedRedirect string
 	claims           func(map[string]any)
 	mu               sync.Mutex
@@ -62,7 +63,7 @@ func newFakeIDP(t *testing.T, redirect string, alter func(map[string]any)) *fake
 			t.Fatal(err)
 		}
 	})
-	idp := &fakeIDP{privateKey: testKey, expectedRedirect: redirect, claims: alter}
+	idp := &fakeIDP{privateKey: testKey, signingKey: testKey, expectedRedirect: redirect, claims: alter}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		if err := json.NewEncoder(w).Encode(map[string]any{
@@ -139,7 +140,10 @@ func (f *fakeIDP) sign(claims map[string]any) (string, error) {
 	}
 	unsigned := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
 	digest := sha256.Sum256([]byte(unsigned))
-	signature, err := rsa.SignPKCS1v15(rand.Reader, f.privateKey, crypto.SHA256, digest[:])
+	f.mu.Lock()
+	signingKey := f.signingKey
+	f.mu.Unlock()
+	signature, err := rsa.SignPKCS1v15(rand.Reader, signingKey, crypto.SHA256, digest[:])
 	if err != nil {
 		return "", err
 	}
@@ -482,6 +486,56 @@ func TestCallbackRejectsInvalidOwnerClaims(t *testing.T) {
 				t.Fatalf("protected page status = %d, want 401", protected.StatusCode)
 			}
 		})
+	}
+}
+
+// Contract: HTTP request bodies over 64 KiB cannot create a Capture.
+// Why: CSRF parses form bodies before the handler validates the request.
+// Risk: Oversized forms can consume memory or temporary storage before application limits run.
+func TestCaptureRejectsRequestBodyOverLimitBeforeSaving(t *testing.T) {
+	h := newWebHarness(t, nil, nil)
+	closeBody(t, h.login(t).Body)
+	id, token := h.capturesPage(t)
+	response := h.postForm(t, url.Values{
+		"id": []string{id}, "body": []string{"small thought"}, csrfFormField: []string{token},
+		"padding": []string{strings.Repeat("x", 70*1024)},
+	})
+	closeBody(t, response.Body)
+	if response.StatusCode == http.StatusSeeOther {
+		t.Fatal("oversized request was reported as saved")
+	}
+	captures, err := h.repo.List(context.Background())
+	if err != nil || len(captures) != 0 {
+		t.Fatalf("captures after oversized request = %d, error = %v; want none", len(captures), err)
+	}
+}
+
+// Contract: OIDC ID tokens must have a signature matching the provider's published key.
+// Why: Valid claims signed by an untrusted key must not establish an owner session.
+// Risk: Accepting an untrusted signature exposes every saved Capture.
+func TestCallbackRejectsIDTokenSignedByUnpublishedKey(t *testing.T) {
+	h := newWebHarness(t, nil, nil)
+	otherKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.idp.mu.Lock()
+	h.idp.signingKey = otherKey
+	h.idp.mu.Unlock()
+	authorization, start := h.beginLogin(t)
+	closeBody(t, start.Body)
+	response := h.finishLogin(t, authorization.Get("state"))
+	closeBody(t, response.Body)
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("callback status = %d, want 401 for an untrusted ID token signature", response.StatusCode)
+	}
+	protected, err := h.client.Get(h.app.URL + "/captures")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeBody(t, protected.Body)
+	if protected.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("protected page status = %d, want 401 after signature rejection", protected.StatusCode)
 	}
 }
 
