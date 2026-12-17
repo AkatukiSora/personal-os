@@ -1,83 +1,43 @@
 # 技術選定
 
-原則は **Library-first / OSS-first** です。自前実装は、既存の選択肢で要求を満たせない明確な理由がある場合に限ります。
+この文書の選定は設計決定である。依存の実装・配布版・実環境設定はこれから確認する。機能の実装状況は[文書の状態](README.md#文書の状態)に従う。
 
-状態の凡例は [README.md](README.md#文書の状態) を参照してください。
+## アプリケーション
 
-## Backend
-
-| 領域 | 技術 | 状態 |
+| 領域 | 選定 | 範囲 |
 |---|---|---|
-| 言語 | Go | 確定 |
-| データベース | PostgreSQL | 確定 |
-| データアクセス | sqlc + pgx | 確定 |
-| マイグレーション | Atlas（Community Edition） | 確定 |
-| 永続ワークフロー・Scheduler | DBOS Go SDK | 確定（実装方法を PoC で確認） |
-| イベント配送 | Watermill（PostgreSQL） | 確定（実測済みの Outbox/Inbox と DBOS 引継ぎの範囲。exactly-once は主張しない） |
-| ポリシー評価 | cel-go | PoC 待ち |
-| API | Connect RPC + Protobuf（契約の正本は Protobuf） | 確定（Go/TypeScript の PoC 範囲で確認済み） |
-| 公開イベント | CloudEvents 1.0 | 確定（Go/TypeScript の PoC 範囲で確認済み。Kotlin・実回線は未検証で利用前に確認） |
-| AI Provider | OpenAI（Sign in with ChatGPT）ほか。Provider は交換可能 | 追加要件 |
+| サーバ | Go、単一実行ファイル | サーバ描画 Web、HTTPS＋JSON API、15秒ごとの通知走査 |
+| Database | PostgreSQL、pgx、sqlc | 個人の予定キャッシュ、通知、設定、Capture |
+| Migration | Atlas Community Edition | SQL migration。migration role と runtime role を分ける |
+| Web | Go のサーバ描画画面 | 次の予定、思考の退避、設定の3領域。別配布 frontend は作らない |
+| Android | Kotlin、Jetpack Compose、Room、WorkManager、AppAuth-Android | 単一 app module。同期済み通知と未同期 Capture を端末保存 |
+| Android 通知 | `AlarmManager.setExactAndAllowWhileIdle`、明示 receiver | `SCHEDULE_EXACT_ALARM` と通知 permission を確認し、拒否時は遅延・未設定を表示 |
+| Android 位置 | `LocationManager.addProximityAlert` | 端末内 geofence。Google Play services や外部地図 API に依存しない |
+| PC 観測 | 同じ Go binary の observer subcommand、OS adapter、build constraint | 初回は Fedora の systemd user timer と logind `Active`・`LockedHint`・`IdleHint`。他 OS は未実装 |
+| 通知 | 固定の personal webhook | 予定時刻のオンライン通知。Android を有効化した後も自動 failover はしない |
+| API 契約 | HTTPS＋JSON | `/api/v1` の snapshot、Capture、本人応答、最新観測。schema と合成例を管理 |
 
-DBOS が要求を満たす限り、Durable Scheduler・Workflow Store・Process Manager の永続化・長期処理の障害復旧は自前実装しません。Workflow のドメイン上の意味（計画・介入条件）は Personal OS 側で定義します。Watermill は、実測済みの PostgreSQL Outbox/Inbox と DBOS への引継ぎの範囲で使用します。River は同時に導入しません。
-
-## Frontend
-
-| 領域 | 技術 | 状態 |
-|---|---|---|
-| 言語 | TypeScript | 確定 |
-| ビルド | Vite（SSR 用 Runtime は不要） | 確定（Vite は候補扱いで開始） |
-| API 契約 | Protobuf から生成 | 確定（Go/TypeScript の PoC 範囲で確認済み） |
-
-Backend と Frontend はソースを完全に分離し、配布方法（同梱・独立）を選択可能にします。
+Android の最小 API は31とする。target/compile SDK は実装時点の stable を pin し、対応端末と permission を配布前に確認する。GMS のない端末も対象とする。Kotlin Multiplatform、Hilt、WebView、独立同期基盤、FCM は初回に追加しない。
 
 ## 認証
 
-| 項目 | 決定 |
+| 接続 | 方針 |
 |---|---|
-| Personal OS の役割 | OIDC Relying Party |
-| 標準配布の IdP | Pocket ID（Passkey 認証） |
-| 外部 SSO | 任意の OIDC Provider（authentik など） |
-| アカウント回復 | Pocket ID に委譲 |
-| アプリケーション認可 | Personal OS が管理（Capability ベース） |
-| IdP 固有機能への依存 | 初期セットアップ以外では原則使わない |
+| Web | 既存 OIDC IdP の Authorization Code＋PKCE。`go-oidc`、`x/oauth2`、SCS、`gorilla/csrf` を使う |
+| Android | AppAuth-Android、外部ブラウザ、PKCE S256。public client と固定 redirect scheme を使う |
+| PC | `x/oauth2` の PKCE、初回は外部ブラウザと `127.0.0.1` loopback redirect |
+| 端末 API | Authorization header の access token のみ。configured introspection と UserInfo の両方で検査し、同一 subject を確認する |
+| 認可 | client ID ごとに固定する。端末 payload の device ID、scope、URL を権限の根拠にしない |
 
-同梱 IdP は、Personal OS を動かすために必要十分な最小の認証基盤にとどめます。ID/パスワード認証は要件から外しました。Better Auth と Rauthy は採用しません。
+IdP の稼働版、metadata、introspection と UserInfo の挙動は実装時に実測する。仕様を満たさない場合は API 公開を止め、検証を省いたり独自 token 解析へ置換したりしない。IdP は同梱せず、追加の CA、mTLS、SPIFFE、独自 password 管理を導入しない。
 
-## PC・Android Agent
+## 連携と保存
 
-| 領域 | 方針 | 状態 |
-|---|---|---|
-| PC 観測 | ActivityWatch 系 Watcher（KDE Wayland 環境では awatcher から検証） | 候補 |
-| PC 通知・ローカル保存 | OS 標準通知 API・SQLite | 候補 |
-| Agent の通信 | Connect RPC | 確定（Go/TypeScript の PoC 範囲で確認済み） |
-| Android | Kotlin + Jetpack（Compose, Room, WorkManager, Hilt） | 候補 |
-| 位置情報の初期検証 | OwnTracks | 候補 |
-| スマートホーム観測 | Home Assistant Companion App | 候補 |
+- Calendar は既存 OAuth broker を通す read-only exporter から取得する。exporter は OAuth token を保管・中継しない。
+- タスク管理サービスは本人が実行すると決めたタスクを所有する。Capture からの自動登録はしない。
+- 外部送信には固定 webhook を使う。予定名は本人が許可した場合だけ含め、場所と Capture 本文を送らない。
+- Go は1 replica とし、DB backup を日次・7世代の設計目標にする。restore は使い捨て DB で初回リリース前に検証する。
 
-専用 Android Agent の範囲は、既存アプリを連携した結果として不足が明確になってから決めます。ActivityWatch にも観測データが保存されるため、保持期間・プライバシー設定は統合時の検証対象です。
+## 対象外
 
-## AI Runtime
-
-特定の Agent フレームワークへの依存を避け、Provider を DI で交換できるようにします。
-
-| 用途 | 手段 |
-|---|---|
-| 学習・推定 | 統計処理（中央値・分位点・移動平均など）を優先 |
-| 意味的分類・抽出・Workflow 提案 | LLM + 構造化出力（JSON Schema / Protobuf） |
-| 評価 | 決定論的な実績比較。評価基盤は promptfoo などを比較 |
-| ローカル推論 | Ollama（外部サービスとして連携） |
-
-## 外部連携 OSS
-
-AGPL / MPL / EPL の OSS は、独立プロセス + 公開 API で連携します。コードを直接組み込む場合は事前にライセンスを確認します（[licensing/](licensing/dependency-policy.md)）。
-
-| 対象 | 用途 |
-|---|---|
-| Google Calendar・Vikunja | 予定・タスクの Adapter |
-| Home Assistant | 住環境の観測・操作 |
-| ActivityWatch・OwnTracks | 観測元 |
-
-## テスト基盤
-
-[testing.md](testing.md) を参照してください。Go 標準 `testing`、testify、Rapid を使います。通常 CI の統合テストは固定 PostgreSQL service の DSN を使い、Testcontainers は Docker 能力のある環境で PoC・コンテナ停止復旧を検証するために使います。POC-018 の実測と方式の採用は別途記録し、service smoke をその証明としません。
+CloudEvents、Watermill、DBOS、Connect/Protobuf、同梱 IdP、Agent mTLS/CA、汎用 Edge Runtime、複数サービス構成は現行設計の採用技術ではない。LLM Provider は通知・認証・同期の実行経路に入れない。

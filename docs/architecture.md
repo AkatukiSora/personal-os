@@ -1,97 +1,59 @@
 # アーキテクチャ
 
-## 基本方針
+## 構成
 
-- Bounded Context ごとに **オニオンアーキテクチャ**を採用し、**DI** で粗結合を保つ。
-- 自前実装より **ライブラリ・既存 OSS** を優先する（自前にするには明確な理由が要る）。
-- 配布する汎用ソフトウェアと、個人への適応を分離する。
-- 論理的に分けても、物理的に分割する必要はない。ソースの分離とデプロイの分離は独立した選択とする。
+Personal OS は Go の単一アプリケーション、PostgreSQL、Kotlin Android アプリ、PC observer で構成する。PC observer は共通の送信・鮮度・認証処理と OS 固有の観測・定期起動・資格情報保管を分け、Go の build constraint で OS adapter を差し替える。初回実装は Fedora（Linux、systemd、logind）とし、他 OS は未実装である。初回から複数サービスや汎用実行基盤へ分割しない。
 
-## 論理構成（Plane）
-
-| Plane | 役割 |
+| 要素 | 責務 |
 |---|---|
-| Distribution Plane | 再配布可能なソフトウェアのライフサイクル（版・更新・拡張） |
-| Control Plane | 望ましい状態（Desired State）の管理と、実行環境内の Revision 管理 |
-| Data Plane | 観測の取り込み、イベント配送、状態更新、介入の実行 |
-| Learning Plane | 個人適応の学習・評価・提案。認可を迂回して変更を適用しない |
-| Edge Plane | PC・Android の Agent。オフラインでも動作し、復帰時に再同期する |
+| Go アプリ | サーバ描画 Web、HTTPS＋JSON 端末 API、15秒周期の通知走査を1つの実行ファイルで担う |
+| PostgreSQL | Calendar の最小キャッシュ、通知計画・応答、Capture、設定を保存する |
+| Android | Room に通知予約・未同期 Capture・応答を保存し、通信なしで利用する |
+| PC observer | 初回は Fedora の systemd user timer から生存・session hint を送る。OS 固有 adapter は差し替え可能とする |
+| 外部サービス | Calendar は予定、タスク管理サービスは実行すると決めたタスク、OIDC IdP は本人認証を担う |
 
-Agent は薄く保ち、既存 Watcher・既存アプリの再利用を優先します（詳細は [technology.md](technology.md)）。
+Go アプリは1 replica の Recreate 更新とし、Pod のディスクは一時領域だけにする。PostgreSQL には専用 DB と非特権 runtime role を使い、migration role を分ける。配備固有の設定、コード、個人データと秘密は別の管理境界に置く。
 
-## 設定の階層
-
-上位の制約を下位の設定が緩和できません。
+## データの流れ
 
 ```text
-System Guardrails      変更不能な不変条件・安全性制約        （最優先）
-Instance Constraints   管理者が指定する権限・資源・収集制限
-User Preferences       本人が明示した設定・意思
-Learned Profile        自己改善で獲得した個人特性
-Application Defaults   ソフトウェアが提供する汎用初期値      （最低優先）
+Calendar → OAuth broker → 読取 exporter → Go / PostgreSQL → 逆算
+                                                    ├→ Web / notification webhook
+PC alive/session ─────── 認証付き端末 API ─────────┤
+Android の場所状態 ────── 認証付き端末 API ─────────┘
+                                                    ↓ snapshot
+Android Room → AlarmManager → local notification → 応答の保存・再送
+Android 入力/共有 → Room → Capture API → PostgreSQL → Web search
 ```
 
-- 例: 準備時間は Defaults 30 分 / Learned 45 分 / User 60 分 → 有効値 60 分。本人の明示値を学習が上書きしない。
-- 位置情報の収集許可のような制約は上書きではなく積集合を取る（Instance と User の両方を満たす）。
-- Learned Profile は確定的な性格や意思として扱わない。サンプル数・推定手法・信頼度を保持する。
+OAuth refresh/state は既存 broker に留める。broker の loopback を別の Pod から直接呼ばず、決定論的 exporter が broker と同じ隔離された network namespace から60秒周期で読取り、Go の専用内部 listener へ送る。exporter は観測搬送だけを行い、LLM を起動せず、OAuth proxy や認証 relay にしない。
 
-## 自己改善
+## 予定と通知
 
-個人への適応と、ソフトウェア自体の改善を別の仕組みで扱います。
+Go アプリは Calendar ごとに取得完全性と generation を記録し、近い順に最大20件を画面へ返す。取消は provider の明示状態だけで確定する。予定の不在、timeout、403、404 は取得不明として既存行を維持する。
 
-| 対象 | 正本 | 版管理 |
-|---|---|---|
-| ソースコード・既定ポリシー・スキーマ | Git リポジトリ | Git |
-| 準備時間・反応傾向・通知タイミング等の個人適応 | 利用者の実行環境 | 実行環境内の Revision Store（Git とは限らない） |
+準備開始は到着時刻から準備時間・移動時間・マージンを引き、出発は到着時刻から移動時間・マージンを引く。本人の明示設定、登録済みの経路、既定値の順で値を解決する。移動時間が不明なら要確認にする。動的な経路計算は行わない。
 
-- 学習は可能な限り決定論的な手法を優先する（準備時間は中央値・分位点、通知経路は状況別成功率など）。LLM は仮説の発見・意味的分類・構造化出力による Workflow 提案に使う。
-- 改善の効果検証は決定論的な評価・実績比較で行う。
-- 提案は Replay / Shadow 評価を経て適用し、Revision から巻き戻せるようにする。
-- 自己改善は権限・データ収集範囲を拡張できない。本人の停止・取消を無効化できない。
-- ソフトウェア更新で個人適応状態が失われてはならない。個人適応は自動で Upstream へ転送しない。
+サーバは未配送通知を状態管理し、固定の通知 webhook へ送る。通信断中は Android が同期済み snapshot を使って AlarmManager で通知する。Android の予約期間は Calendar 最終確認から7日以内に期限が来る通知に限る。オンライン通知の鮮度制限は端末の予約済み alarm を暗黙に取消さない。
 
-## 介入の設計
+## Android と PC
 
-介入は効用（本人への効果）と、注意への負荷・予算（Intervention Budget）の間で選びます。通知経路は状況に応じた Capability から選び、実行前に認可を確認します。LLM は提案までを担い、実行可否を決めません。
+Android は Kotlin、Compose、Room、WorkManager、AppAuth-Android を使う単一 app module とする。完全な snapshot を Room transaction で適用してから alarm を再構築する。通知時には Room の revision、停止、期限、本人応答を検査し、network access は要求しない。再起動後の最初の unlock、app 更新、時刻変更、権限付与、app 起動時に DB から予約を戻す。
 
-## 縮退運転
+Android の geofence は `LocationManager.addProximityAlert` で最大5地点を監視する。座標は端末内に保存し、生の location fix は送信しない。PC observer は共通処理と OS 固有処理を小さな interface の背後で分け、Go の build constraint で adapter を切り替える。初回は Fedora＋systemd の user timer から60秒ごとに起動し、生存通知と logind の session hint だけを送る。他 OS は未実装である。未知の PC 状態を電源断や本人不在と解釈しない。
 
-LLM・ネットワーク・個別の Adapter が停止しても、基本機能（時刻ベースの通知・記録）が成立します。Agent はオフライン時に有効期限付きの範囲で動作し、復帰時に状態を再同期します。
+## 設定と本人の優先
 
-## システム横断の不変条件
-
-Architecture Fitness Function として CI・Integration Test で継続検証します。
-
-| ID | 不変条件 |
-|---|---|
-| ARCH-001 | Domain 層が Infrastructure 層に依存しない |
-| ARCH-002 | 他 Context の Aggregate・Repository を直接操作しない |
-| ARCH-003 | Agent が任意の Domain Event を発行できない |
-| ARCH-004 | Learning Plane が認可を迂回して変更を適用できない |
-| ARCH-005 | 個人適応結果が Upstream へ自動転送されない |
-| ARCH-006 | 他の利用者の学習結果を無許可で参照できない |
-| ARCH-007 | AI を利用できない環境でも基本機能が成立する |
-| ARCH-008 | ソフトウェア更新によって個人適応状態が消失しない |
-| ARCH-009 | Simulation 環境が本番の外部操作を実行できない |
-| ARCH-010 | すべてのテストに存在理由が記載されている |
-| ARCH-011 | 本人の停止・取消要求を自己改善機構が無効化できない |
-| ARCH-012 | 観測情報の欠損を確定的な状態変化として扱わない |
-
-## リポジトリ構成（予定）
+上位の制約を下位の設定で緩めない。
 
 ```text
-personal-os/
-├── AGENTS.md
-├── cmd/            実行ファイルのエントリポイント
-├── internal/       Bounded Context ごとの実装
-├── agents/         PC・Android Agent
-├── contracts/      API・イベント・Command の契約（Protobuf 等）
-├── defaults/       既定の policies / workflows
-├── evaluations/    synthetic（合成データ）と guardrails
-├── tests/
-├── deploy/
-├── docs/
-└── planning/
+System Guardrails > Instance Constraints > User Preferences > Learned Profile > Application Defaults
 ```
 
-利用者の実行環境（`instance/` 相当）に置く個人データは論理的な分類であり、PostgreSQL や Object Storage に格納します。リポジトリには置きません。
+本人指定は「今回の予定 → 登録した予定種別 → 本人の既定値」の順で解決する。0分と未指定を区別する。初回に学習は実装しない。位置 permission などの収集制約は、設定を上書きせず全ての許可条件を満たす。
+
+## 縮退と保持
+
+LLM が停止しても、予定の逆算、端末通知、Capture は成立する。Network がない Android は事前同期済み通知を期限まで使い、未同期 Capture と応答を端末へ保持する。中央の変更・取消は次の同期まで届かず、端末の表示に最終確認時刻を含める。
+
+過去の位置・PC 履歴を作らない。サーバの最新観測値は Go memory にだけ置き、10分で通知判定の対象外、24時間で破棄する。Capture は本人が削除するまで保存する。backup 復元中は通知配送と端末同期を止める。

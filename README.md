@@ -1,43 +1,35 @@
 # Personal OS
 
-日常生活をイベント駆動で捉え、ADHD に由来する実行機能の困りごとを外部から補助・代替するための、再配布可能なオープンソースの基盤です。
-
-> 本人の意思と自律性を維持しながら、生活における認知的負荷と意図しない行動の乖離を最小化し、望ましい生活状態の実現を支援する。
+本人が毎日使う、ADHD に由来する実行機能の困りごとを補助するオープンソースのプロダクトである。本人の意思と自律性を優先し、生活の状態を把握して予定から逆算した通知を送り、思いつきを預ける。
 
 ## 状況
 
-設計フェーズ（Phase 1.0: MVP 実装準備）です。Go の実行入口（`cmd/personal-os/`）とコード CI を追加しました。ドメイン機能の実装はこれからです。要求・ドメインモデル・アーキテクチャ・技術選定は `docs/` にまとまっています。
+本リポジトリには Go の実行入口と CI があるが、製品機能は未実装である。以下の構成と実装順は確定した設計であり、稼働環境への認証設定・通知送信・配備を許可するものではない。
 
-## 何を補助するか
+## 価値を届ける3つの機能
 
-| 困りごと | 例 |
+1. **状況を自動で把握する。** Calendar の予定、Android の登録場所への出入り、PC の生存・セッション状態を取得する。PC の初回対応は Fedora とし、位置の座標は端末内に留める。
+2. **予定から逆算して知らせる。** 準備・移動時間から通知時刻を計算する。Android は同期済み通知を端末に保存し、通信がない間も OS の制約内で鳴らす。
+3. **思考を退避する。** Android で入力した Capture を通信が戻るまで端末に保存し、同期後は Web で検索・再発見する。タスクへの変換は本人が行う。
+
+通信断中の通知は、同期後に判明した予定の変更・取消を受け取れない。通知の期限、端末の permission、Doze などの限界は[要求](docs/requirements.md)と[技術選定](docs/technology.md)に記す。
+
+## 構成
+
+Go の単一アプリケーションと PostgreSQL を中心に、Kotlin Android アプリと PC 観測機能を組み合わせる。PC の OS 固有処理は差し替え可能にし、初回対応は Fedora とする。ログインは既存 OIDC IdP に委ねる。Calendar 読取、タスク管理、通知 webhook は外部サービスの境界として扱う。
+
+## 文書
+
+[`docs/README.md`](docs/README.md) から読み始める。
+
+| 目的 | 文書 |
 |---|---|
-| 注意の管理 | 没頭して他を忘れる / 脱線して元の作業を忘れる |
-| 記憶 | 予定・タスクの存在を忘れる / 持ち物・消耗品 / 返信 / 思いつき |
-| 時間 | 準備開始が遅れる / 時間・作業量の見積もりを誤る |
-| 行動 | 必要と分かっていても着手できない |
-
-生産性の最大化は目的ではありません。趣味や休息も本人の意図に沿うなら是正の対象にしません。
-
-## 設計の要点
-
-- **汎用ソフトウェアと個人への適応を分離する。** リポジトリには再利用できるコード・スキーマ・既定ポリシーだけを置き、個人の学習結果・行動履歴は利用者の実行環境内で保持・版管理します。
-- **オニオンアーキテクチャ + DI。** ドメイン不変条件はインフラや AI Provider から独立させます。
-- **ライブラリ優先。** 自前実装には明確な理由を要します。
-- **縮退運転。** LLM やネットワークが無くても基本機能が成立します。
-
-## ドキュメント
-
-[`docs/README.md`](docs/README.md) から読み始めてください。
-
-| 目的 | 場所 |
-|---|---|
-| 目的・要求 | [`docs/vision.md`](docs/vision.md), [`docs/requirements.md`](docs/requirements.md) |
-| 設計 | [`docs/domain-model.md`](docs/domain-model.md), [`docs/architecture.md`](docs/architecture.md) |
-| 技術・セキュリティ | [`docs/technology.md`](docs/technology.md), [`docs/security.md`](docs/security.md) |
-| 開発規約 | [`AGENTS.md`](AGENTS.md), [`docs/testing.md`](docs/testing.md), [`docs/licensing/`](docs/licensing/) |
-| 判断記録・計画 | [`docs/adr/`](docs/adr/README.md), [`planning/`](planning/README.md) |
+| 目的・要求 | [vision.md](docs/vision.md)、[requirements.md](docs/requirements.md) |
+| データ・構成 | [domain-model.md](docs/domain-model.md)、[architecture.md](docs/architecture.md) |
+| 技術・安全 | [technology.md](docs/technology.md)、[security.md](docs/security.md) |
+| テスト・依存ライセンス | [testing.md](docs/testing.md)、[licensing](docs/licensing/dependency-policy.md) |
+| 判断記録・実装順 | [ADR](docs/adr/README.md)、[計画](planning/README.md) |
 
 ## ライセンス
 
-Apache License 2.0（[`LICENSE`](LICENSE)）。依存ライブラリの扱いは [`docs/licensing/dependency-policy.md`](docs/licensing/dependency-policy.md) を参照してください。
+Apache License 2.0（[`LICENSE`](LICENSE)）。依存ライブラリは[依存ライセンス方針](docs/licensing/dependency-policy.md)に従う。
