@@ -67,8 +67,8 @@ jobs:
         id: image
         run: bash scripts/ci/build-image.sh personal-os:ci
 
-      - name: Smoke test web image
-        run: bash scripts/ci/image-smoke.sh personal-os:ci
+      - name: Run web image as non-root with read-only root filesystem
+        run: docker run --rm --read-only --user 65532:65532 personal-os:ci -version
 
       - name: Upload image SBOM and notices
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

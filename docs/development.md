@@ -71,7 +71,7 @@ personal-os migrations export /migrations
 
 このコマンドは binary に embed された SQL migration と `atlas.sum` を指定 directory に書き出す。出力先は UID/GID `65532` から書き込み可能にする。Kubernetes Pod では `fsGroup: 65532` を指定した `emptyDir` を mount して使う。migration 実行環境はこの directory を読み取り、Atlas を別途実行できる。
 
-Pull request では image build と smoke test を行い、GHCR には push しない。`main` への push では、同じ commit SHA の `go` と `docs` workflow が成功した後に限り `ghcr.io/akatukisora/personal-os:sha-<full-commit-sha>` を公開する。Syft による SBOM（`squashed` scope）は workflow artifact として保存し、Go module 依存の notices は artifact と image 内の `/licenses/` に含める。
+Pull request では image を build し、UID/GID `65532`・read-only root filesystem で `-version` を実行する。GHCR には push しない。`main` への push では、同じ commit SHA の `go` と `docs` workflow が成功した後に限り `ghcr.io/akatukisora/personal-os:sha-<full-commit-sha>` を公開する。Syft による SBOM（`squashed` scope）は workflow artifact として保存し、Go module 依存の notices は artifact と image 内の `/licenses/` に含める。Pod の起動、CA trust、projected Secret mount は実環境の配備受入で確認する。
 
 ## 検証
 
