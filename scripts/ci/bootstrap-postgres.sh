@@ -47,6 +47,7 @@ CREATE ROLE personal_os_runtime LOGIN PASSWORD :'runtime_password' NOSUPERUSER N
 CREATE SCHEMA ci_runtime_fixture AUTHORIZATION personal_os;
 CREATE TABLE ci_runtime_fixture.fixture (value text NOT NULL);
 GRANT CONNECT ON DATABASE personal_os_ci TO personal_os_migrator, personal_os_runtime;
+GRANT CREATE ON DATABASE personal_os_ci TO personal_os_migrator;
 GRANT CREATE ON SCHEMA public TO personal_os_migrator;
 GRANT USAGE ON SCHEMA public, ci_runtime_fixture TO personal_os_runtime;
 GRANT INSERT, SELECT ON TABLE ci_runtime_fixture.fixture TO personal_os_runtime;
