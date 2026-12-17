@@ -87,24 +87,24 @@ func TestBoundaryRules(t *testing.T) {
 		{
 			name:      "other context aggregate",
 			placement: "internal/scheduling/application/x.go",
-			src:       "package application\nimport \"example.test/m/internal/identity/domain\"\nvar _ = domain.NewAgentRegistration",
+			src:       "package application\nimport \"example.test/m/internal/observation/domain\"\nvar _ = domain.NewPolicy",
 			want:      "ARCH-002",
 		},
 		{
 			name:      "other context repository",
 			placement: "internal/scheduling/application/x.go",
-			src:       "package application\nimport id \"example.test/m/internal/identity/domain\"\nvar _ id.Repository",
+			src:       "package application\nimport id \"example.test/m/internal/observation/domain\"\nvar _ id.Repository",
 			want:      "ARCH-002",
 		},
 		{
 			name:      "domain imports infrastructure package",
-			placement: "internal/identity/domain/x.go",
+			placement: "internal/observation/domain/x.go",
 			src:       "package domain\nimport \"database/sql\"\nvar _ sql.DB",
 			want:      "ARCH-001",
 		},
 		{
 			name:      "domain imports third party",
-			placement: "internal/identity/domain/x.go",
+			placement: "internal/observation/domain/x.go",
 			src:       "package domain\nimport _ \"github.com/jackc/pgx/v5\"",
 			want:      "ARCH-001",
 		},
@@ -115,8 +115,8 @@ func TestBoundaryRules(t *testing.T) {
 		},
 		{
 			name:      "own domain subpackage and pure stdlib",
-			placement: "internal/identity/domain/x.go",
-			src:       "package domain\nimport (\n\"time\"\n\"example.test/m/internal/identity/domain/value\"\n)\nvar _ time.Time\nvar _ value.V",
+			placement: "internal/observation/domain/x.go",
+			src:       "package domain\nimport (\n\"time\"\n\"example.test/m/internal/observation/domain/value\"\n)\nvar _ time.Time\nvar _ value.V",
 		},
 	}
 	for _, c := range cases {

@@ -10,27 +10,6 @@
   "prConcurrentLimit": 5,
   "labels": ["dependencies"],
   "postUpdateOptions": ["gomodTidy"],
-  "customManagers": [
-    {
-      "customType": "regex",
-      "description": "identity 供給監査 workflow の env にある image pin（tag@sha256:digest）",
-      "managerFilePatterns": ["/^\\.github/workflows/identity-realidp\\.yaml$/"],
-      "matchStrings": [
-        "IDENTITY_[A-Z_]+_IMAGE: (?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
-      ],
-      "datasourceTemplate": "docker"
-    },
-    {
-      "customType": "regex",
-      "description": "identity 供給監査 workflow の env にある npm の version pin（playwright と playwright-core は同じ version）",
-      "managerFilePatterns": ["/^\\.github/workflows/identity-realidp\\.yaml$/"],
-      "matchStrings": [
-        "IDENTITY_PLAYWRIGHT_NPM_VERSION: (?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)"
-      ],
-      "datasourceTemplate": "npm",
-      "depNameTemplate": "playwright"
-    }
-  ],
   "minimumReleaseAge": "3 days",
   "platformAutomerge": true,
   "automergeType": "pr",
@@ -44,12 +23,6 @@
     {
       "description": "major は人が確認する",
       "matchUpdateTypes": ["major"],
-      "automerge": false
-    },
-    {
-      "description": "identity 供給監査の pin は供給対象の変更なので自動 merge せず、人が見る",
-      "matchManagers": ["custom.regex"],
-      "matchFileNames": [".github/workflows/identity-realidp.yaml"],
       "automerge": false
     },
     {

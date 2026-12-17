@@ -35,7 +35,7 @@ build_and_validate() {
 }
 
 build_and_validate "$root" personal-os ./cmd/personal-os "$output_dir/root.json"
-for poc in dependency-audit data delivery wire identity; do
+for poc in dependency-audit data identity; do
   module_dir="$root/experiments/$poc"
   if [[ -f "$module_dir/go.mod" ]]; then
     build_and_validate "$module_dir" "personal-os-experiment-$poc" . "$output_dir/$poc.json"
