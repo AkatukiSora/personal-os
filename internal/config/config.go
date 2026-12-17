@@ -103,6 +103,18 @@ func resolve(base, path string) string {
 	return filepath.Join(base, path)
 }
 
+func privateFilePermissionsAllowed(info os.FileInfo, effectiveGID uint32) bool {
+	mode := info.Mode().Perm()
+	if mode&0o400 == 0 || mode&0o130 != 0 || mode&0o007 != 0 {
+		return false
+	}
+	if mode&0o040 == 0 {
+		return true
+	}
+	fileGID, ok := fileGroupID(info)
+	return ok && fileGID == effectiveGID
+}
+
 func readPrivateFile(path string, maxBytes int64) (data []byte, resultErr error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -114,7 +126,7 @@ func readPrivateFile(path string, maxBytes int64) (data []byte, resultErr error)
 		}
 	}()
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+	if err != nil || !info.Mode().IsRegular() || !privateFilePermissionsAllowed(info, effectiveGroupID()) {
 		return nil, ErrInvalid
 	}
 	data, err = io.ReadAll(io.LimitReader(file, maxBytes+1))

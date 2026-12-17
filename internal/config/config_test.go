@@ -69,16 +69,20 @@ func TestLoadResolvesPrivateFilesAndEnvironmentOverrides(t *testing.T) {
 	}
 }
 
-// Contract: a secret file readable by group or other users is rejected.
-// Why: Database and OIDC credentials must remain private to the service operator.
-// Risk: Accepting permissive modes can expose credentials to other local users.
-func TestLoadRejectsGroupReadableSecretFiles(t *testing.T) {
-	secretsDir := configFixture(t, make([]byte, 32))
-	if err := os.Chmod(filepath.Join(secretsDir, "client-secret"), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("Load error = %v, want invalid configuration", err)
+// Why: A Kubernetes Secret mounted for the service group must not expose credentials to other users.
+// Risk: Permissive secret modes can disclose database and OIDC credentials.
+// Contract: Issue #64 / deployment-secret-permissions rejects reads by others and all secret writes by group.
+func TestLoadRejectsUnsafeSecretFilePermissions(t *testing.T) {
+	for _, mode := range []os.FileMode{0o444, 0o660, 0o710, 0o300} {
+		t.Run(mode.String(), func(t *testing.T) {
+			secretsDir := configFixture(t, make([]byte, 32))
+			if err := os.Chmod(filepath.Join(secretsDir, "client-secret"), mode); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("Load error = %v, want invalid configuration for mode %v", err, mode)
+			}
+		})
 	}
 }
 

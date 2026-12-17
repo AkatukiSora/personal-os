@@ -1,0 +1,20 @@
+# Build context contains only source required by the image.
+.git
+.github
+.env
+.env.*
+instance
+**/*.local
+**/*.pem
+**/*.key
+**/*.db
+bin
+coverage.out
+out
+scripts
+experiments
+docs
+planning
+tools
+README.md
+AGENTS.md

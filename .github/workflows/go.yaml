@@ -57,5 +57,25 @@ jobs:
       - name: Install pinned go-licenses
         run: bash tools/licensing/install.sh
 
+      - name: Install pinned Syft
+        run: bash scripts/ci/install-syft.sh
+
       - name: Run validation
         run: bash scripts/ci/run.sh
+
+      - name: Build web image and generate compliance artifacts
+        id: image
+        run: bash scripts/ci/build-image.sh personal-os:ci
+
+      - name: Smoke test web image
+        run: bash scripts/ci/image-smoke.sh personal-os:ci
+
+      - name: Upload image SBOM and notices
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: personal-os-image-${{ github.sha }}-compliance
+          path: |
+            ${{ steps.image.outputs.sbom }}
+            ${{ steps.image.outputs.notices }}
+          if-no-files-found: error
+          retention-days: 30
