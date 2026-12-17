@@ -1,0 +1,317 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"html/template"
+	"net/http"
+	"time"
+
+	"github.com/AkatukiSora/personal-os/internal/capture/application"
+	"github.com/AkatukiSora/personal-os/internal/capture/domain"
+	"github.com/AkatukiSora/personal-os/internal/config"
+	"github.com/alexedwards/scs/v2"
+	"github.com/alexedwards/scs/v2/memstore"
+	"github.com/google/uuid"
+	"github.com/gorilla/csrf"
+)
+
+const (
+	loginStateLifetime = 5 * time.Minute
+	sessionLifetime    = 12 * time.Hour
+	sessionIdleTimeout = 30 * time.Minute
+)
+
+type oidcProvider interface {
+	authorizationURL(state, nonce, verifier string) string
+	authenticate(ctx context.Context, code, verifier, nonce string) error
+}
+
+type clock interface {
+	Now() time.Time
+}
+
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now() }
+
+type pageData struct {
+	Authenticated bool
+	CaptureID     string
+	Body          string
+	Message       string
+	Captures      []domain.Capture
+	CSRFField     template.HTML
+}
+
+type server struct {
+	captures     *application.Captures
+	oidc         oidcProvider
+	sessions     *scs.SessionManager
+	clock        clock
+	issuer       string
+	ownerSubject string
+}
+
+var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Personal OS — 思考の退避</title>
+</head>
+<body>
+<main>
+{{if .Authenticated}}
+<h1>思考の退避</h1>
+{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
+<form action="/captures" method="post">
+{{.CSRFField}}
+<input type="hidden" name="id" value="{{.CaptureID}}">
+<label for="capture-body">思考</label>
+<input id="capture-body" name="body" type="text" value="{{.Body}}" required autocomplete="off">
+<button type="submit">保存</button>
+<p>最大8,000文字。段階1では削除操作を提供しません。</p>
+</form>
+<form action="/logout" method="post">
+{{.CSRFField}}
+<button type="submit">ログアウト</button>
+</form>
+<h2>受信箱</h2>
+{{if .Captures}}
+<ul>
+{{range .Captures}}<li><time>{{.CreatedAt.Format "2006-01-02 15:04:05 MST"}}</time> — {{.Body}}</li>{{end}}
+</ul>
+{{else}}<p>まだ保存した内容はありません。</p>{{end}}
+{{else}}
+<h1>Personal OS</h1>
+<p>本人のアカウントでログインして、思考を安全に保存します。</p>
+<p><a href="/login">ログイン</a></p>
+{{end}}
+</main>
+</body>
+</html>`))
+
+func NewHandler(ctx context.Context, cfg config.Runtime, repo application.Repository) (http.Handler, error) {
+	provider, err := newOIDCRP(ctx, cfg, nil)
+	if err != nil {
+		return nil, err
+	}
+	sessions := newSessionManager(memstore.New())
+	return newHandler(cfg, repo, provider, sessions, systemClock{}), nil
+}
+
+func newSessionManager(store scs.Store) *scs.SessionManager {
+	sessions := scs.New()
+	sessions.Store = store
+	sessions.Lifetime = sessionLifetime
+	sessions.IdleTimeout = sessionIdleTimeout
+	sessions.Cookie = scs.SessionCookie{
+		Name:     "__Host-personal_os_session",
+		Path:     "/",
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	}
+	return sessions
+}
+
+func newHandler(cfg config.Runtime, repo application.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock) http.Handler {
+	s := &server{captures: application.NewCaptures(repo), oidc: provider, sessions: sessions, clock: clock, issuer: cfg.Issuer, ownerSubject: cfg.OwnerSubject}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", s.index)
+	mux.HandleFunc("GET /login", s.login)
+	mux.HandleFunc("GET /auth/callback", s.callback)
+	mux.HandleFunc("GET /captures", s.capturesPage)
+	mux.HandleFunc("POST /captures", s.saveCapture)
+	mux.HandleFunc("POST /logout", s.logout)
+
+	csrfHandler := csrf.Protect(cfg.CSRFKey[:],
+		csrf.Secure(true),
+		csrf.HttpOnly(true),
+		csrf.CookieName("__Host-personal_os_csrf"),
+		csrf.Path("/"),
+		csrf.SameSite(csrf.SameSiteLaxMode),
+		csrf.ErrorHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "invalid request", http.StatusForbidden)
+		})),
+	)(mux)
+	return http.MaxBytesHandler(sessions.LoadAndSave(csrfHandler), 64*1024)
+}
+
+func (s *server) index(w http.ResponseWriter, r *http.Request) {
+	if !s.authenticated(r) {
+		s.render(w, http.StatusOK, pageData{})
+		return
+	}
+	s.renderCaptures(w, r, http.StatusOK, "", "", "")
+}
+
+func (s *server) capturesPage(w http.ResponseWriter, r *http.Request) {
+	if !s.requireOwner(w, r) {
+		return
+	}
+	s.renderCaptures(w, r, http.StatusOK, "", "", "")
+}
+
+func (s *server) login(w http.ResponseWriter, r *http.Request) {
+	if s.authenticated(r) {
+		http.Redirect(w, r, "/captures", http.StatusSeeOther)
+		return
+	}
+	state, err := randomValue()
+	if err != nil {
+		http.Error(w, "login unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	nonce, err := randomValue()
+	if err != nil {
+		http.Error(w, "login unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	verifier, err := randomValue()
+	if err != nil {
+		http.Error(w, "login unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	ctx := r.Context()
+	s.sessions.Put(ctx, "oidc_state", state)
+	s.sessions.Put(ctx, "oidc_nonce", nonce)
+	s.sessions.Put(ctx, "oidc_verifier", verifier)
+	s.sessions.Put(ctx, "oidc_expires_at", s.clock.Now().Add(loginStateLifetime).UnixNano())
+	http.Redirect(w, r, s.oidc.authorizationURL(state, nonce, verifier), http.StatusFound)
+}
+
+func (s *server) callback(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	state := s.sessions.PopString(ctx, "oidc_state")
+	nonce := s.sessions.PopString(ctx, "oidc_nonce")
+	verifier := s.sessions.PopString(ctx, "oidc_verifier")
+	expiresAt := s.sessions.GetInt64(ctx, "oidc_expires_at")
+	s.sessions.Remove(ctx, "oidc_expires_at")
+	query := r.URL.Query()
+	states := query["state"]
+	codes := query["code"]
+	if state == "" || len(states) != 1 || !constantEqual(state, states[0]) || nonce == "" || verifier == "" ||
+		expiresAt == 0 || !s.clock.Now().Before(time.Unix(0, expiresAt)) {
+		http.Error(w, "login rejected", http.StatusBadRequest)
+		return
+	}
+	if len(codes) != 1 || codes[0] == "" || query.Get("error") != "" {
+		http.Error(w, "login rejected", http.StatusUnauthorized)
+		return
+	}
+	if err := s.oidc.authenticate(ctx, codes[0], verifier, nonce); err != nil {
+		http.Error(w, "login rejected", http.StatusUnauthorized)
+		return
+	}
+	if err := s.sessions.RenewToken(ctx); err != nil {
+		http.Error(w, "login unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	s.sessions.Put(ctx, "authenticated", true)
+	s.sessions.Put(ctx, "issuer", s.issuer)
+	s.sessions.Put(ctx, "subject", s.ownerSubject)
+	s.sessions.SetDeadline(ctx, s.clock.Now().Add(sessionLifetime))
+	http.Redirect(w, r, "/captures", http.StatusSeeOther)
+}
+
+func (s *server) saveCapture(w http.ResponseWriter, r *http.Request) {
+	if !s.requireOwner(w, r) {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		s.renderCaptures(w, r, http.StatusRequestEntityTooLarge, "", "", "入力が大きすぎるため保存できませんでした。")
+		return
+	}
+	ids, bodies := r.Form["id"], r.Form["body"]
+	if len(ids) != 1 || len(bodies) != 1 {
+		s.renderCaptures(w, r, http.StatusBadRequest, "", "", "入力を読み取れませんでした。")
+		return
+	}
+	id, err := uuid.Parse(ids[0])
+	if err != nil || id.String() != ids[0] {
+		s.renderCaptures(w, r, http.StatusUnprocessableEntity, bodies[0], freshCaptureID(), "入力を確認してもう一度保存してください。")
+		return
+	}
+	if _, err := s.captures.Save(r.Context(), domain.ID(id), bodies[0]); err != nil {
+		if errors.Is(err, domain.ErrInvalidBody) || errors.Is(err, domain.ErrInvalidID) {
+			s.renderCaptures(w, r, http.StatusUnprocessableEntity, bodies[0], ids[0], "本文は8,000文字以内で入力してください。")
+			return
+		}
+		if errors.Is(err, domain.ErrConflict) {
+			s.renderCaptures(w, r, http.StatusConflict, bodies[0], freshCaptureID(), "この送信キーは別の内容に使われています。もう一度保存してください。")
+			return
+		}
+		s.renderCaptures(w, r, http.StatusServiceUnavailable, bodies[0], ids[0], "保存に失敗しました。入力は保持されています。")
+		return
+	}
+	http.Redirect(w, r, "/captures", http.StatusSeeOther)
+}
+
+func (s *server) logout(w http.ResponseWriter, r *http.Request) {
+	if !s.requireOwner(w, r) {
+		return
+	}
+	if err := s.sessions.Destroy(r.Context()); err != nil {
+		http.Error(w, "logout unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *server) requireOwner(w http.ResponseWriter, r *http.Request) bool {
+	if !s.authenticated(r) {
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+		return false
+	}
+	return true
+}
+
+func (s *server) authenticated(r *http.Request) bool {
+	ctx := r.Context()
+	return s.sessions.GetBool(ctx, "authenticated") &&
+		s.sessions.GetString(ctx, "issuer") == s.issuer &&
+		s.sessions.GetString(ctx, "subject") == s.ownerSubject
+}
+
+func (s *server) renderCaptures(w http.ResponseWriter, r *http.Request, status int, body, id, message string) {
+	captures, err := s.captures.List(r.Context())
+	if err != nil {
+		captures = nil
+		if status < http.StatusInternalServerError {
+			status = http.StatusServiceUnavailable
+		}
+		if message == "" {
+			message = "内容を読み込めませんでした。"
+		}
+	}
+	if id == "" {
+		id = freshCaptureID()
+	}
+	s.render(w, status, pageData{
+		Authenticated: true,
+		CaptureID:     id,
+		Body:          body,
+		Message:       message,
+		Captures:      captures,
+		CSRFField:     csrf.TemplateField(r),
+	})
+}
+
+func (s *server) render(w http.ResponseWriter, status int, data pageData) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "same-origin")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_ = pageTemplate.Execute(w, data)
+}
+
+func freshCaptureID() string {
+	id, err := uuid.NewRandom()
+	if err != nil {
+		return ""
+	}
+	return id.String()
+}

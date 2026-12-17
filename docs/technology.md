@@ -1,6 +1,6 @@
 # 技術選定
 
-この文書の選定は設計決定である。依存の実装・配布版・実環境設定はこれから確認する。機能の実装状況は[文書の状態](README.md#文書の状態)に従う。
+この文書の選定は設計決定である。段階1の Web Capture で使う Go、PostgreSQL、Atlas、OIDC/session/CSRF 依存はリポジトリに実装済みである。その他の技術は各段階で実装・検証する。機能の状態は[文書の状態](README.md#文書の状態)に従う。
 
 ## アプリケーション
 
@@ -29,7 +29,7 @@ Android の最小 API は31とする。target/compile SDK は実装時点の sta
 | 端末 API | Authorization header の access token のみ。configured introspection と UserInfo の両方で検査し、同一 subject を確認する |
 | 認可 | client ID ごとに固定する。端末 payload の device ID、scope、URL を権限の根拠にしない |
 
-IdP の稼働版、metadata、introspection と UserInfo の挙動は実装時に実測する。仕様を満たさない場合は API 公開を止め、検証を省いたり独自 token 解析へ置換したりしない。IdP は同梱せず、追加の CA、mTLS、SPIFFE、独自 password 管理を導入しない。
+IdP の稼働版、metadata、introspection と UserInfo の挙動は各接続を実装するときに確認する。段階1の Web OIDC は fake provider で境界を検証し、実 IdP・実環境の設定は未検証である。仕様を満たさない場合は API 公開を止め、検証を省いたり独自 token 解析へ置換したりしない。IdP は同梱せず、追加の CA、mTLS、SPIFFE、独自 password 管理を導入しない。
 
 ## 連携と保存
 

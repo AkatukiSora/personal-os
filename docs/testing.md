@@ -34,12 +34,12 @@
 
 ## 検証コマンド
 
-Go の設計上の検証コマンドは次のとおりである。
+`PERSONAL_OS_TEST_DSN` に PostgreSQL runtime role の接続先を設定してから、Go の検証を実行する。Integration test は接続できない場合に skip せず失敗する。
 
 ```bash
 gofmt -s -l .
-go vet ./...
-go test -race -count=1 ./...
+GOMAXPROCS=2 go vet ./...
+GOMAXPROCS=2 go test -race -p 1 -count=1 ./...
 go build ./cmd/personal-os
 ```
 
@@ -60,4 +60,4 @@ DB restore は使い捨て DB で試す。復元中に通知配送、端末同�
 
 ## 実装状況
 
-本書のテストは設計要件であり、未実装機能の検証結果ではない。CI や実機で実行していない項目は、確認済みとして扱わない。
+段階1には、fake OIDC provider を使う Web 認証・session・CSRF のテストと、Capture の PostgreSQL integration test がある。PostgreSQL test は `PERSONAL_OS_TEST_DSN` を必須とし、DB に接続できない場合は失敗する。CI は一時 PostgreSQL を起動して test を実行する。段階2以降のテスト項目は設計要件であり、未実装機能の検証結果ではない。実環境の IdP、Android、PC は未検証である。

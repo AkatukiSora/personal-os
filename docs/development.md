@@ -1,0 +1,72 @@
+# Web Capture の開発
+
+段階1の Web アプリは、OIDC で本人を確認し、Capture を PostgreSQL に保存して一覧表示する。Capture は平文で保存される。段階1の画面では検索・削除を提供せず、保存した内容はデータベースに残る。Android のオフライン保存は後続段階の機能である。
+
+## 必要なもの
+
+- `go.mod` に記載された Go バージョン
+- PostgreSQL
+- Atlas Community Edition v1.4.0
+- 既存 OIDC IdP に登録済みの Web client
+
+## PostgreSQL
+
+アプリ用データベースに `personal_os_migrator` と `personal_os_runtime` を分けて用意する。migration role には migration 実行に必要な DDL 権限だけを与える。runtime role には `public` schema の使用と `captures` の `SELECT`・`INSERT` だけを与え、role/DB/schema の作成権限を与えない。
+
+Atlas は migration role の接続先を `PERSONAL_OS_MIGRATOR_DSN` から読み取る。migration を適用する前に、この環境変数を設定する。
+
+```bash
+atlas migrate apply --env migration
+```
+
+Atlas は `atlas.hcl` の versioned SQL migration を適用する。実行中のアプリは runtime role の接続先を秘密ファイルから読み取る。
+
+## OIDC と秘密ファイル
+
+`PERSONAL_OS_CONFIG_FILE` は JSON 設定ファイルを指す。相対ファイルパスは設定ファイルのあるディレクトリから解決される。
+
+```json
+{
+  "listen_addr": "127.0.0.1:8080",
+  "database_url_file": "secrets/database-url",
+  "issuer": "https://idp.example.test/application/o/personal-os/",
+  "client_id": "personal-os-web",
+  "redirect_url": "https://personal-os.example.test/auth/callback",
+  "owner_subject": "configured-oidc-subject",
+  "client_secret_file": "secrets/client-secret",
+  "csrf_key_file": "secrets/csrf-key"
+}
+```
+
+`issuer` と `owner_subject` の組で本人を固定する。メール一致や初回ログインから owner を作らない。redirect URL は HTTPS の `/auth/callback` に固定する。OIDC discovery と token endpoint も HTTPS が必要である。
+
+`database-url` には PostgreSQL 接続 URL、`client-secret` には IdP で発行した client secret を保存する。CSRF key は改行なしの32バイトで生成する。3つの秘密ファイルは通常ファイルとし、group/other の権限を外す。設定 JSON と秘密ファイルを同じ専用ディレクトリに置く場合は、そのディレクトリを作業場所にする。
+
+```bash
+cd /path/to/personal-os-config
+umask 077
+mkdir -m 0700 -p secrets
+openssl rand -out secrets/csrf-key 32
+chmod 0600 secrets/database-url secrets/client-secret secrets/csrf-key
+```
+
+設定値は対応する環境変数で上書きできる: `PERSONAL_OS_LISTEN_ADDR`、`PERSONAL_OS_DATABASE_URL_FILE`、`PERSONAL_OS_ISSUER`、`PERSONAL_OS_CLIENT_ID`、`PERSONAL_OS_REDIRECT_URL`、`PERSONAL_OS_OWNER_SUBJECT`、`PERSONAL_OS_CLIENT_SECRET_FILE`、`PERSONAL_OS_CSRF_KEY_FILE`。
+
+## 起動と HTTPS
+
+```bash
+export PERSONAL_OS_CONFIG_FILE=/path/to/personal-os-config/personal-os.json
+go run ./cmd/personal-os serve
+```
+
+`serve` は設定済みの address で HTTP を待ち受ける。ブラウザから使う場合は HTTPS reverse proxy の内側に置き、OIDC redirect URL と外部公開 URL を一致させる。session/CSRF cookie は Secure 属性付きであり、平文 HTTP ではブラウザが送信しない。配備設定や実環境での IdP client 作成はこのリポジトリには含まれない。
+
+## 検証
+
+```bash
+GOMAXPROCS=2 go vet ./...
+GOMAXPROCS=2 go test -race -p 1 -count=1 ./...
+go build ./cmd/personal-os
+```
+
+PostgreSQL integration test は `PERSONAL_OS_TEST_DSN` を必須とし、接続できない場合に skip しない。CI は一時 PostgreSQL を作成し、migration role/runtime role を分けて migration と runtime 権限を検証する。

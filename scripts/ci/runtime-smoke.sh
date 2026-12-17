@@ -31,7 +31,7 @@ identity="$(pg_runtime psql -X -v ON_ERROR_STOP=1 -At -c 'SELECT session_user ||
   printf 'PostgreSQL runtime login failed\n' >&2
   exit 69
 }
-if [[ "$identity" != 'personal_os_ci_runtime|personal_os_ci_runtime' ]]; then
+if [[ "$identity" != 'personal_os_runtime|personal_os_runtime' ]]; then
   printf 'PERSONAL_OS_TEST_DSN is not the non-privileged runtime role\n' >&2
   exit 69
 fi
@@ -50,6 +50,12 @@ attrs="$(pg_runtime psql -X -v ON_ERROR_STOP=1 -At -c "SELECT r.rolcanlogin::tex
 if [[ "$attrs" != 'true|false|false|false|false|false|false|0' ]]; then
   printf 'PostgreSQL runtime role attributes do not match the contract\n' >&2
   exit 69
+fi
+
+if ! pg_admin psql -X -v ON_ERROR_STOP=1 -q \
+  -c 'CREATE SCHEMA ci_runtime_fixture AUTHORIZATION personal_os; CREATE TABLE ci_runtime_fixture.fixture (value text NOT NULL); GRANT USAGE ON SCHEMA ci_runtime_fixture TO personal_os_runtime; GRANT INSERT, SELECT ON TABLE ci_runtime_fixture.fixture TO personal_os_runtime' >/dev/null 2>&1; then
+  printf 'PostgreSQL CI runtime fixture setup failed\n' >&2
+  exit 1
 fi
 
 marker="ci-runtime-smoke-$(date +%s)-$$"
@@ -89,7 +95,7 @@ pg_admin psql -X -v ON_ERROR_STOP=1 -q -c "CREATE SCHEMA \"$schema\"" >/dev/null
 }
 schema_created=1
 if ! pg_admin psql -X -v ON_ERROR_STOP=1 -q \
-  -c "CREATE TABLE \"$schema\".fixture (value text NOT NULL); GRANT USAGE ON SCHEMA \"$schema\" TO personal_os_ci_runtime; GRANT INSERT, SELECT ON TABLE \"$schema\".fixture TO personal_os_ci_runtime" >/dev/null 2>&1; then
+  -c "CREATE TABLE \"$schema\".fixture (value text NOT NULL); GRANT USAGE ON SCHEMA \"$schema\" TO personal_os_runtime; GRANT INSERT, SELECT ON TABLE \"$schema\".fixture TO personal_os_runtime" >/dev/null 2>&1; then
   printf 'synthetic PostgreSQL fixture bootstrap failed\n' >&2
   exit 1
 fi

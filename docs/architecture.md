@@ -2,6 +2,8 @@
 
 ## 構成
 
+段階1では Web OIDC ログインと PostgreSQL Capture の保存・一覧を実装する。Calendar、端末 API、Android、PC observer、通知走査は設計済みで、後続段階の対象である。
+
 Personal OS は Go の単一アプリケーション、PostgreSQL、Kotlin Android アプリ、PC observer で構成する。PC observer は共通の送信・鮮度・認証処理と OS 固有の観測・定期起動・資格情報保管を分け、Go の build constraint で OS adapter を差し替える。初回実装は Fedora（Linux、systemd、logind）とし、他 OS は未実装である。初回から複数サービスや汎用実行基盤へ分割しない。
 
 | 要素 | 責務 |
