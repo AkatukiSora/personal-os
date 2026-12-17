@@ -31,7 +31,7 @@ identity="$(pg_runtime psql -X -v ON_ERROR_STOP=1 -At -c 'SELECT session_user ||
   printf 'PostgreSQL runtime login failed\n' >&2
   exit 69
 }
-if [[ "$identity" != 'personal_os_ci_runtime|personal_os_ci_runtime' ]]; then
+if [[ "$identity" != 'personal_os_runtime|personal_os_runtime' ]]; then
   printf 'PERSONAL_OS_TEST_DSN is not the non-privileged runtime role\n' >&2
   exit 69
 fi
@@ -89,7 +89,7 @@ pg_admin psql -X -v ON_ERROR_STOP=1 -q -c "CREATE SCHEMA \"$schema\"" >/dev/null
 }
 schema_created=1
 if ! pg_admin psql -X -v ON_ERROR_STOP=1 -q \
-  -c "CREATE TABLE \"$schema\".fixture (value text NOT NULL); GRANT USAGE ON SCHEMA \"$schema\" TO personal_os_ci_runtime; GRANT INSERT, SELECT ON TABLE \"$schema\".fixture TO personal_os_ci_runtime" >/dev/null 2>&1; then
+  -c "CREATE TABLE \"$schema\".fixture (value text NOT NULL); GRANT USAGE ON SCHEMA \"$schema\" TO personal_os_runtime; GRANT INSERT, SELECT ON TABLE \"$schema\".fixture TO personal_os_runtime" >/dev/null 2>&1; then
   printf 'synthetic PostgreSQL fixture bootstrap failed\n' >&2
   exit 1
 fi

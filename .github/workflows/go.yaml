@@ -10,6 +10,9 @@ permissions:
 
 env:
   PERSONAL_OS_CI_SYNTHETIC_PASSWORD: ci-only-synthetic
+  PERSONAL_OS_TEST_ADMIN_DSN: postgresql://personal_os:ci-only-synthetic@localhost:5432/personal_os_ci?sslmode=disable
+  PERSONAL_OS_MIGRATOR_DSN: postgresql://personal_os_migrator:ci-only-synthetic@localhost:5432/personal_os_ci?sslmode=disable
+  PERSONAL_OS_TEST_DSN: postgresql://personal_os_runtime:ci-only-synthetic@localhost:5432/personal_os_ci?sslmode=disable
 
 concurrency:
   group: go-${{ github.workflow }}-${{ github.ref }}
@@ -43,6 +46,9 @@ jobs:
           go-version-file: go.mod
           check-latest: false
           cache: false
+
+      - name: Install pinned Atlas Community Edition
+        run: bash scripts/ci/install-atlas.sh
 
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:

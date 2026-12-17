@@ -1,6 +1,6 @@
 # セキュリティ
 
-この設計は、本人1人が使う Personal OS の実装境界を定める。実装・IdP 設定・端末 permission・通知送信は未実施であり、記載は完了を意味しない。
+この文書は Personal OS の脅威モデルと保護境界を定める。段階1では Web OIDC ログイン、session/CSRF 保護、Capture の PostgreSQL 保存を実装し、fake IdP と integration test で検証する。実 IdP と配備環境は未検証であり、Android、PC、端末 API は後続段階の対象である。
 
 ## 保護する資産
 

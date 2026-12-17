@@ -9,8 +9,9 @@ Personal OS の目的、確定した設計、実装計画を読む入口であ�
 5. [technology.md](technology.md) — 決定した技術と未実装の範囲
 6. [security.md](security.md) — 資産、脅威、認証、権限、保持
 7. [testing.md](testing.md) — 振る舞いを守るテストと検証段階
-8. [licensing/dependency-policy.md](licensing/dependency-policy.md) — 依存と配布物のライセンス方針
-9. [adr/README.md](adr/README.md) — 設計判断の履歴と現在の取扱い
+8. [development.md](development.md) — Web Capture の設定、起動、検証
+9. [licensing/dependency-policy.md](licensing/dependency-policy.md) — 依存と配布物のライセンス方針
+10. [adr/README.md](adr/README.md) — 設計判断の履歴と現在の取扱い
 
 実装順は [`../planning/`](../planning/README.md) を参照する。
 

@@ -1,0 +1,98 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/AkatukiSora/personal-os/internal/capture/domain"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type Repository struct {
+	pool *pgxpool.Pool
+}
+
+func Open(ctx context.Context, databaseURL string) (*Repository, error) {
+	config, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("parse PostgreSQL configuration: %w", err)
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		return nil, fmt.Errorf("open PostgreSQL pool: %w", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
+	}
+	return &Repository{pool: pool}, nil
+}
+
+func (r *Repository) Close() {
+	r.pool.Close()
+}
+
+func (r *Repository) Save(ctx context.Context, capture domain.Capture) (domain.Capture, error) {
+	id := uuid.UUID(capture.ID).String()
+	query := `INSERT INTO public.captures (id, body)
+VALUES ($1::uuid, $2)
+ON CONFLICT (id) DO NOTHING
+RETURNING id::text, body, created_at`
+	saved, err := scanCapture(r.pool.QueryRow(ctx, query, id, capture.Body))
+	if err == nil {
+		return saved, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return domain.Capture{}, err
+	}
+
+	existing, err := scanCapture(r.pool.QueryRow(ctx,
+		`SELECT id::text, body, created_at FROM public.captures WHERE id = $1::uuid`, id))
+	if err != nil {
+		return domain.Capture{}, err
+	}
+	if existing.Body != capture.Body {
+		return domain.Capture{}, domain.ErrConflict
+	}
+	return existing, nil
+}
+
+func (r *Repository) List(ctx context.Context) ([]domain.Capture, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id::text, body, created_at FROM public.captures ORDER BY created_at DESC, id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	captures := make([]domain.Capture, 0)
+	for rows.Next() {
+		capture, err := scanCapture(rows)
+		if err != nil {
+			return nil, err
+		}
+		captures = append(captures, capture)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return captures, nil
+}
+
+func scanCapture(row pgx.Row) (domain.Capture, error) {
+	var idText string
+	var body string
+	var createdAt time.Time
+	if err := row.Scan(&idText, &body, &createdAt); err != nil {
+		return domain.Capture{}, err
+	}
+	id, err := uuid.Parse(idText)
+	if err != nil {
+		return domain.Capture{}, domain.ErrCorrupt
+	}
+	return domain.Restore(domain.ID(id), body, createdAt)
+}
