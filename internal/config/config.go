@@ -103,17 +103,21 @@ func resolve(base, path string) string {
 	return filepath.Join(base, path)
 }
 
-func readPrivateFile(path string, maxBytes int64) ([]byte, error) {
+func readPrivateFile(path string, maxBytes int64) (data []byte, resultErr error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, ErrInvalid
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			data, resultErr = nil, ErrInvalid
+		}
+	}()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
 		return nil, ErrInvalid
 	}
-	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	data, err = io.ReadAll(io.LimitReader(file, maxBytes+1))
 	if err != nil || int64(len(data)) > maxBytes {
 		return nil, ErrInvalid
 	}

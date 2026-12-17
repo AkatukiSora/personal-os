@@ -30,6 +30,13 @@ import (
 const testRedirectURL = "https://personal-os.example.test/auth/callback"
 const csrfFormField = "gorilla.csrf.Token"
 
+func closeBody(t *testing.T, body io.Closer) {
+	t.Helper()
+	if err := body.Close(); err != nil {
+		t.Errorf("close response body: %v", err)
+	}
+}
+
 var (
 	testKeyOnce sync.Once
 	testKey     *rsa.PrivateKey
@@ -58,19 +65,23 @@ func newFakeIDP(t *testing.T, redirect string, alter func(map[string]any)) *fake
 	idp := &fakeIDP{privateKey: testKey, expectedRedirect: redirect, claims: alter}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"issuer": idp.server.URL, "authorization_endpoint": idp.server.URL + "/authorize",
 			"token_endpoint": idp.server.URL + "/token", "jwks_uri": idp.server.URL + "/jwks",
 			"response_types_supported": []string{"code"}, "subject_types_supported": []string{"public"},
 			"id_token_signing_alg_values_supported": []string{"RS256"},
-		})
+		}); err != nil {
+			t.Errorf("encode discovery response: %v", err)
+		}
 	})
 	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, _ *http.Request) {
 		modulus := base64.RawURLEncoding.EncodeToString(idp.privateKey.N.Bytes())
 		exponent := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(idp.privateKey.E)).Bytes())
-		json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
+		if err := json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
 			"kty": "RSA", "use": "sig", "alg": "RS256", "kid": "test-key", "n": modulus, "e": exponent,
-		}}})
+		}}}); err != nil {
+			t.Errorf("encode JWKS response: %v", err)
+		}
 	})
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
@@ -106,9 +117,11 @@ func newFakeIDP(t *testing.T, redirect string, alter func(map[string]any)) *fake
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"access_token": "test-access-token", "token_type": "Bearer", "expires_in": 3600, "id_token": token,
-		})
+		}); err != nil {
+			t.Errorf("encode token response: %v", err)
+		}
 	})
 	idp.server = httptest.NewTLSServer(mux)
 	t.Cleanup(idp.server.Close)
@@ -282,11 +295,11 @@ func (h *webHarness) beginLogin(t *testing.T) (url.Values, *http.Response) {
 		t.Fatal(err)
 	}
 	if response.StatusCode != http.StatusFound {
-		response.Body.Close()
+		closeBody(t, response.Body)
 		t.Fatalf("login status = %d, want redirect", response.StatusCode)
 	}
 	if err := h.idp.recordAuthorization(response.Header.Get("Location")); err != nil {
-		response.Body.Close()
+		closeBody(t, response.Body)
 		t.Fatal(err)
 	}
 	return h.idp.authorization, response
@@ -306,10 +319,10 @@ func (h *webHarness) login(t *testing.T) *http.Response {
 	t.Helper()
 	authorization, start := h.beginLogin(t)
 	startCookies := start.Cookies()
-	start.Body.Close()
+	closeBody(t, start.Body)
 	response := h.finishLogin(t, authorization.Get("state"))
 	if response.StatusCode != http.StatusSeeOther {
-		response.Body.Close()
+		closeBody(t, response.Body)
 		t.Fatalf("callback status = %d, want successful login", response.StatusCode)
 	}
 	for _, cookie := range startCookies {
@@ -321,7 +334,7 @@ func (h *webHarness) login(t *testing.T) *http.Response {
 			}
 		}
 	}
-	response.Body.Close()
+	closeBody(t, response.Body)
 	t.Fatal("successful login did not renew the session cookie")
 	return nil
 }
@@ -332,7 +345,7 @@ func (h *webHarness) capturesPage(t *testing.T) (string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer closeBody(t, response.Body)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("capture page status = %d, want 200", response.StatusCode)
 	}
@@ -379,13 +392,13 @@ func readResponse(t *testing.T, response *http.Response) string {
 func TestAuthorizationCodeFlowValidatesPKCEClaimsAndRenewsSession(t *testing.T) {
 	h := newWebHarness(t, nil, nil)
 	authorization, start := h.beginLogin(t)
-	defer start.Body.Close()
+	defer closeBody(t, start.Body)
 	if authorization.Get("state") == "" || authorization.Get("nonce") == "" || authorization.Get("code_challenge") == "" || authorization.Get("code_challenge_method") != "S256" {
 		t.Fatal("authorization request omitted a required OIDC or PKCE value")
 	}
 	startCookies := start.Cookies()
 	response := h.finishLogin(t, authorization.Get("state"))
-	defer response.Body.Close()
+	defer closeBody(t, response.Body)
 	if response.StatusCode != http.StatusSeeOther {
 		t.Fatalf("callback status = %d, want successful login", response.StatusCode)
 	}
@@ -405,7 +418,7 @@ func TestAuthorizationCodeFlowValidatesPKCEClaimsAndRenewsSession(t *testing.T) 
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer page.Body.Close()
+				defer closeBody(t, page.Body)
 				if page.StatusCode != http.StatusOK {
 					t.Fatalf("owner capture page status = %d, want 200", page.StatusCode)
 				}
@@ -422,9 +435,9 @@ func TestAuthorizationCodeFlowValidatesPKCEClaimsAndRenewsSession(t *testing.T) 
 func TestCallbackRejectsMismatchedStateBeforeTokenExchange(t *testing.T) {
 	h := newWebHarness(t, nil, nil)
 	authorization, start := h.beginLogin(t)
-	start.Body.Close()
+	closeBody(t, start.Body)
 	response := h.finishLogin(t, authorization.Get("state")+"-wrong")
-	defer response.Body.Close()
+	defer closeBody(t, response.Body)
 	if response.StatusCode != http.StatusBadRequest {
 		t.Fatalf("callback status = %d, want 400", response.StatusCode)
 	}
@@ -454,9 +467,9 @@ func TestCallbackRejectsInvalidOwnerClaims(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			h := newWebHarness(t, testCase.mutate, nil)
 			authorization, start := h.beginLogin(t)
-			start.Body.Close()
+			closeBody(t, start.Body)
 			response := h.finishLogin(t, authorization.Get("state"))
-			response.Body.Close()
+			closeBody(t, response.Body)
 			if response.StatusCode != http.StatusUnauthorized {
 				t.Fatalf("callback status = %d, want 401", response.StatusCode)
 			}
@@ -464,7 +477,7 @@ func TestCallbackRejectsInvalidOwnerClaims(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer protected.Body.Close()
+			defer closeBody(t, protected.Body)
 			if protected.StatusCode != http.StatusUnauthorized {
 				t.Fatalf("protected page status = %d, want 401", protected.StatusCode)
 			}
@@ -481,14 +494,14 @@ func TestCapturePageRejectsUnauthenticatedAndCSRFRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unauthenticated.Body.Close()
+	closeBody(t, unauthenticated.Body)
 	if unauthenticated.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated page status = %d, want 401", unauthenticated.StatusCode)
 	}
-	h.login(t).Body.Close()
+	closeBody(t, h.login(t).Body)
 	id, _ := h.capturesPage(t)
 	response := h.postForm(t, url.Values{"id": []string{id}, "body": []string{"thought"}})
-	defer response.Body.Close()
+	defer closeBody(t, response.Body)
 	if response.StatusCode != http.StatusForbidden {
 		t.Fatalf("request without a CSRF token status = %d, want 403", response.StatusCode)
 	}
@@ -499,7 +512,7 @@ func TestCapturePageRejectsUnauthenticatedAndCSRFRequests(t *testing.T) {
 // Risk: Clearing the form on failure loses unsaved personal content and can create avoidable duplicates.
 func TestCaptureSaveFailureRetainsInputAndRetryCommits(t *testing.T) {
 	h := newWebHarness(t, nil, nil)
-	h.login(t).Body.Close()
+	closeBody(t, h.login(t).Body)
 	id, token := h.capturesPage(t)
 	body := `resume <this & that>`
 	h.repo.mu.Lock()
@@ -509,7 +522,7 @@ func TestCaptureSaveFailureRetainsInputAndRetryCommits(t *testing.T) {
 		"id": []string{id}, "body": []string{body}, csrfFormField: []string{token},
 	})
 	page := readResponse(t, response)
-	response.Body.Close()
+	closeBody(t, response.Body)
 	if response.StatusCode != http.StatusServiceUnavailable || !strings.Contains(page, "value=\"resume &lt;this &amp; that&gt;\"") {
 		t.Fatalf("failed save response status=%d retained_text=%t", response.StatusCode, strings.Contains(page, "resume &lt;this &amp; that&gt;"))
 	}
@@ -526,7 +539,7 @@ func TestCaptureSaveFailureRetainsInputAndRetryCommits(t *testing.T) {
 	retry := h.postForm(t, url.Values{
 		"id": []string{retryID}, "body": []string{body}, csrfFormField: []string{retryToken},
 	})
-	retry.Body.Close()
+	closeBody(t, retry.Body)
 	if retry.StatusCode != http.StatusSeeOther {
 		t.Fatalf("successful retry status = %d, want redirect after commit", retry.StatusCode)
 	}
@@ -543,13 +556,13 @@ func TestExpiredSessionCannotAccessCaptures(t *testing.T) {
 	clock := newTestClock()
 	store := newExpiringTestStore(clock)
 	h := newWebHarness(t, nil, store)
-	h.login(t).Body.Close()
+	closeBody(t, h.login(t).Body)
 	clock.Advance(13 * time.Hour)
 	response, err := h.client.Get(h.app.URL + "/captures")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer closeBody(t, response.Body)
 	if response.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expired session page status = %d, want 401", response.StatusCode)
 	}
