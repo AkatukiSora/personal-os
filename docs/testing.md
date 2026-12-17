@@ -1,87 +1,63 @@
 # テスト戦略
 
-テストの目的は、行を通過させることでもカバレッジを上げることでもありません。**守るべき振る舞いや不変条件が、意図しない変更で壊れることを検出する**ことです。
-
-## Test Intent Policy
-
-すべてのテストケースに、存在理由をコメントで書くことを必須にします。
-
-- **Why**: なぜこのテストが必要か
-- **Risk**: 壊れたとき何が問題になるか
-- **Invariant / Contract**: 対応する要求・不変条件の ID（必要に応じて）
-
-処理内容の説明ではなく、存在意義を書きます。
-
-### 悪い例
-
-設定値を複製しているだけで、値を変えればテストも変えることになり、回帰を検知できません。
-
-```go
-func TestDefaultPreparationDuration(t *testing.T) {
-    assert.Equal(t, 30*time.Minute, DefaultConfig().PreparationDuration)
-}
-```
-
-### 良い例
-
-数値ではなく「学習済みの値が既定値より優先される」という契約を検証します。
-
-```go
-// Why: ソフトウェア更新で個人の学習結果が初期値へ戻ることを防ぐ。
-// Risk: 準備時間の予測精度が下がり、遅刻につながる。
-// Contract: CFG-003
-func TestLearnedValueOverridesDefault(t *testing.T) {
-    cfg := ResolveConfig(ConfigLayers{
-        Defaults: Config{PreparationDuration: 30 * time.Minute},
-        Learned:  Config{PreparationDuration: 45 * time.Minute},
-    })
-    assert.Equal(t, 45*time.Minute, cfg.PreparationDuration)
-}
-```
-
-境界値の例: 期限が排他的な上限なら、期限の直前・同時刻・直後を検証します。
+テストは、現実の失敗や設計上の契約を守る。設定値や実装詳細をそのまま複製する試験、網羅率だけを増やす試験は作らない。各テストの説明は、何を防ぎ、失敗時に何が起きるかを示す。
 
 ## テスト層
 
-| 層 | 目的 | 手段 |
+| 層 | 主な対象 | 手段 |
 |---|---|---|
-| Unit | ドメイン不変条件・状態遷移・境界値 | Go 標準 `testing`、testify |
-| Property-based | 不変条件・状態遷移を多数の入力で検証 | Rapid（必要時） |
-| Fuzz | 入力の堅牢性 | Go 標準 Fuzz |
-| Integration | 実依存との連携 | PostgreSQL・Atlas。通常 CI は固定 PostgreSQL service の DSN、PoC・停止復旧検証は Docker 能力のある環境で Testcontainers |
-| Architecture | ARCH 不変条件（依存方向・Test Intent） | 静的検査 |
-| E2E | 全体の動作 | 可能な範囲。初期必須としない |
+| Unit | 時刻計算、revision、期限、取消、本人設定の優先 | Go `testing`、fake clock |
+| Property-based / Fuzz | 状態遷移、入力境界など、性質のある箇所だけ | Go 標準 Fuzz、Rapid は有効な場合に限る |
+| Integration | PostgreSQL transaction、Capture 冪等性、migration/runtime role | 使い捨て PostgreSQL。失敗や不在を skip にしない |
+| Android | offline Capture、snapshot、alarm、応答再送、permission 拒否 | JVM test と接続端末/ emulator の試験 |
+| 実機境界 | Doze、再起動後の予約、位置遷移、PC sleep・回線断 | 対応する実 Android 端末と Fedora 環境で確認 |
+| Security boundary | OIDC subject/client、失効、無許可 API、秘密と個人値の隔離 | 合成 request と拒否を確認する integration test |
 
-通常 CI の統合テストは固定 PostgreSQL service に接続する。Testcontainers は Docker 能力を確認した CI の PoC・コンテナ停止復旧の検証に使う。Docker が使えるローカルでは、採用済み fixture と固定 image による再現経路を用意する。DSN・DB・daemon・必要権限の不在を skip や成功に置き換えず、供給方式を自動で切り替えない。POC-018 の Outbox・Workflow 起動の障害再現、権限・コマンド・観測結果の証明は service smoke で代替しない。方式の採用と実測結果は別に記録し、未検証の状態を採用済みと表示しない。
+外部ライブラリの内部実装を再検証せず、Personal OS が呼び出す境界と失敗処理を確認する。時刻は fake clock で制御する。外部通信は fake HTTP endpoint を使い、本番資格情報を与えない。
 
-- 目標は Unit Test と一定の Integration Test。厳密な E2E は可能なら行う。
-- Property-based Testing は不変条件・状態遷移（Capability の認可、Obligation の状態遷移など）に重点適用する。
-- 時刻は Clock Port の Fake で制御する。Mock Framework は単純な Fake で足りない場合のみ使う。
-- 外部ライブラリ自体の挙動はテストしない。境界の契約のみ検証する。
-- テストで本番の DB・AI Provider の認証情報を使わない。
+## 必須の振る舞い
 
-## AI の評価とソフトウェアテストの分離
+- Calendar の繰返し occurrence、辞退、仮予定、終日、明示取消、取得不明を区別する。
+- timeout、403、404、一覧欠落で既存の予定を消さない。古い取得 generation で新しい状態を上書きしない。
+- 移動時間不明を0にせず、本人の明示値と取消・停止を優先する。
+- 同一通知の再計算で重複通知しない。外部送信結果不明を unknown とし、自動再送しない。
+- 端末 snapshot の途中失敗・古い generation で Room を置換しない。offline 応答を古い snapshot で失わない。
+- Capture の timeout・応答喪失後の再送で重複を作らず、異なる本文の ID 再利用を拒否する。
+- OIDC の誤 issuer、subject、client、期限、ID/refresh token、IdP 不達を拒否する。端末停止後の新しい API 操作を拒否する。
+- 場所座標、token、予定本文を不必要なログ・送信 payload・backup に出さない。
 
-| 項目 | ソフトウェアテスト | AI・個人適応の評価 |
-|---|---|---|
-| 目的 | 正しさの保証 | 有用性の改善 |
-| 結果 | Pass / Fail | スコア・傾向・比較 |
-| 実行環境 | CI・開発環境 | 利用者の Runtime |
-| データ | 合成データ | 個人の利用実績 |
+## Android の実機確認
 
-AI が推定した値そのものはテストしません。ただし、AI がどんな値を生成しても、本人の指定した上限や安全性制約を破れないことはテストします。
+実端末では、機内モードでの Capture、snapshot 同期後の Doze 通知、再起動後 unlock の再予約、exact alarm と通知 permission の拒否、場所遷移の遅延・欠落を確認する。端末のメーカー制限、電源断、force-stop、初回 unlock 前は通知が欠け得るため、到達率を保証しない。
 
-## CI
+位置は登録場所の近傍・退出 callback・unknown を区別する。正確な所在や移動時刻を保証しない。Fedora の PC observer はログイン後の起動、sleep/復帰、回線断、停止時に unknown へ遷移することを確認する。他 OS の adapter は実装・検証していない。
 
-| 段階 | 内容 |
-|---|---|
-| Static Analysis | go vet・golangci-lint・依存方向・Test Intent |
-| Unit Test | 外部サービスなしで実行 |
-| Integration Test | 通常は固定 PostgreSQL service DSN。POC-018 等のコンテナ停止復旧は Docker 能力を確認した CI で Testcontainers。service smoke と PoC の証明は別に記録 |
-| Security Check | 依存関係の脆弱性・Secret Leak |
-| License Check | 依存ライセンスの検証 |
-| Build | 実行ファイル・コンテナイメージ |
+## 検証コマンド
 
-OpenAI OAuth や Android のバックグラウンド動作など、実環境でしか確認できない項目は CI に無理に入れず、PoC・手動検証として管理します（`planning/poc-backlog.md`）。
+Go の設計上の検証コマンドは次のとおりである。
 
-コード CI では `gofmt`・`go vet`・`golangci-lint`・`go test -race`・`go build` を実行します。ドキュメント CI では markdownlint と相対リンク検査を実行します。
+```bash
+gofmt -s -l .
+go vet ./...
+go test -race -count=1 ./...
+go build ./cmd/personal-os
+```
+
+Android の wrapper/SDK/依存を固定した後、次を実行する。
+
+```bash
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+./gradlew :app:connectedDebugAndroidTest
+```
+
+接続端末がない環境では connected test を未確認とする。文書変更は `npx --yes markdownlint-cli2 "**/*.md"` と相対リンク検査を行う。
+
+## 保存・復元と配布
+
+DB restore は使い捨て DB で試す。復元中に通知配送、端末同期、Calendar 取込を行わない。原文・停止状態・取消・全端末拒否を確認し、本人が復元内容を確認するまで再開しない。
+
+ライセンス検査は実際に配布する Go/image/APK/PC binary と直接・間接依存を対象にする。unknown license を許可扱いせず、未実施の監査を pass と報告しない。
+
+## 実装状況
+
+本書のテストは設計要件であり、未実装機能の検証結果ではない。CI や実機で実行していない項目は、確認済みとして扱わない。

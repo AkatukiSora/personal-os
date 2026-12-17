@@ -1,24 +1,26 @@
 # ドキュメント索引
 
-読む順序の目安です。
+Personal OS の目的、確定した設計、実装計画を読む入口である。
 
-1. [vision.md](vision.md) — 目的関数・対象とする困りごと・やらないこと
-2. [requirements.md](requirements.md) — ユースケース・機能要求・非機能要求・MVP
-3. [domain-model.md](domain-model.md) — Bounded Context・Aggregate・メッセージモデル
-4. [architecture.md](architecture.md) — 論理構成・設定の階層・自己改善・縮退運転・不変条件
-5. [technology.md](technology.md) — 採用技術と状態（承認済み / PoC 待ち / 候補）
-6. [security.md](security.md) — 脅威モデル・認証認可・OpenAI 利用枠・セキュリティ不変条件
-7. [testing.md](testing.md) — Test Intent Policy・テスト層・CI
-8. [licensing/](licensing/dependency-policy.md) — 依存ライセンス方針・例外
-9. [adr/](adr/README.md) — 設計判断の記録
+1. [vision.md](vision.md) — 本人の自律性を守る目的と、設計上の禁止事項
+2. [requirements.md](requirements.md) — 3つの利用価値、初回要件、制限
+3. [domain-model.md](domain-model.md) — Calendar、通知、Capture、端末観測のデータ境界
+4. [architecture.md](architecture.md) — Go アプリ、Android、PC observer の責務と同期
+5. [technology.md](technology.md) — 決定した技術と未実装の範囲
+6. [security.md](security.md) — 資産、脅威、認証、権限、保持
+7. [testing.md](testing.md) — 振る舞いを守るテストと検証段階
+8. [licensing/dependency-policy.md](licensing/dependency-policy.md) — 依存と配布物のライセンス方針
+9. [adr/README.md](adr/README.md) — 設計判断の履歴と現在の取扱い
 
-計画は [../planning/](../planning/README.md) にあります。
+実装順は [`../planning/`](../planning/README.md) を参照する。
 
 ## 文書の状態
 
 | 状態 | 意味 |
 |---|---|
-| 確定 | 利用者が承認した判断 |
-| PoC 待ち | 採用方針は決定済み。実装方法と制約を検証する |
-| 候補 | 比較・検討中。未承認 |
-| 未検証 | 公開資料に基づく記述で、実機・実測では確認していない |
+| 設計決定 | 進め方は決まっている。実装済みとは限らない |
+| 実装済み | リポジトリと検証結果で動作を確認した |
+| 未検証 | 文書・公開仕様では確認したが、対象の実機・実環境では確認していない |
+| 対象外 | 現行設計では実装しない |
+
+機能の実装状況は設計決定と分けて記録する。設計書だけを根拠に実装済みとは扱わない。

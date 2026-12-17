@@ -1,8 +1,10 @@
 # 設計判断の記録（ADR）
 
-このページは ADR 番号と、現在の文書で確認できる判断状態・要約への索引です。本文ファイルがあるのは 093 のみです。他の番号の標題は設計時の記録に基づき、状態は参照文書で確認できた範囲だけを記載します。状態は設計の採否や検証段階を示し、コードの実装完了を意味しません。番号の欠落は撤回・統合・未採用を意味しません。採用状態を確認できない項目は、その旨を記載します。
+この索引は過去の ADR 番号と判断要約を保持する。本文ファイルがあるのは 093 と 094 である。他の番号の標題と旧状態は以前の設計記録を示し、現行の扱いは「ADR-0094 による現在の扱い」を参照する。欠番は撤回・統合・未採用を意味しない。どの状態も実装完了を意味しない。
 
-状態の語は [docs/README.md](../README.md) の「文書の状態」に合わせます。
+## 改訂前の状態語
+
+旧状態語は以前の設計記録を読むために残す。現行文書の状態語は [docs/README.md](../README.md) に従う。
 
 | 状態 | 意味 |
 |---|---|
@@ -15,9 +17,25 @@
 | 改訂・撤回・置換 | 後続の判断で元の案が変更または取り下げられた |
 | 文書間で不一致 | 現行資料の状態が一致しない。索引では解消を推定しない |
 
+## ADR-0094 による現在の扱い
+
+以下は付録の資産取捨表に基づく現行の扱いであり、旧 ADR 本文を変更しない。残す・縮小は旧判断の全技術を実装する意味ではなく、現行設計文書に記した範囲だけを指す。
+
+| 扱い | ADR |
+|---|---|
+| 残す | 010、011、021、023–028、038、040、041、043、051、053、056、058、059、064、067、069–071、080–085、088、090、091 |
+| 縮小 | 001、004–006、008、012–014、017–019、022、031、032、035、039、042、047、050、054、057、060–062、065、066、068、076、077、086、087、089、093 |
+| 捨てる | 002、003、007、009、015、016、020、029、030、033、034、036、037、044–046、048、049、052、055、063、072–075、078、079 |
+
+## 製品再設計
+
+| ADR | 判断 | 現在の状態 | 文書 |
+|---|---|---|---|
+| 094 | 価値の核に絞った再設計 | 設計決定。実装は未完了 | [0094-value-core-redesign.md](0094-value-core-redesign.md)、[README.md](../README.md) |
+
 ## アーキテクチャ
 
-| ADR | 判断の要約 | 現行の扱い | 参照文書 |
+| ADR | 判断の要約 | 改訂前の扱い | 参照文書 |
 |---|---|---|---|
 | 001 | DDD による Bounded Context の分離 | 採用方針 | [domain-model.md](../domain-model.md) |
 | 002 | CQRS による Read Model の分離 | 採用方針 | [domain-model.md](../domain-model.md) |
@@ -33,13 +51,13 @@
 | 012 | Agent・Capability 単位の認可 | 採用方針 | [security.md](../security.md) |
 | 013 | 各 Context にオニオンアーキテクチャを採用 | 採用方針 | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
 | 014 | Dependency Inversion・Constructor Injection | 採用方針 | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
-| 015 | Operational Loop と Adaptation Loop の分離 | 提案・採用未確認（現行文書に記載なし） | — |
-| 016 | Adaptation Bounded Context の追加 | 文書間で不一致の可能性（architecture.md は Learning Plane として個人適応の学習・評価・提案を記載。domain-model.md の Bounded Context 一覧に Adaptation はない。Plane と Context は別の層のため、不一致に当たるかは未確定） | [architecture.md](../architecture.md)、[domain-model.md](../domain-model.md) |
+| 015 | Operational Loop と Adaptation Loop の分離 | 提案・採用未確認（改訂前の文書で記載を確認できず） | — |
+| 016 | Adaptation Bounded Context の追加 | 文書間で不一致の可能性（改訂前の architecture.md は Learning Plane として個人適応の学習・評価・提案を記載し、改訂前の domain-model.md は Adaptation Bounded Context を記載していなかった。Plane と Context は別の層である） | [architecture.md](../architecture.md)、[domain-model.md](../domain-model.md) |
 | 017 | Intervention Budget による注意資源管理 | 採用方針 | [architecture.md](../architecture.md) |
-| 018 | Policy as Code と Revision 管理 | 改訂あり。改訂後の要旨は、汎用ポリシーの宣言的管理と Runtime Policy Revision の分離（architecture.md は既定ポリシーを Git、個人適応を実行環境内の Revision Store で管理すると記載）。Policy as Code としての採用状態は未確認 | [architecture.md](../architecture.md) |
+| 018 | Policy as Code と Revision 管理 | 改訂あり。索引改訂前の architecture.md は既定ポリシーを Git、個人適応を実行環境内の Revision Store で管理すると記載していた。Policy as Code としての採用状態は未確認だった | [architecture.md](../architecture.md) |
 | 019 | 自己改善に対する独立した評価・認可機構 | 採用方針 | [architecture.md](../architecture.md)、[security.md](../security.md) |
-| 020 | Shadow Evaluation・限定適用・Rollback | 採用方針（Replay / Shadow 評価と Revision からの巻き戻しを記載。限定適用の記載は確認できない） | [architecture.md](../architecture.md) |
-| 021 | AI によるコード改善を Git・CI/CD 経由に限定 | 改訂あり・採用方針。改訂後の要旨は、ソフトウェア改善と個人適応で独立した変更経路（ソース・既定ポリシー・スキーマは Git、個人適応は実行環境内の Revision Store で版管理し、Git に限定しない） | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
+| 020 | Shadow Evaluation・限定適用・Rollback | 改訂前の採用方針（旧 architecture.md は Replay / Shadow 評価と Revision からの巻き戻しを記載し、限定適用は記載していなかった） | [architecture.md](../architecture.md) |
+| 021 | AI によるコード改善を Git・CI/CD 経由に限定 | 改訂あり。索引改訂前の要旨はソフトウェア改善と個人適応で独立した変更経路を持ち、ソース・既定ポリシー・schema は Git、個人適応は実行環境内の Revision Store で版管理するというものだった | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
 | 022 | 再配布可能な汎用ソフトウェアとして開発 | 採用方針 | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
 | 023 | 個人データ・個人適応結果を Runtime 内に隔離 | 採用方針 | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
 | 024 | 階層的な設定解決と本人の明示的意思の優先 | 採用方針 | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
@@ -48,24 +66,24 @@
 | 027 | Coverage より契約・不変条件・回帰検知を重視 | 採用方針 | [testing.md](../testing.md) |
 | 028 | リポジトリ内の評価データを再配布可能なデータに限定 | 採用方針 | [AGENTS.md](../../AGENTS.md) |
 | 029 | 5 つの論理 Plane による責務分離 | 採用方針 | [architecture.md](../architecture.md) |
-| 030 | Control Plane に Reconciliation Loop を導入 | 提案・採用未確認（現行文書に Loop の記載なし） | — |
+| 030 | Control Plane に Reconciliation Loop を導入 | 提案・採用未確認（改訂前の文書で Loop の記載を確認できず） | — |
 | 031 | Runtime 内で個人適応の Revision を管理 | 採用方針 | [architecture.md](../architecture.md) |
 | 032 | Edge Runtime による限定的なオフライン動作 | 採用方針 | [architecture.md](../architecture.md) |
 | 033 | Edge Gateway を介した外部 Agent 接続 | 提案・採用未確認 | — |
 | 034 | Reasoning Gateway による AI 実行基盤の共通化 | 提案・採用未確認 | — |
 | 035 | Context ごとのデータ所有権 | 採用方針 | [domain-model.md](../domain-model.md)、[architecture.md](../architecture.md) |
-| 036 | Standalone・Distributed の両構成をサポート | 提案・採用未確認（現行文書に記載なし） | — |
+| 036 | Standalone・Distributed の両構成をサポート | 提案・採用未確認（改訂前の文書で記載を確認できず） | — |
 | 037 | 宣言的拡張・外部 Plugin・コンパイル済み Module の分離 | 提案・採用未確認 | — |
 | 038 | 障害時の Graceful Degradation | 採用方針 | [architecture.md](../architecture.md) |
 | 039 | Architecture Fitness Function による継続的な制約検証 | 採用方針 | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
 
 ## 技術選定
 
-| ADR | 判断の要約 | 現行の扱い | 参照文書 |
+| ADR | 判断の要約 | 改訂前の扱い | 参照文書 |
 |---|---|---|---|
 | 040 | Library-first / OSS-first | 採用方針 | [technology.md](../technology.md)、[AGENTS.md](../../AGENTS.md) |
 | 041 | 独自実装時の理由・代替案の記録 | 提案・一部採用未確認（理由の記録は規定。代替案の記録は未確認） | [AGENTS.md](../../AGENTS.md) |
-| 042 | 類似 OSS の設計判断を参照 | 提案・採用未確認（現行文書で確認できず） | — |
+| 042 | 類似 OSS の設計判断を参照 | 提案・採用未確認（改訂前の文書で確認できず） | — |
 | 043 | Go を Core Runtime の第一候補とする | 確定（Core は Go） | [technology.md](../technology.md) |
 | 044 | Watermill による EDA 基盤 | 採用（2026-12-16 利用者決定。範囲は実測済みの Outbox/Inbox と DBOS 引継ぎ。exactly-once は主張しない） | [technology.md](../technology.md) |
 | 045 | DBOS Go SDK による Durable Execution | 確定（実装方法を PoC で確認） | [technology.md](../technology.md) |
@@ -85,7 +103,7 @@
 
 ## セキュリティ・認証
 
-| ADR | 判断の要約 | 現行の扱い | 参照文書 |
+| ADR | 判断の要約 | 改訂前の扱い | 参照文書 |
 |---|---|---|---|
 | 054 | Human・Agent・Workload・Provider の Identity 分離 | 採用方針 | [security.md](../security.md) |
 | 055 | Capability Grant と属性ベースの認可 | 採用方針 | [security.md](../security.md) |
@@ -96,10 +114,10 @@
 | 060 | Credential Broker による認証情報の隔離 | 採用方針 | [security.md](../security.md) |
 | 061 | PoC の再現性・検証目的・合格条件の記録 | 採用方針 | [testing.md](../testing.md)、[development/ci.md](../development/ci.md) |
 | 062 | ソフトウェアサプライチェーンの検証 | 採用方針 | [security.md](../security.md)、[development/ci.md](../development/ci.md) |
-| 063 | 外部 IdP に依存しない標準認証 | 採用範囲未確認（technology.md は標準配布に Pocket ID を同梱し、外部 SSO を任意の OIDC Provider としている） | [technology.md](../technology.md)、[security.md](../security.md) |
+| 063 | 外部 IdP に依存しない標準認証 | 採用範囲未確認（改訂前の technology.md は標準配布に Pocket ID を同梱し、外部 SSO を任意の OIDC Provider としていた） | [technology.md](../technology.md)、[security.md](../security.md) |
 | 064 | Better Auth への依存を取りやめる（当初の候補案を撤回） | 撤回・置換済み（置換先は ADR-071・072・079。OIDC RP と同梱 Pocket ID の方針） | [technology.md](../technology.md) |
 | 065 | Passkey・外部 OIDC をサポートし、ID/Password を撤回 | 改訂済み・確定 | [technology.md](../technology.md) |
-| 066 | 認証 Identity と Domain Person の分離 | 採用範囲未確認（現行文書は Identity 分離と Person を個別に記載） | [security.md](../security.md)、[domain-model.md](../domain-model.md) |
+| 066 | 認証 Identity と Domain Person の分離 | 採用範囲未確認（改訂前の文書は Identity 分離と Person を個別に記載していた） | [security.md](../security.md)、[domain-model.md](../domain-model.md) |
 | 071 | Personal OS を OIDC Relying Party として実装 | 確定 | [technology.md](../technology.md) |
 | 072 | 標準配布に軽量 IdP を同梱 | 確定 | [technology.md](../technology.md) |
 | 078 | 同梱 IdP を必要最小限の認証基盤として扱う | 確定 | [technology.md](../technology.md) |
@@ -108,7 +126,7 @@
 
 ## テスト
 
-| ADR | 判断の要約 | 現行の扱い | 参照文書 |
+| ADR | 判断の要約 | 改訂前の扱い | 参照文書 |
 |---|---|---|---|
 | 067 | Unit Test・Integration Test を中心とする | 採用方針 | [testing.md](../testing.md) |
 | 068 | E2E・高度な検証基盤を初期必須要件としない | 採用方針 | [testing.md](../testing.md) |
@@ -117,7 +135,7 @@
 
 ## ライセンス
 
-| ADR | 判断の要約 | 現行の扱い | 参照文書 |
+| ADR | 判断の要約 | 改訂前の扱い | 参照文書 |
 |---|---|---|---|
 | 081 | Personal OS を permissive license（Apache-2.0）で公開 | 確定（Apache-2.0 を選択） | [dependency-policy.md](../licensing/dependency-policy.md)、[AGENTS.md](../../AGENTS.md) |
 | 082 | Atlas Community Edition を採用 | 確定 | [dependency-policy.md](../licensing/dependency-policy.md) |
@@ -133,7 +151,7 @@
 
 ## CI・検証
 
-| ADR | 判断の要約 | 現行の扱い | 参照文書 |
+| ADR | 判断の要約 | 改訂前の扱い | 参照文書 |
 |---|---|---|---|
 | 093 | 通常 CI の service DSN と Testcontainers の適用境界 | 採用（供給方式の境界。POC-018 の実測・方式採用は別途） | [0093-wave1-validation-runtime.md](0093-wave1-validation-runtime.md)、[testing.md](../testing.md)、[development/ci.md](../development/ci.md) |
 
