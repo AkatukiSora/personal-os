@@ -64,7 +64,7 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker tag personal-os:publish "$IMAGE"
           docker push "$IMAGE"
-          digest="$(docker buildx imagetools inspect "$IMAGE" --format '{{.Digest}}')"
+          digest="$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}')"
           if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             printf 'remote image digest is missing or malformed: %s\n' "$digest" >&2
             exit 1
