@@ -161,8 +161,8 @@ mkdir -m 0755 "$tmpdir/secrets" "$tmpdir/config"
 python3 -c 'import os,pathlib,sys; p=pathlib.Path(sys.argv[1]); values={"database_url":os.environ["PERSONAL_OS_TEST_DSN"],"client_secret":"ci-only-synthetic","csrf_key":"0123456789abcdefghijklmnopqrstuv"}; [(p/name).write_text(value,encoding="utf-8") for name,value in values.items()]' \
   "$tmpdir/secrets"
 chmod 0440 "$tmpdir/secrets"/*
-sudo chown 65532:65532 "$tmpdir/secrets" "$tmpdir/secrets"/*
 chmod 0555 "$tmpdir/secrets"
+sudo chown 65532:65532 "$tmpdir/secrets" "$tmpdir/secrets"/*
 python3 -c 'import json,pathlib,sys; value={"listen_addr":"127.0.0.1:18080","database_url_file":"/run/secrets/runtime/database_url","issuer":sys.argv[2],"client_id":"personal-os-ci","redirect_url":"https://personal-os.example.test/auth/callback","owner_subject":"ci-owner","client_secret_file":"/run/secrets/runtime/client_secret","csrf_key_file":"/run/secrets/runtime/csrf_key"}; (pathlib.Path(sys.argv[1]) / "config.json").write_text(json.dumps(value),encoding="utf-8")' \
   "$tmpdir/config" "$issuer"
 chmod 0444 "$tmpdir/config/config.json"
