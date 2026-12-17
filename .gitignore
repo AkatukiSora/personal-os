@@ -12,4 +12,5 @@ instance/
 /dist/
 node_modules/
 coverage.out
+third_party_notices.json
 .DS_Store

@@ -40,7 +40,7 @@ Atlas は `atlas.hcl` の versioned SQL migration を適用する。実行中の
 
 `issuer` と `owner_subject` の組で本人を固定する。メール一致や初回ログインから owner を作らない。redirect URL は HTTPS の `/auth/callback` に固定する。OIDC discovery と token endpoint も HTTPS が必要である。
 
-`database-url` には PostgreSQL 接続 URL、`client-secret` には IdP で発行した client secret を保存する。CSRF key は改行なしの32バイトで生成する。3つの秘密ファイルは通常ファイルとし、group/other の権限を外す。設定 JSON と秘密ファイルを同じ専用ディレクトリに置く場合は、そのディレクトリを作業場所にする。
+`database-url` には PostgreSQL 接続 URL、`client-secret` には IdP で発行した client secret を保存する。CSRF key は改行なしの32バイトで生成する。秘密ファイルは通常ファイルとし、owner-read を必須にする。owner-write は許可する。group-read は file の GID が process の effective GID と一致する場合だけ許可し、group-write/execute、owner-execute、other の全権限は拒否する。Kubernetes Secret の projected symlink は、open 後に検査される実体がこの条件を満たせば利用できる。設定 JSON と秘密ファイルを同じ専用ディレクトリに置く場合は、そのディレクトリを作業場所にする。
 
 ```bash
 cd /path/to/personal-os-config
@@ -60,6 +60,18 @@ go run ./cmd/personal-os serve
 ```
 
 `serve` は設定済みの address で HTTP を待ち受ける。ブラウザから使う場合は HTTPS reverse proxy の内側に置き、OIDC redirect URL と外部公開 URL を一致させる。session/CSRF cookie は Secure 属性付きであり、平文 HTTP ではブラウザが送信しない。配備設定や実環境での IdP client 作成はこのリポジトリには含まれない。
+
+## Container image と migration export
+
+Web image は amd64 向けの distroless image で、UID/GID `65532` で起動する。image には Web binary、CA certificates、Go module 依存の third-party notices を含める。Atlas は同梱しない。
+
+```bash
+personal-os migrations export /migrations
+```
+
+このコマンドは binary に embed された SQL migration と `atlas.sum` を指定 directory に書き出す。出力先は UID/GID `65532` から書き込み可能にする。Kubernetes Pod では `fsGroup: 65532` を指定した `emptyDir` を mount して使う。migration 実行環境はこの directory を読み取り、Atlas を別途実行できる。
+
+Pull request では image を build し、UID/GID `65532`・read-only root filesystem で `-version` を実行する。GHCR には push しない。`main` への push では、同じ commit SHA の `go` と `docs` workflow が成功した後に限り `ghcr.io/akatukisora/personal-os:sha-<full-commit-sha>` を公開する。Syft による SBOM（`squashed` scope）は workflow artifact として保存し、Go module 依存の notices は artifact と image 内の `/licenses/` に含める。Pod の起動、CA trust、projected Secret mount は実環境の配備受入で確認する。
 
 ## 検証
 
