@@ -61,6 +61,10 @@ cleanup() {
       status=1
     fi
   fi
+  if ! sudo chown -R "$(id -u):$(id -g)" "$tmpdir"; then
+    printf 'image smoke temporary directory ownership reset failed\n' >&2
+    status=1
+  fi
   if ! rm -rf -- "$tmpdir"; then
     printf 'image smoke temporary directory cleanup failed\n' >&2
     status=1
@@ -96,11 +100,11 @@ PERSONAL_OS_MIGRATOR_DSN="$smoke_migrator_dsn" \
   atlas migrate apply --env migration --dir "file://$tmpdir/migrations"
 PERSONAL_OS_MIGRATOR_DSN="$smoke_migrator_dsn" \
   atlas migrate apply --env migration --dir "file://$tmpdir/migrations"
-inserted="$(PERSONAL_OS_IMAGE_SMOKE_RUNTIME_DSN="$smoke_runtime_dsn" \
+if ! PERSONAL_OS_IMAGE_SMOKE_RUNTIME_DSN="$smoke_runtime_dsn" \
   python3 "$script_dir/with-postgres-dsn.py" PERSONAL_OS_IMAGE_SMOKE_RUNTIME_DSN \
-  psql -X -v ON_ERROR_STOP=1 -At \
-  -c "INSERT INTO public.captures (id, body) VALUES ('00000000-0000-0000-0000-000000000001', 'image-smoke') RETURNING body")"
-if [[ "$inserted" != "image-smoke" ]]; then
+  psql -X -v ON_ERROR_STOP=1 -q \
+  -c "INSERT INTO public.captures (id, body) VALUES ('00000000-0000-0000-0000-000000000001', 'image-smoke')" \
+  >/dev/null; then
   printf 'runtime role could not insert into the migrated capture table\n' >&2
   exit 1
 fi
@@ -109,7 +113,7 @@ selected="$(PERSONAL_OS_IMAGE_SMOKE_RUNTIME_DSN="$smoke_runtime_dsn" \
   psql -X -v ON_ERROR_STOP=1 -At \
   -c "SELECT body FROM public.captures WHERE id = '00000000-0000-0000-0000-000000000001'")"
 if [[ "$selected" != "image-smoke" ]]; then
-  printf 'runtime role could not read from the migrated capture table\n' >&2
+  printf 'runtime role could not read back its inserted capture\n' >&2
   exit 1
 fi
 if PERSONAL_OS_IMAGE_SMOKE_RUNTIME_DSN="$smoke_runtime_dsn" \
