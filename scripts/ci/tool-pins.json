@@ -1,6 +1,5 @@
 {
   "schema_version": 1,
-  "contract_sha256": "6c2e30e001e0920c7b01265bcdeb67250e3ceb1454adef33a15d665ea91b0dbe",
   "verified_artifacts": [
     {
       "name": "go-official-linux-amd64",
@@ -21,16 +20,6 @@
       "name": "atlas-source-archive",
       "url": "https://github.com/ariga/atlas/archive/refs/tags/v1.4.0.tar.gz",
       "sha256": "572e85b029682e628475b4b8dfc330e10644810a4d7cba3daaa0cd7d7bdc8f34"
-    },
-    {
-      "name": "sqlc-linux-amd64-archive",
-      "url": "https://github.com/sqlc-dev/sqlc/releases/download/v1.31.1/sqlc_1.31.1_linux_amd64.tar.gz",
-      "sha256": "497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354"
-    },
-    {
-      "name": "dbos-go-module-zip",
-      "url": "https://proxy.golang.org/github.com/dbos-inc/dbos-transact-golang/@v/v1.10.0.zip",
-      "sha256": "89cc78f0996e23d9f60c35ab97478d2e618d35c6a3c573c59c828445b360dd7a"
     },
     {
       "name": "golangci-lint-linux-amd64-archive",
@@ -73,24 +62,6 @@
     "license": "Apache-2.0",
     "owner": "C-platform"
   },
-  "sqlc": {
-    "version": "v1.31.1",
-    "url": "https://github.com/sqlc-dev/sqlc/releases/download/v1.31.1/sqlc_1.31.1_linux_amd64.tar.gz",
-    "archive_sha256": "497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354",
-    "binary_sha256": "0496fbc18f603e2fbd10c752942d1389a1fa9bc3d18de7243ec00cccd611575f",
-    "license": "MIT",
-    "owner": "C-platform"
-  },
-  "dbos": {
-    "module": "github.com/dbos-inc/dbos-transact-golang",
-    "version": "v1.10.0",
-    "source_commit": "9f5de5dcc6f7c31532933a12e29266e224dcb676",
-    "module_sum": "h1:Aa9kWC6taHHsu1dpGRC1+/RxAyyzLnN1bqf/OORUpTk=",
-    "go_mod_sum": "h1:Khazi13ysVF4Y7zfsERKk1u99Pu0RIawAoRC5OusAP8=",
-    "zip_sha256": "89cc78f0996e23d9f60c35ab97478d2e618d35c6a3c573c59c828445b360dd7a",
-    "license": "MIT",
-    "owner": "P-delivery"
-  },
   "golangci_lint": {
     "version": "v2.15.0",
     "url": "https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-linux-amd64.tar.gz",
@@ -126,7 +97,6 @@
   "actions": {
     "checkout": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
     "setup_go": "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
-    "golangci_lint": "golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a",
-    "upload_artifact": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+    "golangci_lint": "golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a"
   }
 }

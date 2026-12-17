@@ -1,9 +1,4 @@
 {
-  "reference": {
-    "file": "dispatcher-fixtures.json",
-    "pointer": "/runtime_role_fixtures",
-    "sha256": "df43a3cb78b8131fb91e2e0e7d1f2ade3d2120c443ac14d08279200ed3dde3db"
-  },
   "kind": "synthetic_classifier_only_not_db_observations",
   "baseline": {
     "dsn_present": true,

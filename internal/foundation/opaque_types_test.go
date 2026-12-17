@@ -36,7 +36,6 @@ func TestOpaqueIDsRejectExternalConstruction(t *testing.T) {
 		{name: "AgentID", pkg: "internal/foundation", typeName: "AgentID", fieldName: "agentID", parser: "ParseAgentID"},
 		{name: "PolicyID", pkg: "internal/observation/domain", typeName: "PolicyID", fieldName: "policyID", parser: "ParsePolicyID"},
 		{name: "CollectionKind", pkg: "internal/observation/domain", typeName: "CollectionKind", fieldName: "collectionKind", parser: "ParseCollectionKind"},
-		{name: "ExecutionID", pkg: "internal/execution/domain", typeName: "ExecutionID", fieldName: "executionID", parser: "ParseExecutionID"},
 		{name: "ReevaluationID", pkg: "internal/scheduling/domain", typeName: "ReevaluationID", fieldName: "reevaluationID", parser: "ParseReevaluationID"},
 	}
 

@@ -23,7 +23,6 @@
 
 ## 確認できた範囲
 
-- `experiments/delivery` に POC-001〜003 と POC-018 のケース定義・実装があります。ここでは最新 hosted run の結果を再確認していないため、合格とは扱いません。
 - `experiments/data` に POC-007 と Atlas Community Edition の検証コードがあります。ここでは最新 hosted run の結果を再確認していないため、合格とは扱いません。
 - POC-012 の記録は、固定した8ケース（CI 専用ケースを含む）の hosted 実行で skip がなかったと報告しています。実依存の全体、脆弱性到達性、保守状況、生成コード・ツール・イメージのライセンス、再配布義務は未確認です。
 - [PR #138](https://github.com/AkatukiSora/personal-os/pull/138) は合成 RP のアプリ境界6ケース・121 subtest の hosted pass（skip/fail 0）を報告しています。Pocket ID/authentik の実ログインや Passkey の確認ではありません。[PR #146](https://github.com/AkatukiSora/personal-os/pull/146) は supply audit であり、実 IdP を起動していません。

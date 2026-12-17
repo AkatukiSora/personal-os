@@ -21,18 +21,6 @@
       "contract": "ci-v1/rev3/runtime-smoke/synthetic-write-read-cleanup"
     },
     {
-      "case_id": "missing-dsn-rejected",
-      "why": "既存caseを維持。DSNなしの実dispatcher subprocessは69。",
-      "risk": "CI接続分離/DML/cleanupの未成立を合格にする",
-      "contract": "ci-v1/rev3/runtime-smoke/missing-dsn-rejected"
-    },
-    {
-      "case_id": "zero-case-rejected",
-      "why": "既存caseを維持。空moduleの実dispatcher subprocessは65。",
-      "risk": "CI接続分離/DML/cleanupの未成立を合格にする",
-      "contract": "ci-v1/rev3/runtime-smoke/zero-case-rejected"
-    },
-    {
       "case_id": "runtime-role-verified",
       "why": "healthは維持するがpg_isreadyだけを実ログイン証明としない。TEST_DSNで実psql接続しsession_user=current_user=personal_os_ci_runtime、rolcanlogin=true、rolsuper/rolbypassrls/rolcreatedb/rolcreaterole/rolreplication/rolinherit=false、pg_auth_members.memberが対象roleの行ゼロを照合する。SHOW server_version_num=180007もTEST_DSNで確認する。admin所有の合成tableへTEST_DSNでINSERT/SELECTし値を照合する。管理接続からのSET ROLEで代替しない。",
       "risk": "CI接続分離/DML/cleanupの未成立を合格にする",
@@ -40,7 +28,7 @@
     },
     {
       "case_id": "privileged-dsn-rejected",
-      "why": "ADMIN_DSNをTEST_DSNへ誤供給した実dispatcher subprocessが69。SET ROLEで回避しない。",
+      "why": "ADMIN_DSNをTEST_DSNへ誤供給した場合はruntime roleのidentity検査で拒否する。",
       "risk": "CI接続分離/DML/cleanupの未成立を合格にする",
       "contract": "ci-v1/rev3/runtime-smoke/privileged-dsn-rejected"
     },

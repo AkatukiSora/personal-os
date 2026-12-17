@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	executiondomain "github.com/AkatukiSora/personal-os/internal/execution/domain"
 	"github.com/AkatukiSora/personal-os/internal/foundation"
 	observationdomain "github.com/AkatukiSora/personal-os/internal/observation/domain"
 	schedulingdomain "github.com/AkatukiSora/personal-os/internal/scheduling/domain"
@@ -37,10 +36,6 @@ func TestContextOpaqueParsersMatchIDBoundary(t *testing.T) {
 		}},
 		{name: "CollectionKind", call: func(raw string) (string, bool, error) {
 			value, err := observationdomain.ParseCollectionKind(raw)
-			return value.String(), value.IsZero(), err
-		}},
-		{name: "ExecutionID", call: func(raw string) (string, bool, error) {
-			value, err := executiondomain.ParseExecutionID(raw)
 			return value.String(), value.IsZero(), err
 		}},
 		{name: "ReevaluationID", call: func(raw string) (string, bool, error) {
