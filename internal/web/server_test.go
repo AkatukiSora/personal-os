@@ -549,6 +549,31 @@ func TestCaptureSaveFailureRetainsInputAndRetryCommits(t *testing.T) {
 	}
 }
 
+// Contract: UC-09 / capture-persistence-idempotency-runtime-role.
+// Why: Reusing a saved Capture key for different text must surface as an HTTP conflict.
+// Risk: A missing status mapping can make a rejected write look successful or overwrite the original thought.
+func TestCaptureConflictReturnsHTTP409WithoutReplacingSavedText(t *testing.T) {
+	h := newWebHarness(t, nil, nil)
+	closeBody(t, h.login(t).Body)
+	id, token := h.capturesPage(t)
+	first := h.postForm(t, url.Values{"id": []string{id}, "body": []string{"original thought"}, csrfFormField: []string{token}})
+	closeBody(t, first.Body)
+	if first.StatusCode != http.StatusSeeOther {
+		t.Fatalf("initial save status = %d, want redirect after commit", first.StatusCode)
+	}
+
+	_, retryToken := h.capturesPage(t)
+	conflict := h.postForm(t, url.Values{"id": []string{id}, "body": []string{"different thought"}, csrfFormField: []string{retryToken}})
+	closeBody(t, conflict.Body)
+	if conflict.StatusCode != http.StatusConflict {
+		t.Fatalf("different text with same send key status = %d, want 409", conflict.StatusCode)
+	}
+	captures, err := h.repo.List(context.Background())
+	if err != nil || len(captures) != 1 || captures[0].Body != "original thought" {
+		t.Fatalf("captures after conflicting save = %v, error = %v; want original text only", captures, err)
+	}
+}
+
 // Contract: a session store that reports an expired session cannot access the private Capture page.
 // Why: Idle or absolute expiry must remove the browser's authorization, even while its cookie remains present.
 // Risk: A stale browser session can expose saved thoughts after its configured lifetime.
