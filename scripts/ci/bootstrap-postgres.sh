@@ -47,8 +47,6 @@ CREATE ROLE personal_os_runtime LOGIN PASSWORD :'runtime_password' NOSUPERUSER N
 GRANT CONNECT ON DATABASE personal_os_ci TO personal_os_migrator, personal_os_runtime;
 GRANT CREATE ON DATABASE personal_os_ci TO personal_os_migrator;
 GRANT CREATE ON SCHEMA public TO personal_os_migrator;
-GRANT USAGE ON SCHEMA public, ci_runtime_fixture TO personal_os_runtime;
-GRANT INSERT, SELECT ON TABLE ci_runtime_fixture.fixture TO personal_os_runtime;
 SQL
 then
   printf 'PostgreSQL CI role or synthetic fixture bootstrap failed\n' >&2
