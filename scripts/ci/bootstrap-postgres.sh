@@ -44,8 +44,6 @@ if ! python3 "$script_dir/with-postgres-dsn.py" PERSONAL_OS_TEST_ADMIN_DSN psql 
 \getenv runtime_password PERSONAL_OS_CI_SYNTHETIC_PASSWORD
 CREATE ROLE personal_os_migrator LOGIN PASSWORD :'runtime_password' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT;
 CREATE ROLE personal_os_runtime LOGIN PASSWORD :'runtime_password' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT;
-CREATE SCHEMA ci_runtime_fixture AUTHORIZATION personal_os;
-CREATE TABLE ci_runtime_fixture.fixture (value text NOT NULL);
 GRANT CONNECT ON DATABASE personal_os_ci TO personal_os_migrator, personal_os_runtime;
 GRANT CREATE ON DATABASE personal_os_ci TO personal_os_migrator;
 GRANT CREATE ON SCHEMA public TO personal_os_migrator;

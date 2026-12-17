@@ -52,6 +52,12 @@ if [[ "$attrs" != 'true|false|false|false|false|false|false|0' ]]; then
   exit 69
 fi
 
+if ! pg_admin psql -X -v ON_ERROR_STOP=1 -q \
+  -c 'CREATE SCHEMA ci_runtime_fixture AUTHORIZATION personal_os; CREATE TABLE ci_runtime_fixture.fixture (value text NOT NULL); GRANT USAGE ON SCHEMA ci_runtime_fixture TO personal_os_runtime; GRANT INSERT, SELECT ON TABLE ci_runtime_fixture.fixture TO personal_os_runtime' >/dev/null 2>&1; then
+  printf 'PostgreSQL CI runtime fixture setup failed\n' >&2
+  exit 1
+fi
+
 marker="ci-runtime-smoke-$(date +%s)-$$"
 if ! pg_runtime psql -X -v ON_ERROR_STOP=1 -q -c "INSERT INTO ci_runtime_fixture.fixture VALUES ('$marker')" >/dev/null 2>&1; then
   printf 'runtime role fixture write failed\n' >&2
