@@ -857,7 +857,7 @@ func TestCalendarScreensPersistPageSelectionsAndLimitUpcomingOverview(t *testing
 	foundAllDay := false
 	foundEventsGeneration := false
 	for _, status := range overview.Statuses {
-		if status.Kind == sourcedomain.FetchEvents {
+		if status.Kind == sourcedomain.FetchEvents && status.CalendarID == "calendar-00" {
 			foundEventsGeneration = status.Generation == eventsFetch.Generation
 		}
 	}
