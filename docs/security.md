@@ -1,10 +1,11 @@
 # セキュリティ
 
-この文書は Personal OS の脅威モデルと保護境界を定める。段階1では Web OIDC ログイン、session/CSRF 保護、Capture の PostgreSQL 保存を実装し、fake IdP と integration test で検証する。実 IdP と配備環境は未検証であり、Android、PC、端末 API は後続段階の対象である。
+この文書は Personal OS の脅威モデルと保護境界を定める。段階1の Web OIDC ログイン、session/CSRF 保護、Capture の PostgreSQL 保存と、段階2の Google Calendar 接続・取得・対象選択・表示は実装済みである。実 Google 接続による本人利用と配備環境の確認は未完了である。段階3の逆算機能は設計段階で、まだ実装していない。
 
 ## 保護する資産
 
 - Calendar の予定と通知先
+- 本人の準備・移動時間、場所 alias、登録経路、予定別上書き
 - Google OAuth client、refresh token、token 暗号化鍵
 - Capture の原文、本人設定、通知停止
 - Android の場所設定、端末と provider の資格情報
@@ -17,11 +18,28 @@
 | 未認証者、別 OIDC subject、停止済み client による API 利用 | issuer・subject・client・期限を確認し、client ごとの固定 API 権限と端末停止を照合する | IdP 管理者による誤設定、停止が offline 端末へ届くまでの遅延 |
 | 盗難端末、token・原文の回収 | Android credential-encrypted app storage、OS ロック、backup 除外、PC OS keyring、紛失時の API 拒否と IdP 失効 | unlock 済み端末、root/OS 侵害、backup 等からの既存データ回収、offline 遠隔消去 |
 | 偽・古い位置や PC 観測、snapshot の巻き戻し | client に結び付けた端末参照、観測時刻・連番・generation を検査し、古い値を拒否する | 盗まれた有効 token による失効前の偽観測 |
-| 悪意ある予定、Capture、共有文字列 | HTML escape、平文保存、任意 URL 取得・command 実行禁止、Webhook の mention 無効化 | 外部サービス自体の侵害 |
+| 悪意ある予定、Calendar の場所文字列、Capture、共有文字列 | HTML escape、任意 URL 取得・command 実行禁止、本人が設定した alias との完全一致、Webhook の mention 無効化 | 外部サービス自体の侵害、場所文字列が実際の場所や本人の行動を示すこと |
 | CSRF、秘密・個人情報のログ漏えい | Web 更新操作で CSRF を検査し、request/header/token/payload をログに出さない | 稼働基盤の管理者によるログ・DB 閲覧 |
 | Web Pod の任意コード実行による Calendar 資格情報の漏えい | Refresh token を標準 AEAD で暗号化し、暗号化鍵を 1Password 経由の Kubernetes Secret として DB から分離する | Web Pod は鍵と復号処理を持つため、侵害されると Google Calendar の read-only 権限を使われ得る。Calendar cache と Capture は DB 上で暗号化されない |
 
 DB dump だけでは、別保管の鍵がない限り暗号化済み refresh token を復号できない。Web Pod の任意コード実行は Calendar 読取権限の漏えいにつながるため、鍵と暗号文の分離を Pod 侵害への防御として扱わない。Kubernetes、DB、IdP、1Password の管理権限を持つ者による侵害、端末 OS、通知サービスアカウントの侵害は隔離対象外である。
+
+## 準備・出発時刻の逆算
+
+段階3の設計では、準備時間、移動時間、場所 alias、登録経路、予定別上書きは個人情報として扱う。
+これらの値と Calendar のキャッシュは PostgreSQL に保存し、refresh token のような AEAD 暗号化は行わない。
+DB のアクセス境界と保持期間を適用し、設定値、場所、予定、query、token をログや CI artifact に出さない。
+
+設定・経路・予定別上書きの POST は既存 owner session と CSRF を要求する。
+HTTP body は form/CSRF middleware より外側で64 KiBに制限し、入力をHTTP境界で検証する。
+Calendar の場所文字列はデータとして表示し、URL取得、住所補完、地図 API、外部経路探索へ渡さない。
+出発地、到着、移動、本人の参加を場所文字列から推定しない。
+
+逆算は予定行ごとの確認時刻と取得世代を使う。明示取消と取得不明を混ぜず、
+古い予定を現在も有効と断定しない。設定履歴は対象ごとに直近10版を保持し、
+予定別上書きとその履歴は元の予定の削除に合わせて削除する。
+外部地図 API が必要になった場合は、送信する個人情報、費用、資格情報、失敗時の扱いを別途設計し、
+利用者の判断を得る。これらは段階3の設計上の制御であり、実装済みであることを示さない。
 
 ## 認証と権限
 
