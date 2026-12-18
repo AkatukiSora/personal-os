@@ -137,7 +137,9 @@ type googleOAuthStub struct {
 	refreshHook   func()
 }
 
-func (o *googleOAuthStub) AuthorizationURL(state, verifier string) string { return state + "/" + verifier }
+func (o *googleOAuthStub) AuthorizationURL(state, verifier string) string {
+	return state + "/" + verifier
+}
 func (o *googleOAuthStub) Exchange(context.Context, string, string) (OAuthTokens, error) {
 	o.exchangeCalls++
 	if o.exchangeHook != nil {

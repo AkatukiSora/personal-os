@@ -33,7 +33,7 @@ func NewOAuth(clientID, clientSecret, callbackURL string, client *http.Client) (
 	if err != nil || callback.Scheme != "https" || callback.Host != "personal-os.sora-lab.dev" ||
 		callback.Path != "/settings/sources/google/callback" || callback.RawQuery != "" || callback.Fragment != "" ||
 		callback.User != nil || callbackURL != redirectURL || clientID == "" || clientSecret == "" {
-		return nil, errors.New("Google Calendar OAuth configuration invalid")
+		return nil, errors.New("calendar OAuth configuration invalid")
 	}
 	if client == nil {
 		client = newHTTPClient()
@@ -67,11 +67,11 @@ func (o *OAuth) Exchange(ctx context.Context, code, verifier string) (applicatio
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, o.client)
 	token, err := o.config.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil {
-		return application.OAuthTokens{}, errors.New("Google Calendar code exchange failed")
+		return application.OAuthTokens{}, errors.New("calendar code exchange failed")
 	}
 	scopeValue, ok := token.Extra("scope").(string)
 	if !ok {
-		return application.OAuthTokens{}, errors.New("Google Calendar scope missing")
+		return application.OAuthTokens{}, errors.New("calendar scope missing")
 	}
 	return application.OAuthTokens{
 		AccessToken:  token.AccessToken,
@@ -83,27 +83,27 @@ func (o *OAuth) Exchange(ctx context.Context, code, verifier string) (applicatio
 func (o *OAuth) PrimaryCalendar(ctx context.Context, accessToken string) (calendarID string, retErr error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, calendarEndpoint, nil)
 	if err != nil {
-		return "", errors.New("Google Calendar account verification failed")
+		return "", errors.New("calendar account verification failed")
 	}
 	request.Header.Set("Authorization", "Bearer "+accessToken)
 	response, err := o.client.Do(request)
 	if err != nil {
-		return "", errors.New("Google Calendar account verification failed")
+		return "", errors.New("calendar account verification failed")
 	}
 	defer func() {
 		if err := response.Body.Close(); err != nil {
 			calendarID = ""
-			retErr = errors.New("Google Calendar account verification failed")
+			retErr = errors.New("calendar account verification failed")
 		}
 	}()
 	if response.StatusCode != http.StatusOK {
-		return "", errors.New("Google Calendar account verification failed")
+		return "", errors.New("calendar account verification failed")
 	}
 	var result struct {
 		ID string `json:"id"`
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 64*1024)).Decode(&result); err != nil || !validAccountID(result.ID) {
-		return "", errors.New("Google Calendar account verification failed")
+		return "", errors.New("calendar account verification failed")
 	}
 	return result.ID, nil
 }
@@ -113,7 +113,7 @@ func (o *OAuth) Refresh(ctx context.Context, refreshToken string) (application.O
 	tokenSource := o.config.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken})
 	token, err := tokenSource.Token()
 	if err != nil {
-		return application.OAuthTokens{}, errors.New("Google Calendar token refresh failed")
+		return application.OAuthTokens{}, errors.New("calendar token refresh failed")
 	}
 	return application.OAuthTokens{AccessToken: token.AccessToken, RefreshToken: token.RefreshToken}, nil
 }
@@ -148,12 +148,12 @@ type httpsOnlyTransport struct {
 
 func (t httpsOnlyTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	if request.URL == nil || request.URL.Scheme != "https" || t.base == nil {
-		return nil, errors.New("Google OAuth requires HTTPS")
+		return nil, errors.New("oauth requires HTTPS")
 	}
 	switch request.URL.Host {
 	case "accounts.google.com", "oauth2.googleapis.com", "www.googleapis.com":
 		return t.base.RoundTrip(request)
 	default:
-		return nil, errors.New("Google OAuth endpoint is not allowed")
+		return nil, errors.New("oauth endpoint is not allowed")
 	}
 }

@@ -46,9 +46,9 @@ type sourcePageData struct {
 }
 
 type deletePageData struct {
-	ID       string
-	Label    string
-	Revision int64
+	ID        string
+	Label     string
+	Revision  int64
 	CSRFField template.HTML
 }
 

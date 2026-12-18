@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-captureapplication "github.com/AkatukiSora/personal-os/internal/capture/application"
+	captureapplication "github.com/AkatukiSora/personal-os/internal/capture/application"
 	"github.com/AkatukiSora/personal-os/internal/capture/domain"
 	"github.com/AkatukiSora/personal-os/internal/config"
 	sourceapplication "github.com/AkatukiSora/personal-os/internal/source/application"
@@ -114,7 +114,7 @@ func NewHandler(ctx context.Context, cfg config.Runtime, repo captureapplication
 		}
 		connectionRepo, ok := repo.(sourceapplication.ConnectionRepository)
 		if !ok {
-			return nil, errors.New("Google Calendar repository unavailable")
+			return nil, errors.New("calendar repository unavailable")
 		}
 		sources, err = sourceapplication.NewConnections(connectionRepo, oauth, cfg.GoogleTokenKeyring)
 		if err != nil {
