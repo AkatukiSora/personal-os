@@ -92,7 +92,7 @@ func (r *Repository) CompleteConnection(ctx context.Context, id sourcedomain.ID,
 	if err != nil {
 		return sourcedomain.Source{}, persistenceError(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	source, err := scanSource(tx.QueryRow(ctx, `
 UPDATE public.external_sources
 SET account_key = $4, connection_state = 'connected', enabled = false,
@@ -173,7 +173,7 @@ func (r *Repository) SaveCalendar(ctx context.Context, calendar calendardomain.C
 	if err != nil {
 		return persistenceError(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	var connection string
 	var currentRevision, currentEpoch int64
 	if err := tx.QueryRow(ctx, `
@@ -227,7 +227,7 @@ func (r *Repository) SetCalendarSelected(ctx context.Context, id sourcedomain.ID
 	if err != nil {
 		return persistenceError(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	tag, err := tx.Exec(ctx, `
 UPDATE public.external_sources SET revision = revision + 1, updated_at = now()
 WHERE id = $1 AND revision = $2 AND connection_state = 'connected'`, uuid.UUID(id), expectedRevision)
@@ -307,7 +307,7 @@ func (r *Repository) SaveSettingsSnapshot(ctx context.Context, snapshot sourcedo
 	if err != nil {
 		return persistenceError(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	_, err = tx.Exec(ctx, `
 INSERT INTO public.source_settings_history
     (source_id, revision, label, enabled, target_calendar_ids, display_timezone, changed_at)

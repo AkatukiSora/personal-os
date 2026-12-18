@@ -21,7 +21,7 @@ func (r *Repository) BeginFetch(ctx context.Context, sourceID sourcedomain.ID, k
 	if err != nil {
 		return sourcedomain.FetchStatus{}, persistenceError(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	var connection string
 	var enabled bool
 	var currentRevision, currentEpoch int64
@@ -83,7 +83,7 @@ func (r *Repository) SaveFetchStatus(ctx context.Context, status sourcedomain.Fe
 	if err != nil {
 		return persistenceError(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	var connection string
 	var enabled bool
 	var currentRevision, currentEpoch int64
@@ -148,7 +148,7 @@ func (r *Repository) SaveOccurrence(ctx context.Context, occurrence calendardoma
 	if err != nil {
 		return persistenceError(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	var connection string
 	var enabled bool
 	var currentRevision, currentEpoch int64

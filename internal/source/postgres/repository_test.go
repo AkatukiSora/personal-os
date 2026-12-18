@@ -391,7 +391,7 @@ VALUES ($1, $2, 'reader', true)`, uuid.UUID(source.ID), calendarID); err != nil 
 	if err != nil {
 		t.Fatalf("begin source pause transaction: %v", err)
 	}
-	defer pauseTx.Rollback(ctx)
+	defer func() { _ = pauseTx.Rollback(ctx) }()
 	var lockedID uuid.UUID
 	if err := pauseTx.QueryRow(ctx, `SELECT id FROM public.external_sources WHERE id = $1 FOR UPDATE`, uuid.UUID(source.ID)).Scan(&lockedID); err != nil {
 		t.Fatalf("lock source for pause: %v", err)
