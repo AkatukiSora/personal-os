@@ -303,8 +303,8 @@ func TestPlanningSettingsRequiresOwnerAndCSRFWithoutGoogleCredentials(t *testing
 	}
 	body, page := h.settingsPage(t, "/settings/planning")
 	closeBody(t, page.Body)
-	if page.StatusCode != http.StatusOK || !strings.Contains(body, "表示 timezone") || !strings.Contains(body, "登録経路") {
-		t.Fatalf("settings page status=%d did not render personal settings and routes", page.StatusCode)
+	if page.StatusCode != http.StatusOK || !strings.Contains(body, "表示 timezone") || !strings.Contains(body, "登録経路") || !strings.Contains(body, "登録経路はありません。") {
+		t.Fatalf("settings page status=%d did not render personal settings and the successfully empty route state", page.StatusCode)
 	}
 	token := planningCSRFToken(t, body)
 	forged := h.post(t, "/settings/planning/preferences", url.Values{"revision": {"1"}, "preparation": {"30"}})
@@ -472,6 +472,68 @@ func TestPlanningRoutesPaginateAndSupportExplicitHTTPCRUD(t *testing.T) {
 	closeBody(t, failed.Body)
 	if failed.StatusCode != http.StatusServiceUnavailable || !strings.Contains(failedBody, "Keep &lt;this&gt;") {
 		t.Fatalf("route storage failure status=%d did not retain and escape input", failed.StatusCode)
+	}
+}
+
+// Contract: Issue #53 / planning-settings-read-failure.
+// Why: Unavailable reads must not look like empty or default personal settings.
+// Risk: The owner may assume a saved route or value was deleted and replace it.
+func TestPlanningSettingsReadFailureDoesNotInventEmptyState(t *testing.T) {
+	h := newPlanningSettingsHarness(t)
+	h.loginOwner(t)
+	h.repository.seedRoutes(t, 1)
+	control, response := h.settingsPage(t, "/settings/planning")
+	closeBody(t, response.Body)
+	if response.StatusCode != http.StatusOK || !strings.Contains(control, `class="planning-route"`) {
+		t.Fatal("control did not render the saved route")
+	}
+	token := planningCSRFToken(t, control)
+
+	h.repository.mu.Lock()
+	h.repository.readFailure = errors.New("synthetic unavailable read")
+	h.repository.writeFailure = errors.New("synthetic unavailable write")
+	h.repository.mu.Unlock()
+	h.calendar.mu.Lock()
+	h.calendar.failure = errors.New("synthetic unavailable calendar read")
+	h.calendar.mu.Unlock()
+
+	body, page := h.settingsPage(t, "/settings/planning")
+	closeBody(t, page.Body)
+	if page.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("read failure status=%d, want 503", page.StatusCode)
+	}
+	sections := strings.Split(body, "<section>")
+	if len(sections) != 4 {
+		t.Fatalf("settings page has %d sections, want 3", len(sections)-1)
+	}
+	for i, section := range sections[1:] {
+		if !strings.Contains(section, "読み込めませんでした") {
+			t.Errorf("section %d did not report an unavailable read", i+1)
+		}
+	}
+	if strings.Contains(body, `action="/settings/planning/preferences"`) ||
+		strings.Contains(body, `action="/settings/planning/timezone"`) ||
+		strings.Contains(body, "登録経路はありません。") ||
+		strings.Contains(body, `class="planning-route"`) {
+		t.Fatal("unavailable reads rendered defaults, an empty route state, or saved route rows")
+	}
+
+	failed := h.post(t, "/settings/planning/preferences", url.Values{
+		"revision": {"7"}, "preparation": {"57"}, "margin": {"15"}, "travel": {"45"},
+		"transport": {"transit"}, csrfFormField: {token},
+	})
+	failedBody := readResponse(t, failed)
+	closeBody(t, failed.Body)
+	if failed.StatusCode != http.StatusServiceUnavailable ||
+		!strings.Contains(failedBody, `action="/settings/planning/preferences"`) ||
+		!strings.Contains(failedBody, `name="preparation" value="57"`) ||
+		!strings.Contains(failedBody, `name="revision" value="7"`) {
+		t.Fatal("failed POST did not retain its input in the submitted preferences form")
+	}
+	if strings.Contains(failedBody, `action="/settings/planning/timezone"`) ||
+		strings.Contains(failedBody, `name="timezone" value="UTC"`) ||
+		strings.Contains(failedBody, "登録経路はありません。") {
+		t.Fatal("failed POST presented an unreadable separate section as a stored default or empty state")
 	}
 }
 

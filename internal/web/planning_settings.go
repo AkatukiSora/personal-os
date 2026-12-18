@@ -16,17 +16,22 @@ import (
 )
 
 type planningSettingsPageData struct {
-	Preferences       planningPreferenceRow
-	Timezone          string
-	TimezoneRevision  int64
-	Routes            []planningRouteRow
-	Next              string
-	CreateOrigin      string
-	CreateDestination string
-	CreateTransport   string
-	CreateTravel      string
-	Message           string
-	CSRFField         template.HTML
+	Preferences         planningPreferenceRow
+	PreferencesReadable bool
+	Timezone            string
+	TimezoneRevision    int64
+	TimezoneReadable    bool
+	Routes              []planningRouteRow
+	RoutesReadable      bool
+	SubmittedForm       string
+	SubmittedRoute      *planningRouteRow
+	Next                string
+	CreateOrigin        string
+	CreateDestination   string
+	CreateTransport     string
+	CreateTravel        string
+	Message             string
+	CSRFField           template.HTML
 }
 
 type planningPreferenceRow struct {
@@ -48,17 +53,21 @@ var planningSettingsTemplate = template.Must(template.New("planning-settings").P
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>本人設定・登録経路</title></head><body><main>
 <h1>本人設定・登録経路</h1>{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
 <section><h2>予定から逆算する時間</h2>
+{{if not .PreferencesReadable}}<p role="alert">本人設定を読み込めませんでした。</p>{{end}}
+{{if or .PreferencesReadable (eq .SubmittedForm "preferences")}}{{if not .PreferencesReadable}}<p>以下は今回の入力です。保存済みの値は確認できません。</p>{{end}}
 <form action="/settings/planning/preferences" method="post">{{.CSRFField}}<input type="hidden" name="revision" value="{{.Preferences.Revision}}">
 <label>準備時間（分）<input name="preparation" value="{{.Preferences.Preparation}}" inputmode="numeric"></label>
 <label>余裕時間（分）<input name="margin" value="{{.Preferences.Margin}}" inputmode="numeric"></label>
 <label>移動時間（分）<input name="travel" value="{{.Preferences.Travel}}" inputmode="numeric"></label>
 <label>移動手段<select name="transport"><option value="">未設定</option><option value="walk" {{if eq .Preferences.Transport "walk"}}selected{{end}}>walk</option><option value="bicycle" {{if eq .Preferences.Transport "bicycle"}}selected{{end}}>bicycle</option><option value="transit" {{if eq .Preferences.Transport "transit"}}selected{{end}}>transit</option><option value="car" {{if eq .Preferences.Transport "car"}}selected{{end}}>car</option><option value="other" {{if eq .Preferences.Transport "other"}}selected{{end}}>other</option></select></label>
-<button type="submit">時間設定を保存</button></form></section>
+<button type="submit">時間設定を保存</button></form>{{end}}</section>
 <section><h2>表示 timezone</h2><p>Google Calendar 未接続でも設定できます。</p>
+{{if not .TimezoneReadable}}<p role="alert">表示 timezone を読み込めませんでした。</p>{{end}}
+{{if or .TimezoneReadable (eq .SubmittedForm "timezone")}}{{if not .TimezoneReadable}}<p>以下は今回の入力です。保存済みの値は確認できません。</p>{{end}}
 <form action="/settings/planning/timezone" method="post">{{.CSRFField}}<input type="hidden" name="revision" value="{{.TimezoneRevision}}">
-<label>IANA timezone<input name="timezone" value="{{.Timezone}}" required></label><button type="submit">timezone を保存</button></form></section>
+<label>IANA timezone<input name="timezone" value="{{.Timezone}}" required></label><button type="submit">timezone を保存</button></form>{{end}}</section>
 <section><h2>登録経路</h2>
-{{if .Routes}}<ul>{{range .Routes}}<li class="planning-route"><h3>{{.Origin}} → {{.Destination}}</h3>
+{{if .RoutesReadable}}{{if .Routes}}<ul>{{range .Routes}}<li class="planning-route"><h3>{{.Origin}} → {{.Destination}}</h3>
 <form action="/settings/planning/routes/{{.ID}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}">
 <label>出発地 alias<input name="origin" value="{{.Origin}}" required></label><label>目的地 alias<input name="destination" value="{{.Destination}}" required></label>
 <label>移動手段<select name="transport"><option value="walk" {{if eq .Transport "walk"}}selected{{end}}>walk</option><option value="bicycle" {{if eq .Transport "bicycle"}}selected{{end}}>bicycle</option><option value="transit" {{if eq .Transport "transit"}}selected{{end}}>transit</option><option value="car" {{if eq .Transport "car"}}selected{{end}}>car</option><option value="other" {{if eq .Transport "other"}}selected{{end}}>other</option></select></label>
@@ -66,10 +75,17 @@ var planningSettingsTemplate = template.Must(template.New("planning-settings").P
 <form action="/settings/planning/routes/{{.ID}}/delete" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><label><input type="checkbox" name="confirm" value="yes" required>この経路を削除する</label><button type="submit">削除</button></form>
 </li>{{end}}</ul>{{else}}<p>登録経路はありません。</p>{{end}}
 {{if .Next}}<p><a href="/settings/planning?after={{.Next}}">次の20件</a></p>{{end}}
+{{else}}<p role="alert">登録経路を読み込めませんでした。</p>{{end}}
+{{if or .RoutesReadable (eq .SubmittedForm "route-create")}}{{if not .RoutesReadable}}<p>以下は今回の入力です。保存済みの経路は確認できません。</p>{{end}}
 <h3>経路を追加</h3><form action="/settings/planning/routes" method="post">{{.CSRFField}}
 <label>出発地 alias<input name="origin" value="{{.CreateOrigin}}" required></label><label>目的地 alias<input name="destination" value="{{.CreateDestination}}" required></label>
 <label>移動手段<select name="transport"><option value="walk" {{if eq .CreateTransport "walk"}}selected{{end}}>walk</option><option value="bicycle" {{if eq .CreateTransport "bicycle"}}selected{{end}}>bicycle</option><option value="transit" {{if eq .CreateTransport "transit"}}selected{{end}}>transit</option><option value="car" {{if eq .CreateTransport "car"}}selected{{end}}>car</option><option value="other" {{if eq .CreateTransport "other"}}selected{{end}}>other</option></select></label>
-<label>移動時間（分）<input name="travel" inputmode="numeric" value="{{.CreateTravel}}" required></label><button type="submit">経路を追加</button></form></section>
+<label>移動時間（分）<input name="travel" inputmode="numeric" value="{{.CreateTravel}}" required></label><button type="submit">経路を追加</button></form>{{end}}
+{{if .SubmittedRoute}}<h3>今回送信した経路の入力（保存状態は確認できません）</h3>
+<form action="/settings/planning/routes/{{.SubmittedRoute.ID}}" method="post">{{.CSRFField}}<input type="hidden" name="revision" value="{{.SubmittedRoute.Revision}}">
+<label>出発地 alias<input name="origin" value="{{.SubmittedRoute.Origin}}" required></label><label>目的地 alias<input name="destination" value="{{.SubmittedRoute.Destination}}" required></label>
+<label>移動手段<select name="transport"><option value="walk" {{if eq .SubmittedRoute.Transport "walk"}}selected{{end}}>walk</option><option value="bicycle" {{if eq .SubmittedRoute.Transport "bicycle"}}selected{{end}}>bicycle</option><option value="transit" {{if eq .SubmittedRoute.Transport "transit"}}selected{{end}}>transit</option><option value="car" {{if eq .SubmittedRoute.Transport "car"}}selected{{end}}>car</option><option value="other" {{if eq .SubmittedRoute.Transport "other"}}selected{{end}}>other</option></select></label>
+<label>移動時間（分）<input name="travel" inputmode="numeric" value="{{.SubmittedRoute.Travel}}" required></label><button type="submit">更新</button></form>{{end}}</section>
 <p><a href="/captures">思考の退避へ戻る</a></p>
 </main></body></html>`))
 
@@ -112,8 +128,7 @@ func planningRouteCursor(w http.ResponseWriter, r *http.Request) (*uuid.UUID, bo
 
 func (s *server) renderPlanningSettings(w http.ResponseWriter, r *http.Request, status int, message string, after *uuid.UUID, posted url.Values, formKind, targetID string) {
 	data := planningSettingsPageData{
-		Preferences: planningPreferenceRow{Revision: 1}, Timezone: "UTC", TimezoneRevision: 1,
-		CreateTransport: string(planningdomain.TransportWalk), Message: message, CSRFField: csrf.TemplateField(r),
+		Message: message, CSRFField: csrf.TemplateField(r), SubmittedForm: formKind,
 	}
 	if s.planning == nil || s.calendarScreens == nil {
 		http.Error(w, "planning settings unavailable", http.StatusServiceUnavailable)
@@ -121,8 +136,9 @@ func (s *server) renderPlanningSettings(w http.ResponseWriter, r *http.Request, 
 	}
 	preferences, err := s.planning.GetPreferences(r.Context())
 	if err != nil {
-		status, data.Message = http.StatusServiceUnavailable, "設定を読み込めませんでした。入力内容は保持されています。"
+		status = http.StatusServiceUnavailable
 	} else {
+		data.PreferencesReadable = true
 		data.Preferences = planningPreferenceRow{
 			Revision: preferences.Revision, Preparation: optionalMinutesText(preferences.PreparationMinutes),
 			Margin: optionalMinutesText(preferences.MarginMinutes), Travel: optionalMinutesText(preferences.TravelMinutes),
@@ -133,14 +149,17 @@ func (s *server) renderPlanningSettings(w http.ResponseWriter, r *http.Request, 
 	}
 	calendarPreferences, err := s.calendarScreens.Preferences(r.Context())
 	if err != nil {
-		status, data.Message = http.StatusServiceUnavailable, "設定を読み込めませんでした。入力内容は保持されています。"
+		status = http.StatusServiceUnavailable
 	} else {
+		data.TimezoneReadable = true
 		data.Timezone, data.TimezoneRevision = calendarPreferences.DisplayTimezone, calendarPreferences.Revision
 	}
 	routes, hasMore, err := s.planning.ListRoutes(r.Context(), after, 20)
 	if err != nil {
-		status, data.Message = http.StatusServiceUnavailable, "設定を読み込めませんでした。入力内容は保持されています。"
+		status = http.StatusServiceUnavailable
 	} else {
+		data.RoutesReadable = true
+		data.CreateTransport = string(planningdomain.TransportWalk)
 		data.Routes = make([]planningRouteRow, 0, len(routes))
 		for _, route := range routes {
 			data.Routes = append(data.Routes, planningRouteRow{
@@ -190,11 +209,11 @@ func (s *server) renderPlanningSettings(w http.ResponseWriter, r *http.Request, 
 				}
 			}
 			if !matched {
-				data.Routes = append(data.Routes, planningRouteRow{
+				data.SubmittedRoute = &planningRouteRow{
 					ID: targetID, Revision: revision, Origin: firstFormValue(posted, "origin"),
 					Destination: firstFormValue(posted, "destination"), Transport: firstFormValue(posted, "transport"),
 					Travel: firstFormValue(posted, "travel"),
-				})
+				}
 			}
 		}
 	}
