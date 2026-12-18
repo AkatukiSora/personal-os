@@ -107,13 +107,19 @@ func (s *server) sourceList(w http.ResponseWriter, r *http.Request) {
 	for _, source := range sources {
 		id := uuid.UUID(source.ID).String()
 		rows = append(rows, sourceRow{
-			ID: id, Label: source.Label, Connection: sourceConnectionLabel(source.Connection), Enabled: source.Enabled,
-			Revision: source.Revision, ConnectLabel: sourceConnectLabel(source),
+			ID:             id,
+			Label:          source.Label,
+			Connection:     sourceConnectionLabel(source.Connection),
+			Enabled:        source.Enabled,
+			Revision:       source.Revision,
+			ConnectLabel:   sourceConnectLabel(source),
 			ShowConnect:    source.Connection != sourcedomain.ConnectionConnected || !source.Enabled,
 			ShowPause:      source.Enabled && (source.Connection == sourcedomain.ConnectionConnected || source.Connection == sourcedomain.ConnectionReauth),
 			ShowDisconnect: source.Connection != sourcedomain.ConnectionDisconnected,
-			ConnectPath:    "/settings/sources/" + id + "/connect", PausePath:      "/settings/sources/" + id + "/pause",
-			DisconnectPath: "/settings/sources/" + id + "/disconnect", DeletePath:     "/settings/sources/" + id + "/delete",
+			ConnectPath:    "/settings/sources/" + id + "/connect",
+			PausePath:      "/settings/sources/" + id + "/pause",
+			DisconnectPath: "/settings/sources/" + id + "/disconnect",
+			DeletePath:     "/settings/sources/" + id + "/delete",
 		})
 	}
 	data := sourcePageData{Sources: rows, CSRFField: csrf.TemplateField(r), Message: s.sessions.PopString(r.Context(), googleMessageKey)}
