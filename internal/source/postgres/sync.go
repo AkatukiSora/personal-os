@@ -115,7 +115,7 @@ FROM public.source_calendars WHERE source_id = $1 AND calendar_id = $2`, uuid.UU
 	tag, err := tx.Exec(ctx, `
 UPDATE public.source_status AS status
 SET started_at = $5, completed_at = $6,
-    last_success_at = CASE WHEN $7 = 'success' THEN COALESCE($8, $6) ELSE status.last_success_at END,
+    last_success_at = CASE WHEN $7 = 'success' THEN COALESCE($8::timestamptz, $6::timestamptz) ELSE status.last_success_at END,
     outcome = $7, error_code = $9, candidates_truncated = $10,
     recheck_truncated = $11, recheck_cursor = $12
 WHERE status.source_id = $1 AND status.kind = $2 AND status.calendar_id = $3 AND status.generation = $4
