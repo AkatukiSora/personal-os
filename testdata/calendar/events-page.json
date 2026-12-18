@@ -1,0 +1,48 @@
+{
+  "nextPageToken": "synthetic-events-page-token",
+  "timeZone": "America/Los_Angeles",
+  "items": [
+    {
+      "id": "series_first_occurrence",
+      "summary": "Synthetic recurring event",
+      "status": "confirmed",
+      "start": {"dateTime": "2027-01-04T09:00:00-08:00"},
+      "end": {"dateTime": "2027-01-04T10:00:00-08:00"},
+      "recurringEventId": "series_root",
+      "originalStartTime": {"dateTime": "2027-01-04T09:00:00-08:00"},
+      "updated": "2026-12-18T10:00:00Z",
+      "attendees": [{"self": true, "responseStatus": "accepted"}]
+    },
+    {
+      "id": "series_moved_exception",
+      "summary": "Synthetic moved exception",
+      "status": "tentative",
+      "start": {"dateTime": "2027-01-05T11:00:00-08:00"},
+      "end": {"dateTime": "2027-01-05T12:00:00-08:00"},
+      "recurringEventId": "series_root",
+      "originalStartTime": {"dateTime": "2027-01-05T09:00:00-08:00"},
+      "updated": "2026-12-18T10:01:00Z",
+      "attendees": [{"self": true, "responseStatus": "needsAction"}]
+    },
+    {
+      "id": "cancelled_sparse",
+      "status": "cancelled"
+    },
+    {
+      "id": "declined_event",
+      "summary": "Synthetic declined event",
+      "status": "confirmed",
+      "start": {"dateTime": "2027-01-06T09:00:00-08:00"},
+      "end": {"dateTime": "2027-01-06T10:00:00-08:00"},
+      "updated": "2026-12-18T10:02:00Z",
+      "attendees": [{"self": true, "responseStatus": "declined"}]
+    },
+    {
+      "id": "unknown_provider_status",
+      "summary": "Must not become confirmed",
+      "status": "provider_added_state",
+      "start": {"dateTime": "2027-01-07T09:00:00-08:00"},
+      "end": {"dateTime": "2027-01-07T10:00:00-08:00"}
+    }
+  ]
+}

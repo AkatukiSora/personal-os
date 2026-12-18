@@ -76,6 +76,7 @@ func (o *OAuth) Exchange(ctx context.Context, code, verifier string) (applicatio
 	return application.OAuthTokens{
 		AccessToken:  token.AccessToken,
 		RefreshToken: token.RefreshToken,
+		ExpiresAt:    token.Expiry,
 		Scopes:       strings.Fields(scopeValue),
 	}, nil
 }
@@ -119,7 +120,7 @@ func (o *OAuth) Refresh(ctx context.Context, refreshToken string) (application.O
 		}
 		return application.OAuthTokens{}, errors.New("calendar token refresh failed")
 	}
-	return application.OAuthTokens{AccessToken: token.AccessToken, RefreshToken: token.RefreshToken}, nil
+	return application.OAuthTokens{AccessToken: token.AccessToken, RefreshToken: token.RefreshToken, ExpiresAt: token.Expiry}, nil
 }
 
 func validAccountID(value string) bool {

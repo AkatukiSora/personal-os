@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/AkatukiSora/personal-os/internal/capture/postgres"
 	"github.com/AkatukiSora/personal-os/internal/config"
 	"github.com/AkatukiSora/personal-os/internal/source/application"
+	"github.com/AkatukiSora/personal-os/internal/source/googlecalendar"
 	sourcepostgres "github.com/AkatukiSora/personal-os/internal/source/postgres"
 	"github.com/AkatukiSora/personal-os/internal/version"
 	"github.com/AkatukiSora/personal-os/internal/web"
@@ -54,22 +57,40 @@ func serve() error {
 	if err != nil {
 		return errors.New("configuration invalid")
 	}
-	ctx := context.Background()
+	signalCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	ctx, cancel := context.WithCancel(signalCtx)
+	defer cancel()
+
 	repository, err := postgres.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return errors.New("database unavailable")
 	}
 	defer repository.Close()
-	var connectionRepository application.ConnectionRepository
+
+	var sourceRepository *sourcepostgres.Repository
+	var sourceConnections *application.Connections
+	var fetcher *application.Fetcher
 	if cfg.GoogleCalendarEnabled {
-		sourceRepository, err := sourcepostgres.Open(ctx, cfg.DatabaseURL)
+		sourceRepository, err = sourcepostgres.Open(ctx, cfg.DatabaseURL)
 		if err != nil {
 			return errors.New("calendar source database unavailable")
 		}
 		defer sourceRepository.Close()
-		connectionRepository = sourceRepository
+		oauth, err := googlecalendar.NewOAuth(cfg.GoogleOAuthClientID, cfg.GoogleOAuthClientSecret, cfg.GoogleRedirectURL, nil)
+		if err != nil {
+			return errors.New("calendar OAuth unavailable")
+		}
+		sourceConnections, err = application.NewConnections(sourceRepository, oauth, cfg.GoogleTokenKeyring)
+		if err != nil {
+			return errors.New("calendar connection service unavailable")
+		}
+		fetcher, err = application.NewFetcher(sourceRepository, sourceConnections, googlecalendar.NewCalendarClient(nil))
+		if err != nil {
+			return errors.New("calendar fetch service unavailable")
+		}
 	}
-	handler, err := web.NewHandler(ctx, cfg, repository, connectionRepository, nil)
+	handler, err := web.NewHandlerWithConnections(ctx, cfg, repository, sourceConnections, nil)
 	if err != nil {
 		return errors.New("OIDC provider unavailable")
 	}
@@ -78,8 +99,36 @@ func serve() error {
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return errors.New("HTTP server failed")
+
+	var fetchDone chan struct{}
+	if fetcher != nil {
+		fetchDone = make(chan struct{})
+		go func() {
+			defer close(fetchDone)
+			if err := fetcher.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				fmt.Fprintln(os.Stderr, "calendar fetch stopped")
+			}
+		}()
+		defer func() {
+			cancel()
+			<-fetchDone
+		}()
 	}
-	return nil
+
+	serveErrors := make(chan error, 1)
+	go func() { serveErrors <- server.ListenAndServe() }()
+	select {
+	case err := <-serveErrors:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return errors.New("HTTP server failed")
+		}
+		return nil
+	case <-ctx.Done():
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer shutdownCancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			return errors.New("HTTP server shutdown failed")
+		}
+		return nil
+	}
 }

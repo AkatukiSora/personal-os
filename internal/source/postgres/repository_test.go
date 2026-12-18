@@ -216,6 +216,36 @@ func TestRepositoryGuardsFetchGenerationsAndRetainsOnlyRecentOccurrencesAndSetti
 		t.Fatal("catalog metadata refresh cleared the user's calendar selection")
 	}
 
+	sweepStarted := now.Add(-time.Second)
+	pageToken := "synthetic-next-catalog-page"
+	if err := repository.SaveCatalogProgress(ctx, source.ID, source.Revision, source.AuthEpoch, selectedCatalog.Generation, &pageToken, &sweepStarted, nil); err != nil {
+		t.Fatalf("save catalog continuation: %v", err)
+	}
+	source, err = repository.GetSource(ctx, source.ID)
+	if err != nil || source.CatalogPageToken == nil || *source.CatalogPageToken != pageToken || source.CatalogSweepStartedAt == nil || !source.CatalogSweepStartedAt.Equal(sweepStarted) {
+		t.Fatal("catalog continuation token and sweep start were not persisted")
+	}
+	sweepEnded := now.Add(3 * time.Second)
+	if err := repository.SaveCatalogProgress(ctx, source.ID, source.Revision, source.AuthEpoch, selectedCatalog.Generation, nil, &sweepStarted, &sweepEnded); err != nil {
+		t.Fatalf("complete catalog sweep: %v", err)
+	}
+	source, err = repository.GetSource(ctx, source.ID)
+	if err != nil || source.CatalogPageToken != nil || source.CatalogSweepStartedAt == nil || source.CatalogSweepEndedAt == nil || !source.CatalogSweepEndedAt.Equal(sweepEnded) {
+		t.Fatal("completed catalog sweep was not persisted")
+	}
+	calendars, _, err := repository.ListCalendars(ctx, uuid.UUID(source.ID), nil, 20, false)
+	if err != nil || len(calendars) != 1 || calendars[0].LastFullSweepAt == nil || !calendars[0].LastFullSweepAt.Equal(sweepEnded) {
+		t.Fatal("complete catalog sweep did not update the observed calendar's completeness time")
+	}
+	calendarCursor := calendarID
+	if err := repository.SetCalendarCursor(ctx, source.ID, source.Revision, source.AuthEpoch, &calendarCursor); err != nil {
+		t.Fatalf("persist calendar fairness cursor: %v", err)
+	}
+	source, err = repository.GetSource(ctx, source.ID)
+	if err != nil || source.CalendarCursor == nil || *source.CalendarCursor != calendarCursor {
+		t.Fatal("calendar fairness cursor was not persisted")
+	}
+
 	first, err := repository.BeginFetch(ctx, source.ID, sourcedomain.FetchEvents, calendarID, source.Revision, source.AuthEpoch, now)
 	if err != nil {
 		t.Fatalf("begin first event fetch: %v", err)
@@ -243,6 +273,14 @@ func TestRepositoryGuardsFetchGenerationsAndRetainsOnlyRecentOccurrencesAndSetti
 	}
 	if err := repository.SaveOccurrence(ctx, confirmed, source.Revision, source.AuthEpoch, current.Generation); err != nil {
 		t.Fatalf("save confirmed occurrence: %v", err)
+	}
+	ids, more, err := repository.ListOccurrenceIDs(ctx, uuid.UUID(source.ID), calendarID, nil, 1, now)
+	if err != nil || more || len(ids) != 1 || ids[0] != occurrenceID {
+		t.Fatal("identifier recheck did not include the saved non-cancelled occurrence")
+	}
+	ids, more, err = repository.ListOccurrenceIDs(ctx, uuid.UUID(source.ID), calendarID, &occurrenceID, 1, now)
+	if err != nil || more || len(ids) != 1 || ids[0] != occurrenceID {
+		t.Fatal("identifier recheck cursor did not wrap to the beginning")
 	}
 	timeoutCode := calendardomain.ErrorTimeout
 	unknown := calendardomain.Occurrence{

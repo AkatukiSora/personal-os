@@ -31,6 +31,7 @@ type GoogleOAuth interface {
 type OAuthTokens struct {
 	AccessToken  string
 	RefreshToken string
+	ExpiresAt    time.Time
 	Scopes       []string
 }
 
@@ -48,18 +49,40 @@ type ConnectionRepository interface {
 }
 
 type Connections struct {
-	repository ConnectionRepository
-	oauth      GoogleOAuth
-	keyring    *domain.Keyring
-	locksMu    sync.Mutex
-	locks      map[domain.ID]*sync.Mutex
+	repository         ConnectionRepository
+	oauth              GoogleOAuth
+	keyring            *domain.Keyring
+	locksMu            sync.Mutex
+	locks              map[domain.ID]*sync.Mutex
+	tokensMu           sync.Mutex
+	accessTokens       map[domain.ID]cachedAccessToken
+	unauthorizedTokens map[unauthorizedTokenKey]unauthorizedAccessToken
+}
+
+type cachedAccessToken struct {
+	value     string
+	expiresAt time.Time
+	authEpoch int64
+}
+
+type unauthorizedTokenKey struct {
+	sourceID domain.ID
+	kind     domain.FetchKind
+}
+
+type unauthorizedAccessToken struct {
+	failed    string
+	refreshed string
 }
 
 func NewConnections(repository ConnectionRepository, oauth GoogleOAuth, keyring *domain.Keyring) (*Connections, error) {
 	if repository == nil || oauth == nil || keyring == nil {
 		return nil, errors.New("calendar connection dependencies unavailable")
 	}
-	return &Connections{repository: repository, oauth: oauth, keyring: keyring, locks: make(map[domain.ID]*sync.Mutex)}, nil
+	return &Connections{
+		repository: repository, oauth: oauth, keyring: keyring, locks: make(map[domain.ID]*sync.Mutex),
+		accessTokens: make(map[domain.ID]cachedAccessToken), unauthorizedTokens: make(map[unauthorizedTokenKey]unauthorizedAccessToken),
+	}, nil
 }
 
 func (c *Connections) List(ctx context.Context, after *domain.ID) ([]domain.Source, bool, error) {
@@ -162,7 +185,11 @@ func (c *Connections) Complete(ctx context.Context, id domain.ID, expectedRevisi
 	if err != nil {
 		return domain.Source{}, ErrCredentialStorage
 	}
-	return c.repository.CompleteConnection(ctx, id, expectedRevision, expectedAuthEpoch, accountKey, credential)
+	saved, err := c.repository.CompleteConnection(ctx, id, expectedRevision, expectedAuthEpoch, accountKey, credential)
+	if err == nil {
+		c.clearAccessToken(id)
+	}
+	return saved, err
 }
 
 func (c *Connections) Pause(ctx context.Context, id domain.ID, expectedRevision int64) (domain.Source, error) {
@@ -170,14 +197,30 @@ func (c *Connections) Pause(ctx context.Context, id domain.ID, expectedRevision 
 }
 
 func (c *Connections) Disconnect(ctx context.Context, id domain.ID, expectedRevision int64) (domain.Source, error) {
-	return c.repository.DisconnectSource(ctx, id, expectedRevision)
+	source, err := c.repository.DisconnectSource(ctx, id, expectedRevision)
+	if err == nil {
+		c.clearAccessToken(id)
+	}
+	return source, err
 }
 
 func (c *Connections) Delete(ctx context.Context, id domain.ID, expectedRevision int64) error {
-	return c.repository.DeleteSourceAtRevision(ctx, id, expectedRevision)
+	if err := c.repository.DeleteSourceAtRevision(ctx, id, expectedRevision); err != nil {
+		return err
+	}
+	c.clearAccessToken(id)
+	return nil
 }
 
 func (c *Connections) RefreshAccessToken(ctx context.Context, id domain.ID) (string, error) {
+	return c.refreshAccessToken(ctx, id, false)
+}
+
+func (c *Connections) RefreshAccessTokenForCatalog(ctx context.Context, id domain.ID) (string, error) {
+	return c.refreshAccessToken(ctx, id, true)
+}
+
+func (c *Connections) refreshAccessToken(ctx context.Context, id domain.ID, allowPaused bool) (string, error) {
 	lock := c.refreshLock(id)
 	lock.Lock()
 	defer lock.Unlock()
@@ -186,8 +229,11 @@ func (c *Connections) RefreshAccessToken(ctx context.Context, id domain.ID) (str
 	if err != nil {
 		return "", err
 	}
-	if source.Connection != domain.ConnectionConnected || !source.Enabled {
+	if source.Connection != domain.ConnectionConnected || !allowPaused && !source.Enabled {
 		return "", domain.ErrConflict
+	}
+	if cached, ok := c.cachedAccessToken(id); ok && cached.authEpoch == source.AuthEpoch && cached.expiresAt.After(time.Now().Add(20*time.Second)) {
+		return cached.value, nil
 	}
 	credential, err := c.repository.GetCredential(ctx, id)
 	if err != nil {
@@ -207,6 +253,7 @@ func (c *Connections) RefreshAccessToken(ctx context.Context, id domain.ID) (str
 		if err := c.repository.MarkReauthRequired(ctx, id, source.AuthEpoch); err != nil {
 			return "", err
 		}
+		c.clearAccessToken(id)
 		return "", ErrReauthorizationRequired
 	}
 	if err != nil || tokens.AccessToken == "" {
@@ -230,11 +277,88 @@ func (c *Connections) RefreshAccessToken(ctx context.Context, id domain.ID) (str
 	if err != nil {
 		return "", err
 	}
-	if current.Revision != source.Revision || current.AuthEpoch != source.AuthEpoch ||
-		current.Connection != domain.ConnectionConnected || !current.Enabled {
+	if current.Revision != source.Revision || current.AuthEpoch != source.AuthEpoch || current.Connection != domain.ConnectionConnected ||
+		!allowPaused && !current.Enabled {
 		return "", domain.ErrConflict
 	}
+	c.tokensMu.Lock()
+	for key, state := range c.unauthorizedTokens {
+		if key.sourceID == id && state.failed != "" {
+			state.failed, state.refreshed = "", tokens.AccessToken
+			c.unauthorizedTokens[key] = state
+		}
+	}
+	if tokens.ExpiresAt.After(time.Now().Add(20 * time.Second)) {
+		c.accessTokens[id] = cachedAccessToken{value: tokens.AccessToken, expiresAt: tokens.ExpiresAt, authEpoch: source.AuthEpoch}
+	}
+	c.tokensMu.Unlock()
 	return tokens.AccessToken, nil
+}
+
+func (c *Connections) InvalidateAccessToken(ctx context.Context, id domain.ID, kind domain.FetchKind, accessToken string) error {
+	lock := c.refreshLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	source, err := c.repository.GetSource(ctx, id)
+	if err != nil {
+		return err
+	}
+	if source.Connection != domain.ConnectionConnected {
+		return domain.ErrConflict
+	}
+	key := unauthorizedTokenKey{sourceID: id, kind: kind}
+	c.tokensMu.Lock()
+	state := c.unauthorizedTokens[key]
+	if state.refreshed == accessToken {
+		c.tokensMu.Unlock()
+		if err := c.repository.MarkReauthRequired(ctx, id, source.AuthEpoch); err != nil {
+			return err
+		}
+		c.clearAccessToken(id)
+		return ErrReauthorizationRequired
+	}
+	cached, ok := c.accessTokens[id]
+	if state.failed == accessToken || ok && cached.value != accessToken {
+		c.tokensMu.Unlock()
+		return nil
+	}
+	state.failed, state.refreshed = accessToken, ""
+	c.unauthorizedTokens[key] = state
+	if ok && cached.value == accessToken {
+		delete(c.accessTokens, id)
+	}
+	c.tokensMu.Unlock()
+	return nil
+}
+
+func (c *Connections) AccessTokenSucceeded(id domain.ID, kind domain.FetchKind, accessToken string) {
+	lock := c.refreshLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	key := unauthorizedTokenKey{sourceID: id, kind: kind}
+	c.tokensMu.Lock()
+	if state, ok := c.unauthorizedTokens[key]; ok && state.refreshed == accessToken {
+		delete(c.unauthorizedTokens, key)
+	}
+	c.tokensMu.Unlock()
+}
+
+func (c *Connections) cachedAccessToken(id domain.ID) (cachedAccessToken, bool) {
+	c.tokensMu.Lock()
+	defer c.tokensMu.Unlock()
+	token, ok := c.accessTokens[id]
+	return token, ok
+}
+
+func (c *Connections) clearAccessToken(id domain.ID) {
+	c.tokensMu.Lock()
+	delete(c.accessTokens, id)
+	for key := range c.unauthorizedTokens {
+		if key.sourceID == id {
+			delete(c.unauthorizedTokens, key)
+		}
+	}
+	c.tokensMu.Unlock()
 }
 
 func (c *Connections) refreshLock(id domain.ID) *sync.Mutex {
