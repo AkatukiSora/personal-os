@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"log"
 	"time"
 
 	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
@@ -39,8 +40,8 @@ type FetchRepository interface {
 type AccessTokenProvider interface {
 	RefreshAccessToken(context.Context, sourcedomain.ID) (string, error)
 	RefreshAccessTokenForCatalog(context.Context, sourcedomain.ID) (string, error)
-	InvalidateAccessToken(context.Context, sourcedomain.ID, string) error
-	AccessTokenSucceeded(sourcedomain.ID, string)
+	InvalidateAccessToken(context.Context, sourcedomain.ID, sourcedomain.FetchKind, string) error
+	AccessTokenSucceeded(sourcedomain.ID, sourcedomain.FetchKind, string)
 }
 
 type Fetcher struct {
@@ -61,27 +62,55 @@ func (f *Fetcher) Run(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("calendar fetch context unavailable")
 	}
-	if _, err := f.repository.CleanupExpiredOccurrences(ctx, f.now().UTC()); err != nil {
-		return err
-	}
-	if err := f.Cycle(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		return err
-	}
 	ticker := time.NewTicker(fetchInterval)
 	defer ticker.Stop()
 	cleanupTicker := time.NewTicker(24 * time.Hour)
 	defer cleanupTicker.Stop()
+	return f.run(ctx, ticker.C, cleanupTicker.C)
+}
+
+func (f *Fetcher) run(ctx context.Context, ticks, cleanupTicks <-chan time.Time) error {
+	if ctx.Err() != nil {
+		return nil
+	}
+	cleanupPending := false
+	if _, err := f.repository.CleanupExpiredOccurrences(ctx, f.now().UTC()); err != nil {
+		if !errors.Is(err, context.Canceled) && ctx.Err() == nil {
+			log.Print("calendar fetch cleanup failed")
+		}
+		cleanupPending = true
+	}
+	if err := f.Cycle(ctx); err != nil && !errors.Is(err, context.Canceled) && ctx.Err() == nil {
+		log.Print("calendar fetch cycle failed")
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-ticker.C:
-			if err := f.Cycle(ctx); err != nil && !errors.Is(err, context.Canceled) {
-				return err
+		case <-ticks:
+			if ctx.Err() != nil {
+				return nil
 			}
-		case <-cleanupTicker.C:
-			if _, err := f.repository.CleanupExpiredOccurrences(ctx, f.now().UTC()); err != nil {
-				return err
+			if cleanupPending {
+				if _, err := f.repository.CleanupExpiredOccurrences(ctx, f.now().UTC()); err != nil {
+					if !errors.Is(err, context.Canceled) && ctx.Err() == nil {
+						log.Print("calendar fetch cleanup failed")
+					}
+				} else {
+					cleanupPending = false
+				}
+			}
+			if err := f.Cycle(ctx); err != nil && !errors.Is(err, context.Canceled) && ctx.Err() == nil {
+				log.Print("calendar fetch cycle failed")
+			}
+		case <-cleanupTicks:
+			if ctx.Err() != nil {
+				return nil
+			}
+			_, err := f.repository.CleanupExpiredOccurrences(ctx, f.now().UTC())
+			cleanupPending = err != nil
+			if err != nil && !errors.Is(err, context.Canceled) && ctx.Err() == nil {
+				log.Print("calendar fetch cleanup failed")
 			}
 		}
 	}
@@ -95,10 +124,10 @@ func (f *Fetcher) Cycle(ctx context.Context) error {
 		return err
 	}
 	var after *sourcedomain.ID
-	var startCursor *sourcedomain.ID
+	hasStartCursor := preferences.SchedulerSourceCursor != nil
 	if preferences.SchedulerSourceCursor != nil {
 		cursor := sourcedomain.ID(*preferences.SchedulerSourceCursor)
-		after, startCursor = &cursor, &cursor
+		after = &cursor
 	}
 	visited := make(map[sourcedomain.ID]struct{})
 	wrapped := false
@@ -118,7 +147,7 @@ func (f *Fetcher) Cycle(ctx context.Context) error {
 			return nil
 		}
 		for _, source := range sources {
-			if _, exists := visited[source.ID]; exists || wrapped && startCursor != nil && source.ID == *startCursor {
+			if _, exists := visited[source.ID]; exists {
 				return nil
 			}
 			visited[source.ID] = struct{}{}
@@ -141,7 +170,7 @@ func (f *Fetcher) Cycle(ctx context.Context) error {
 			}
 		}
 		if !hasMore {
-			if !wrapped && startCursor != nil {
+			if !wrapped && hasStartCursor {
 				after, wrapped = nil, true
 				continue
 			}
@@ -186,7 +215,7 @@ func (f *Fetcher) fetchSource(ctx context.Context, source sourcedomain.Source) e
 	if err != nil {
 		providerErr := providerError(err)
 		if providerErr.Code == sourcedomain.ErrorUnauthorized {
-			if invalidateErr := f.tokens.InvalidateAccessToken(sourceCtx, source.ID, accessToken); errors.Is(invalidateErr, ErrReauthorizationRequired) {
+			if invalidateErr := f.tokens.InvalidateAccessToken(sourceCtx, source.ID, sourcedomain.FetchCatalog, accessToken); errors.Is(invalidateErr, ErrReauthorizationRequired) {
 				return sourcedomain.ErrConflict
 			} else if invalidateErr != nil {
 				return invalidateErr
@@ -199,7 +228,7 @@ func (f *Fetcher) fetchSource(ctx context.Context, source sourcedomain.Source) e
 		}
 		return f.finishFailure(sourceCtx, catalogStatus, providerErr.Code)
 	}
-	f.tokens.AccessTokenSucceeded(source.ID, accessToken)
+	f.tokens.AccessTokenSucceeded(source.ID, sourcedomain.FetchCatalog, accessToken)
 	seenAt := f.now().UTC()
 	for _, item := range page.Calendars {
 		generation := catalogStatus.Generation
@@ -268,6 +297,7 @@ func (f *Fetcher) fetchSelectedCalendar(ctx context.Context, source sourcedomain
 	pageToken := ""
 	candidateCount := 0
 	candidatesTruncated := false
+	unknownLookup := false
 	var failure *sourcedomain.FetchError
 	for candidateCtx.Err() == nil {
 		if err := f.repository.CheckFetch(calendarCtx, source.ID, sourcedomain.FetchEvents, calendar.ID, source.Revision, source.AuthEpoch, status.Generation); err != nil {
@@ -284,7 +314,7 @@ func (f *Fetcher) fetchSelectedCalendar(ctx context.Context, source sourcedomain
 			}
 			code := providerError(err).Code
 			if code == sourcedomain.ErrorUnauthorized {
-				if invalidateErr := f.tokens.InvalidateAccessToken(ctx, source.ID, accessToken); errors.Is(invalidateErr, ErrReauthorizationRequired) {
+				if invalidateErr := f.tokens.InvalidateAccessToken(ctx, source.ID, sourcedomain.FetchEvents, accessToken); errors.Is(invalidateErr, ErrReauthorizationRequired) {
 					return sourcedomain.ErrConflict
 				} else if invalidateErr != nil {
 					return invalidateErr
@@ -293,7 +323,7 @@ func (f *Fetcher) fetchSelectedCalendar(ctx context.Context, source sourcedomain
 			failure = &code
 			break
 		}
-		f.tokens.AccessTokenSucceeded(source.ID, accessToken)
+		f.tokens.AccessTokenSucceeded(source.ID, sourcedomain.FetchEvents, accessToken)
 		for _, occurrence := range page.Occurrences {
 			isCandidate := occurrence.LookupState == calendardomain.LookupFound && occurrence.ProviderStatus != calendardomain.ProviderCancelled && occurrence.SelfResponse != calendardomain.ResponseDeclined
 			if isCandidate && candidateCount >= fetchPageSize {
@@ -306,6 +336,7 @@ func (f *Fetcher) fetchSelectedCalendar(ctx context.Context, source sourcedomain
 				cancelCandidates()
 				return err
 			}
+			unknownLookup = unknownLookup || occurrence.LookupState == calendardomain.LookupUnknown
 			if isCandidate {
 				candidateCount++
 			}
@@ -347,7 +378,6 @@ func (f *Fetcher) fetchSelectedCalendar(ctx context.Context, source sourcedomain
 	}
 	ids, hasMore, err := f.repository.ListOccurrenceIDs(calendarCtx, uuid.UUID(source.ID), calendar.ID, status.RecheckCursor, fetchPageSize, f.now().UTC())
 	processed := 0
-	unknownLookup := false
 	stopAfterUnauthorized := false
 	recheckCursor := status.RecheckCursor
 	recheckTruncated := false
@@ -391,7 +421,7 @@ func (f *Fetcher) fetchSelectedCalendar(ctx context.Context, source sourcedomain
 			}
 			providerErr := providerError(err)
 			if providerErr.Code == sourcedomain.ErrorUnauthorized {
-				if invalidateErr := f.tokens.InvalidateAccessToken(calendarCtx, source.ID, accessToken); errors.Is(invalidateErr, ErrReauthorizationRequired) {
+				if invalidateErr := f.tokens.InvalidateAccessToken(calendarCtx, source.ID, sourcedomain.FetchEvents, accessToken); errors.Is(invalidateErr, ErrReauthorizationRequired) {
 					return sourcedomain.ErrConflict
 				} else if invalidateErr != nil {
 					return invalidateErr

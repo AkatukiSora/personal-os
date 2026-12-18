@@ -283,6 +283,13 @@ func normalizeEvent(calendarID string, event eventItem, pageTimezone string, fal
 		SelfResponse:   calendardomain.ResponseUnknown,
 		LookupState:    calendardomain.LookupFound,
 	}
+	if event.Updated != "" {
+		updated, err := time.Parse(time.RFC3339Nano, event.Updated)
+		if err != nil {
+			return unknownEvent(base)
+		}
+		base.ProviderUpdatedAt = &updated
+	}
 	if event.Status == "cancelled" {
 		base.ProviderStatus = calendardomain.ProviderCancelled
 		return base
@@ -302,23 +309,16 @@ func normalizeEvent(calendarID string, event eventItem, pageTimezone string, fal
 		base.RecurringEventID = stringPointer(event.RecurringEventID)
 	}
 	if event.Summary != nil {
-		if len(*event.Summary) > 2048 || !utf8.ValidString(*event.Summary) {
+		if !validOptionalString(*event.Summary, 2048) {
 			return unknownEvent(base)
 		}
 		base.Summary = event.Summary
 	}
 	if event.Location != nil {
-		if len(*event.Location) > 4096 || !utf8.ValidString(*event.Location) {
+		if !validOptionalString(*event.Location, 4096) {
 			return unknownEvent(base)
 		}
 		base.Location = event.Location
-	}
-	if event.Updated != "" {
-		updated, err := time.Parse(time.RFC3339Nano, event.Updated)
-		if err != nil {
-			return unknownEvent(base)
-		}
-		base.ProviderUpdatedAt = &updated
 	}
 	if event.EndTimeUnspecified || len(event.Recurrence) > 0 && event.RecurringEventID == "" {
 		return unknownEvent(base)
@@ -376,7 +376,7 @@ func normalizeEvent(calendarID string, event eventItem, pageTimezone string, fal
 		return unknownEvent(base)
 	}
 	if event.OriginalStartTime.DateTime != "" {
-		if event.OriginalStartTime.Date != "" {
+		if base.StartAt == nil || event.OriginalStartTime.Date != "" {
 			return unknownEvent(base)
 		}
 		original, err := time.Parse(time.RFC3339Nano, event.OriginalStartTime.DateTime)

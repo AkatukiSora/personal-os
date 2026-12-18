@@ -444,21 +444,49 @@ func TestRefreshAccessTokenCachesUntilInvalidated(t *testing.T) {
 	if oauth.refreshCalls != 1 {
 		t.Fatalf("refreshed %d times before expiry, want one", oauth.refreshCalls)
 	}
-	if err := connections.InvalidateAccessToken(context.Background(), id, "synthetic-other-token"); err != nil {
+	if err := connections.InvalidateAccessToken(context.Background(), id, domain.FetchEvents, "synthetic-other-token"); err != nil {
 		t.Fatal("invalidation for another token failed")
 	}
 	if _, err := connections.RefreshAccessToken(context.Background(), id); err != nil || oauth.refreshCalls != 1 {
 		t.Fatal("invalidation for another token evicted the cached token")
 	}
 	oauth.refresh = OAuthTokens{AccessToken: "synthetic-replacement-token", ExpiresAt: time.Now().Add(time.Hour)}
-	if err := connections.InvalidateAccessToken(context.Background(), id, "synthetic-access-token"); err != nil {
+	if err := connections.InvalidateAccessToken(context.Background(), id, domain.FetchEvents, "synthetic-access-token"); err != nil {
 		t.Fatal("matching token invalidation failed")
 	}
 	if token, err := connections.RefreshAccessToken(context.Background(), id); err != nil || token != "synthetic-replacement-token" || oauth.refreshCalls != 2 {
 		t.Fatal("matching unauthorized token was not refreshed")
 	}
-	if err := connections.InvalidateAccessToken(context.Background(), id, "synthetic-replacement-token"); !errors.Is(err, ErrReauthorizationRequired) {
+	if err := connections.InvalidateAccessToken(context.Background(), id, domain.FetchEvents, "synthetic-replacement-token"); !errors.Is(err, ErrReauthorizationRequired) {
 		t.Fatal("a second unauthorized refreshed token did not require reauthorization")
+	}
+}
+
+// Contract: success in a catalog request does not clear an Events 401 awaiting token retry.
+// Why: Catalog and event permissions can fail independently even though they share an access token.
+// Risk: Clearing the Events failure can leave a permanently unauthorized source marked connected.
+func TestCatalogSuccessDoesNotClearEvents401RetryState(t *testing.T) {
+	repository, keyring, id := newConnectedSource(t, true)
+	oauth := &googleOAuthStub{refresh: OAuthTokens{AccessToken: "synthetic-first-token", ExpiresAt: time.Now().Add(time.Hour)}}
+	connections, err := NewConnections(repository, oauth, keyring)
+	if err != nil {
+		t.Fatal("create connection service")
+	}
+	failedToken, err := connections.RefreshAccessToken(context.Background(), id)
+	if err != nil {
+		t.Fatal("get initial synthetic access token")
+	}
+	if err := connections.InvalidateAccessToken(context.Background(), id, domain.FetchEvents, failedToken); err != nil {
+		t.Fatal("record initial Events unauthorized response")
+	}
+	oauth.refresh = OAuthTokens{AccessToken: "synthetic-refreshed-token", ExpiresAt: time.Now().Add(time.Hour)}
+	catalogToken, err := connections.RefreshAccessTokenForCatalog(context.Background(), id)
+	if err != nil {
+		t.Fatal("refresh access token for catalog request")
+	}
+	connections.AccessTokenSucceeded(id, domain.FetchCatalog, catalogToken)
+	if err := connections.InvalidateAccessToken(context.Background(), id, domain.FetchEvents, catalogToken); !errors.Is(err, ErrReauthorizationRequired) {
+		t.Fatal("catalog success cleared the pending Events 401 retry state")
 	}
 }
 

@@ -14,11 +14,12 @@ import (
 )
 
 type fetchRepositoryStub struct {
-	source      sourcedomain.Source
-	preferences calendardomain.Preferences
-	calendars   map[string]calendardomain.Calendar
-	statuses    map[string]sourcedomain.FetchStatus
-	occurrences map[string]calendardomain.Occurrence
+	source              sourcedomain.Source
+	preferences         calendardomain.Preferences
+	preferencesFailures int
+	calendars           map[string]calendardomain.Calendar
+	statuses            map[string]sourcedomain.FetchStatus
+	occurrences         map[string]calendardomain.Occurrence
 }
 
 func newFetchRepositoryStub(enabled bool) *fetchRepositoryStub {
@@ -45,6 +46,10 @@ func (r *fetchRepositoryStub) ListSources(_ context.Context, after *sourcedomain
 }
 
 func (r *fetchRepositoryStub) GetPreferences(context.Context) (calendardomain.Preferences, error) {
+	if r.preferencesFailures > 0 {
+		r.preferencesFailures--
+		return calendardomain.Preferences{}, errors.New("synthetic temporary database failure")
+	}
 	return r.preferences, nil
 }
 
@@ -75,7 +80,7 @@ func (r *fetchRepositoryStub) BeginFetch(_ context.Context, sourceID sourcedomai
 	previous := r.statuses[key]
 	status := sourcedomain.FetchStatus{
 		SourceID: sourceID, Kind: kind, CalendarID: calendarID, Generation: previous.Generation + 1,
-		StartedAt: &started, Outcome: sourcedomain.FetchRunning, RecheckCursor: previous.RecheckCursor,
+		StartedAt: &started, Outcome: sourcedomain.FetchRunning, LastSuccessAt: previous.LastSuccessAt, RecheckCursor: previous.RecheckCursor,
 		Revision: revision, AuthEpoch: epoch,
 	}
 	r.statuses[key] = status
@@ -167,7 +172,7 @@ func (r *fetchRepositoryStub) ListOccurrenceIDs(_ context.Context, sourceID uuid
 	}
 	ids := make([]string, 0)
 	for _, occurrence := range r.occurrences {
-		if occurrence.CalendarID == calendarID && occurrence.ProviderStatus != calendardomain.ProviderCancelled {
+		if occurrence.CalendarID == calendarID && occurrence.ProviderStatus != calendardomain.ProviderCancelled && (occurrence.EndAt != nil || occurrence.EndDate != nil) {
 			ids = append(ids, occurrence.OccurrenceID)
 		}
 	}
@@ -203,6 +208,35 @@ func (r *fetchRepositoryStub) SaveOccurrence(_ context.Context, occurrence calen
 	return nil
 }
 
+type fetchCycleRepositoryStub struct {
+	*fetchRepositoryStub
+	sources []sourcedomain.Source
+	visits  map[sourcedomain.ID]int
+}
+
+func (r *fetchCycleRepositoryStub) ListSources(_ context.Context, after *sourcedomain.ID, limit int) ([]sourcedomain.Source, bool, error) {
+	items := append([]sourcedomain.Source(nil), r.sources...)
+	sort.Slice(items, func(i, j int) bool { return string(items[i].ID[:]) < string(items[j].ID[:]) })
+	page := make([]sourcedomain.Source, 0, len(items))
+	for _, source := range items {
+		if after == nil || string(source.ID[:]) > string((*after)[:]) {
+			page = append(page, source)
+		}
+	}
+	more := len(page) > limit
+	if more {
+		page = page[:limit]
+	}
+	return page, more, nil
+}
+
+func (r *fetchCycleRepositoryStub) AdvanceSchedulerCursor(ctx context.Context, sourceID *uuid.UUID) error {
+	if sourceID != nil {
+		r.visits[sourcedomain.ID(*sourceID)]++
+	}
+	return r.fetchRepositoryStub.AdvanceSchedulerCursor(ctx, sourceID)
+}
+
 func fetchStatusKey(kind sourcedomain.FetchKind, calendarID string) string {
 	return fmt.Sprintf("%s\x00%s", kind, calendarID)
 }
@@ -215,10 +249,10 @@ func (fetchTokenStub) RefreshAccessToken(context.Context, sourcedomain.ID) (stri
 func (fetchTokenStub) RefreshAccessTokenForCatalog(context.Context, sourcedomain.ID) (string, error) {
 	return "synthetic-access-token", nil
 }
-func (fetchTokenStub) InvalidateAccessToken(context.Context, sourcedomain.ID, string) error {
+func (fetchTokenStub) InvalidateAccessToken(context.Context, sourcedomain.ID, sourcedomain.FetchKind, string) error {
 	return nil
 }
-func (fetchTokenStub) AccessTokenSucceeded(sourcedomain.ID, string) {}
+func (fetchTokenStub) AccessTokenSucceeded(sourcedomain.ID, sourcedomain.FetchKind, string) {}
 
 type fetchAPIStub struct {
 	catalog     CatalogPage
@@ -240,6 +274,81 @@ func (a fetchAPIStub) Events(ctx context.Context, _, calendarID, pageToken strin
 }
 func (fetchAPIStub) Event(context.Context, string, string, string, *string) (calendardomain.Occurrence, error) {
 	return calendardomain.Occurrence{}, errors.New("synthetic lookup failure")
+}
+
+// Contract: stage2-spec §6.2 and §8.2 / unknown-occurrence-freshness.
+// Why: A first-seen malformed row is not evidence that the source scan completed successfully.
+// Risk: Advancing last_success_at for unknown data would present stale or incomplete schedules as fresh.
+func TestFetcherUnknownCandidateKeepsPartialOutcomeAndPreviousSuccess(t *testing.T) {
+	repository := newFetchRepositoryStub(true)
+	calendar := calendardomain.Calendar{SourceID: uuid.UUID(repository.source.ID), ID: "calendar-a", AccessRole: calendardomain.RoleReader, Selected: true}
+	repository.calendars[calendar.ID] = calendar
+	previousSuccess := time.Now().UTC().Add(-time.Hour)
+	repository.statuses[fetchStatusKey(sourcedomain.FetchEvents, calendar.ID)] = sourcedomain.FetchStatus{
+		SourceID: repository.source.ID, Kind: sourcedomain.FetchEvents, CalendarID: calendar.ID,
+		Generation: 1, LastSuccessAt: &previousSuccess, Outcome: sourcedomain.FetchSuccess,
+		Revision: repository.source.Revision, AuthEpoch: repository.source.AuthEpoch,
+	}
+	invalid := calendardomain.ErrorInvalid
+	unknown := calendardomain.Occurrence{
+		CalendarID: calendar.ID, OccurrenceID: "unknown-without-time", ProviderStatus: calendardomain.ProviderConfirmed,
+		SelfResponse: calendardomain.ResponseUnknown, LookupState: calendardomain.LookupUnknown, Error: &invalid,
+	}
+	fetcher, err := NewFetcher(repository, fetchTokenStub{}, fetchAPIStub{
+		catalog: CatalogPage{Calendars: []CalendarInfo{{ID: calendar.ID, AccessRole: calendardomain.RoleReader}}},
+		events: func(context.Context, string, string) (OccurrencePage, error) {
+			return OccurrencePage{Occurrences: []calendardomain.Occurrence{unknown}}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal("construct synthetic fetcher")
+	}
+	if err := fetcher.fetchSource(context.Background(), repository.source); err != nil {
+		t.Fatalf("fetch source containing an unknown candidate: %v", err)
+	}
+	status := repository.statuses[fetchStatusKey(sourcedomain.FetchEvents, calendar.ID)]
+	if status.Outcome != sourcedomain.FetchPartial || status.LastSuccessAt == nil || !status.LastSuccessAt.Equal(previousSuccess) {
+		t.Fatal("unknown candidate was reported as a complete success or advanced freshness")
+	}
+	if stored := repository.occurrences[calendar.ID+"\x00"+unknown.OccurrenceID]; stored.LookupState != calendardomain.LookupUnknown || stored.ProviderStatus == calendardomain.ProviderCancelled {
+		t.Fatal("unknown candidate was not retained as unknown")
+	}
+}
+
+// Contract: a scheduler cycle starts after the saved source cursor and wraps without skipping its cursor source.
+// Why: Each source must continue receiving one fair attempt per periodic cycle, including a one-source installation.
+// Risk: A skipped cursor source can stop Calendar updates forever despite a healthy worker.
+func TestFetcherCyclesSourcesAcrossCursorWrap(t *testing.T) {
+	base := newFetchRepositoryStub(true)
+	other := base.source
+	other.ID = sourcedomain.ID(uuid.New())
+	other.Connection = sourcedomain.ConnectionDisconnected
+	repository := &fetchCycleRepositoryStub{
+		fetchRepositoryStub: base,
+		sources:             []sourcedomain.Source{base.source, other},
+		visits:              map[sourcedomain.ID]int{},
+	}
+	var catalogCalls int
+	fetcher, err := NewFetcher(repository, fetchTokenStub{}, fetchAPIStub{catalogFunc: func(context.Context) (CatalogPage, error) {
+		catalogCalls++
+		return CatalogPage{}, nil
+	}})
+	if err != nil {
+		t.Fatal("construct synthetic fetcher")
+	}
+	for range 3 {
+		if err := fetcher.Cycle(context.Background()); err != nil {
+			t.Fatalf("run synthetic source cycle: %v", err)
+		}
+	}
+	for _, source := range repository.sources {
+		if repository.visits[source.ID] != 3 {
+			t.Fatalf("source cursor advanced source %v %d times across three cycles, want 3", source.ID, repository.visits[source.ID])
+		}
+	}
+	if catalogCalls != 3 {
+		t.Fatalf("single connected source catalog ran %d times across three cycles, want 3", catalogCalls)
+	}
 }
 
 // Contract: a provider list failure retains previously confirmed data and rotates the selected calendar cursor.
@@ -360,6 +469,45 @@ func TestFetcherRunStopsWhenContextIsCancelled(t *testing.T) {
 	case <-time.After(time.Second):
 		cancel()
 		t.Fatal("initial scheduler cycle did not start its provider request")
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("scheduler returned on cancellation: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("scheduler did not stop after its context was cancelled")
+	}
+}
+
+// Contract: a transient repository error does not stop the worker and the next cycle resumes fetching.
+// Why: A short database outage must not permanently disable Calendar acquisition while Web remains available.
+// Risk: Exiting on one persistence error leaves cached schedules stale until the process restarts.
+func TestFetcherRunRetriesOnNextCycleAfterRepositoryFailure(t *testing.T) {
+	repository := newFetchRepositoryStub(false)
+	repository.preferencesFailures = 1
+	ticks := make(chan time.Time, 1)
+	ticks <- time.Now()
+	catalogCalls := make(chan struct{}, 1)
+	fetcher, err := NewFetcher(repository, fetchTokenStub{}, fetchAPIStub{catalogFunc: func(context.Context) (CatalogPage, error) {
+		catalogCalls <- struct{}{}
+		return CatalogPage{}, nil
+	}})
+	if err != nil {
+		t.Fatal("construct synthetic fetcher")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- fetcher.run(ctx, ticks, nil) }()
+	select {
+	case <-catalogCalls:
+		cancel()
+	case err := <-done:
+		t.Fatalf("periodic worker stopped after temporary repository failure: %v", err)
+	case <-time.After(time.Second):
+		cancel()
+		t.Fatal("next cycle did not retry after temporary repository failure")
 	}
 	select {
 	case err := <-done:

@@ -56,13 +56,18 @@ type Connections struct {
 	locks              map[domain.ID]*sync.Mutex
 	tokensMu           sync.Mutex
 	accessTokens       map[domain.ID]cachedAccessToken
-	unauthorizedTokens map[domain.ID]unauthorizedAccessToken
+	unauthorizedTokens map[unauthorizedTokenKey]unauthorizedAccessToken
 }
 
 type cachedAccessToken struct {
 	value     string
 	expiresAt time.Time
 	authEpoch int64
+}
+
+type unauthorizedTokenKey struct {
+	sourceID domain.ID
+	kind     domain.FetchKind
 }
 
 type unauthorizedAccessToken struct {
@@ -76,7 +81,7 @@ func NewConnections(repository ConnectionRepository, oauth GoogleOAuth, keyring 
 	}
 	return &Connections{
 		repository: repository, oauth: oauth, keyring: keyring, locks: make(map[domain.ID]*sync.Mutex),
-		accessTokens: make(map[domain.ID]cachedAccessToken), unauthorizedTokens: make(map[domain.ID]unauthorizedAccessToken),
+		accessTokens: make(map[domain.ID]cachedAccessToken), unauthorizedTokens: make(map[unauthorizedTokenKey]unauthorizedAccessToken),
 	}, nil
 }
 
@@ -277,9 +282,11 @@ func (c *Connections) refreshAccessToken(ctx context.Context, id domain.ID, allo
 		return "", domain.ErrConflict
 	}
 	c.tokensMu.Lock()
-	if state, ok := c.unauthorizedTokens[id]; ok && state.failed != "" {
-		state.failed, state.refreshed = "", tokens.AccessToken
-		c.unauthorizedTokens[id] = state
+	for key, state := range c.unauthorizedTokens {
+		if key.sourceID == id && state.failed != "" {
+			state.failed, state.refreshed = "", tokens.AccessToken
+			c.unauthorizedTokens[key] = state
+		}
 	}
 	if tokens.ExpiresAt.After(time.Now().Add(20 * time.Second)) {
 		c.accessTokens[id] = cachedAccessToken{value: tokens.AccessToken, expiresAt: tokens.ExpiresAt, authEpoch: source.AuthEpoch}
@@ -288,7 +295,7 @@ func (c *Connections) refreshAccessToken(ctx context.Context, id domain.ID, allo
 	return tokens.AccessToken, nil
 }
 
-func (c *Connections) InvalidateAccessToken(ctx context.Context, id domain.ID, accessToken string) error {
+func (c *Connections) InvalidateAccessToken(ctx context.Context, id domain.ID, kind domain.FetchKind, accessToken string) error {
 	lock := c.refreshLock(id)
 	lock.Lock()
 	defer lock.Unlock()
@@ -299,8 +306,9 @@ func (c *Connections) InvalidateAccessToken(ctx context.Context, id domain.ID, a
 	if source.Connection != domain.ConnectionConnected {
 		return domain.ErrConflict
 	}
+	key := unauthorizedTokenKey{sourceID: id, kind: kind}
 	c.tokensMu.Lock()
-	state := c.unauthorizedTokens[id]
+	state := c.unauthorizedTokens[key]
 	if state.refreshed == accessToken {
 		c.tokensMu.Unlock()
 		if err := c.repository.MarkReauthRequired(ctx, id, source.AuthEpoch); err != nil {
@@ -315,7 +323,7 @@ func (c *Connections) InvalidateAccessToken(ctx context.Context, id domain.ID, a
 		return nil
 	}
 	state.failed, state.refreshed = accessToken, ""
-	c.unauthorizedTokens[id] = state
+	c.unauthorizedTokens[key] = state
 	if ok && cached.value == accessToken {
 		delete(c.accessTokens, id)
 	}
@@ -323,13 +331,14 @@ func (c *Connections) InvalidateAccessToken(ctx context.Context, id domain.ID, a
 	return nil
 }
 
-func (c *Connections) AccessTokenSucceeded(id domain.ID, accessToken string) {
+func (c *Connections) AccessTokenSucceeded(id domain.ID, kind domain.FetchKind, accessToken string) {
 	lock := c.refreshLock(id)
 	lock.Lock()
 	defer lock.Unlock()
+	key := unauthorizedTokenKey{sourceID: id, kind: kind}
 	c.tokensMu.Lock()
-	if state, ok := c.unauthorizedTokens[id]; ok && state.refreshed == accessToken {
-		delete(c.unauthorizedTokens, id)
+	if state, ok := c.unauthorizedTokens[key]; ok && state.refreshed == accessToken {
+		delete(c.unauthorizedTokens, key)
 	}
 	c.tokensMu.Unlock()
 }
@@ -344,7 +353,11 @@ func (c *Connections) cachedAccessToken(id domain.ID) (cachedAccessToken, bool) 
 func (c *Connections) clearAccessToken(id domain.ID) {
 	c.tokensMu.Lock()
 	delete(c.accessTokens, id)
-	delete(c.unauthorizedTokens, id)
+	for key := range c.unauthorizedTokens {
+		if key.sourceID == id {
+			delete(c.unauthorizedTokens, key)
+		}
+	}
 	c.tokensMu.Unlock()
 }
 
