@@ -5,6 +5,7 @@
 ## 保護する資産
 
 - Calendar の予定と通知先
+- Google OAuth client、refresh token、token 暗号化鍵
 - Capture の原文、本人設定、通知停止
 - Android の場所設定、端末と provider の資格情報
 - PC の生存・session 状態
@@ -18,9 +19,9 @@
 | 偽・古い位置や PC 観測、snapshot の巻き戻し | client に結び付けた端末参照、観測時刻・連番・generation を検査し、古い値を拒否する | 盗まれた有効 token による失効前の偽観測 |
 | 悪意ある予定、Capture、共有文字列 | HTML escape、平文保存、任意 URL 取得・command 実行禁止、Webhook の mention 無効化 | 外部サービス自体の侵害 |
 | CSRF、秘密・個人情報のログ漏えい | Web 更新操作で CSRF を検査し、request/header/token/payload をログに出さない | 稼働基盤の管理者によるログ・DB 閲覧 |
-| 内部 exporter の偽装、停止回避 | ingress に出さない専用 listener、exporter 元を限定する NetworkPolicy、Calendar の取得元検査、送信直前の停止・期限・revision 検査 | 許可 Pod 内の任意コード実行 |
+| Web Pod の任意コード実行による Calendar 資格情報の漏えい | Refresh token を標準 AEAD で暗号化し、暗号化鍵を 1Password 経由の Kubernetes Secret として DB から分離する | Web Pod は鍵と復号処理を持つため、侵害されると Google Calendar の read-only 権限を使われ得る。Calendar cache と Capture は DB 上で暗号化されない |
 
-管理下の Kubernetes/DB/IdP 管理者、信頼する実行 Pod の任意コード実行、端末 OS、通知サービスアカウントの侵害は隔離対象外である。NetworkPolicy は許可 Pod 内の攻撃者を防がない。app-auth のない内部連携を認証 relay で補わない。
+DB dump だけでは、別保管の鍵がない限り暗号化済み refresh token を復号できない。Web Pod の任意コード実行は Calendar 読取権限の漏えいにつながるため、鍵と暗号文の分離を Pod 侵害への防御として扱わない。Kubernetes、DB、IdP、1Password の管理権限を持つ者による侵害、端末 OS、通知サービスアカウントの侵害は隔離対象外である。
 
 ## 認証と権限
 
@@ -32,6 +33,8 @@
 - IdP ごとの `(issuer, sub, client_id)` を設定で明示する。email 一致や初回ログインで owner を作らない。汎用 Agent/Grant/ABAC 台帳を作らない。
 
 ## 資格情報と位置
+
+Personal OS は Google Calendar 用の独立した OAuth client を使い、本人は Web 画面から接続を管理する。OAuth client secret と refresh token 暗号化鍵は 1Password から Kubernetes Secret として Web Pod に渡す。Refresh token は Go 標準の AEAD で暗号化して PostgreSQL に保存する。Google Calendar の read-only 権限を要求し、Google OAuth は Personal OS の本人認証には使わない。
 
 Android は AppAuth の認証状態を credential-encrypted app-private storage に保存し、backup と端末間転送から除外する。位置座標は端末内に保存し、raw location fix は送信・保存しない。サーバへ送るのは場所 ID または unknown、観測種別、時刻、連番、粗い精度区分だけである。Android の OS 位置 provider がネットワーク測位を使う可能性は、アプリから外部 API へ座標を送らないことと区別して説明する。
 

@@ -6,6 +6,7 @@ Personal OS は本人1人の予定、通知、設定、Capture を扱う。論�
 
 | 情報 | 主な内容 | 元になるデータ・所有境界 |
 |---|---|---|
+| External source / credential | provider、account key、接続状態、暗号化 refresh token、key ID | 本人が Personal OS で接続を管理する。Google Calendar が初回 provider で、鍵は Secret に分離する |
 | Calendar occurrence | Calendar ID、occurrence ID、時刻、参加状態、更新・取消情報 | Calendar が予定を所有する。Personal OS は逆算に必要な最小キャッシュを持つ |
 | Source status | 取得開始・完了時刻、成功・失敗・打切り、generation | Calendar ごとの取得完全性を表す。取得失敗は予定取消ではない |
 | Reminder plan | 到着時刻、準備・移動・余裕時間、revision、計算結果 | 本人設定と確定予定から計算する。未確定値を0で埋めない |
@@ -17,6 +18,10 @@ Personal OS は本人1人の予定、通知、設定、Capture を扱う。論�
 ## 主な関係
 
 ```text
+本人 → Personal OS Web → Google OAuth → Google Calendar
+                                      ↓
+                    External source / encrypted credential
+                                      ↓
 Calendar occurrence + Preferences
                  ↓
              Reminder plan
@@ -29,6 +34,7 @@ PC observer → alive/session observation
 ```
 
 - Calendar occurrence は `calendar_id + occurrence_id` で識別する。繰返し予定の各 occurrence と元予定を区別する。
+- 本人は Web 画面から Google Calendar source を追加、停止、削除する。Refresh token は AEAD 暗号文として保存し、暗号化鍵は Kubernetes Secret に分ける。
 - 確定した時刻付き予定だけを逆算する。辞退、仮予定、終日は通知計算の対象外とする。
 - Reminder plan は予定の計算根拠を持つ。本人指定、登録済み経路、既定値の優先順位を保つ。
 - Notification は同一論理 ID で冪等に扱う。延期、取消、停止、期限切れを記録し、同じ段階の再計算だけでは再通知しない。

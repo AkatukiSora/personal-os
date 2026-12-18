@@ -2,33 +2,36 @@
 
 ## 構成
 
-段階1では Web OIDC ログインと PostgreSQL Capture の保存・一覧を実装する。Calendar、端末 API、Android、PC observer、通知走査は設計済みで、後続段階の対象である。
+段階1では Web OIDC ログインと PostgreSQL Capture の保存・一覧を実装する。Calendar ソース接続、端末 API、Android、PC observer、通知走査は設計済みで、後続段階の対象である。
 
 Personal OS は Go の単一アプリケーション、PostgreSQL、Kotlin Android アプリ、PC observer で構成する。PC observer は共通の送信・鮮度・認証処理と OS 固有の観測・定期起動・資格情報保管を分け、Go の build constraint で OS adapter を差し替える。初回実装は Fedora（Linux、systemd、logind）とし、他 OS は未実装である。初回から複数サービスや汎用実行基盤へ分割しない。
 
 | 要素 | 責務 |
 |---|---|
 | Go アプリ | サーバ描画 Web、HTTPS＋JSON 端末 API、15秒周期の通知走査を1つの実行ファイルで担う |
-| PostgreSQL | Calendar の最小キャッシュ、通知計画・応答、Capture、設定を保存する |
+| PostgreSQL | Calendar の最小キャッシュ、暗号化した Google OAuth refresh token、通知計画・応答、Capture、設定を保存する |
 | Android | Room に通知予約・未同期 Capture・応答を保存し、通信なしで利用する |
 | PC observer | 初回は Fedora の systemd user timer から生存・session hint を送る。OS 固有 adapter は差し替え可能とする |
-| 外部サービス | Calendar は予定、タスク管理サービスは実行すると決めたタスク、OIDC IdP は本人認証を担う |
+| 外部サービス | Google Calendar は本人の同意を得た read-only source、タスク管理サービスは実行すると決めたタスク、OIDC IdP は本人認証を担う |
 
 Go アプリは1 replica の Recreate 更新とし、Pod のディスクは一時領域だけにする。PostgreSQL には専用 DB と非特権 runtime role を使い、migration role を分ける。配備固有の設定、コード、個人データと秘密は別の管理境界に置く。
 
 ## データの流れ
 
 ```text
-Calendar → OAuth broker → 読取 exporter → Go / PostgreSQL → 逆算
-                                                    ├→ Web / notification webhook
-PC alive/session ─────── 認証付き端末 API ─────────┤
-Android の場所状態 ────── 認証付き端末 API ─────────┘
-                                                    ↓ snapshot
+本人 → Authentik OIDC → Personal OS Web → Google OAuth 同意
+                                      ├→ Go 内定期取得 → Google Calendar API
+                                      └→ PostgreSQL → 予定・鮮度表示
+                                           └→ AEAD 暗号化 refresh token
+1Password → Kubernetes Secret → Web Pod（Google OAuth client secret・暗号化鍵）
+PC alive/session ─────── 認証付き端末 API ─────────┐
+Android の場所状態 ────── 認証付き端末 API ─────────┤
+                                                   ↓ snapshot
 Android Room → AlarmManager → local notification → 応答の保存・再送
 Android 入力/共有 → Room → Capture API → PostgreSQL → Web search
 ```
 
-OAuth refresh/state は既存 broker に留める。broker の loopback を別の Pod から直接呼ばず、決定論的 exporter が broker と同じ隔離された network namespace から60秒周期で読取り、Go の専用内部 listener へ送る。exporter は観測搬送だけを行い、LLM を起動せず、OAuth proxy や認証 relay にしない。
+本人は Web 画面から Google Calendar source を追加、停止、削除する。Personal OS は独自の Google OAuth client を持ち、Go アプリ内の定期処理が Google Calendar API を read-only で取得する。差し替え境界だけを interface にし、初回 provider は Google Calendar とする。OAuth client secret と refresh token 暗号化鍵は 1Password から Kubernetes Secret として Web Pod へ渡す。Refresh token は Go 標準の AEAD で暗号化して PostgreSQL に保存する。
 
 ## 予定と通知
 
