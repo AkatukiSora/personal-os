@@ -5,11 +5,15 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 
-	"github.com/AkatukiSora/personal-os/internal/capture/application"
+	captureapplication "github.com/AkatukiSora/personal-os/internal/capture/application"
 	"github.com/AkatukiSora/personal-os/internal/capture/domain"
 	"github.com/AkatukiSora/personal-os/internal/config"
+	sourceapplication "github.com/AkatukiSora/personal-os/internal/source/application"
+	"github.com/AkatukiSora/personal-os/internal/source/googlecalendar"
 	"github.com/alexedwards/scs/v2"
 	"github.com/alexedwards/scs/v2/memstore"
 	"github.com/google/uuid"
@@ -36,21 +40,24 @@ type systemClock struct{}
 func (systemClock) Now() time.Time { return time.Now() }
 
 type pageData struct {
-	Authenticated bool
-	CaptureID     string
-	Body          string
-	Message       string
-	Captures      []domain.Capture
-	CSRFField     template.HTML
+	Authenticated    bool
+	CaptureID        string
+	Body             string
+	Message          string
+	Captures         []domain.Capture
+	SourcesAvailable bool
+	CSRFField        template.HTML
 }
 
 type server struct {
-	captures     *application.Captures
-	oidc         oidcProvider
-	sessions     *scs.SessionManager
-	clock        clock
-	issuer       string
-	ownerSubject string
+	captures       *captureapplication.Captures
+	sources        *sourceapplication.Connections
+	oidc           oidcProvider
+	sessions       *scs.SessionManager
+	clock          clock
+	issuer         string
+	ownerSubject   string
+	oauthSessionMu sync.Mutex
 }
 
 var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
@@ -77,6 +84,7 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 {{.CSRFField}}
 <button type="submit">ログアウト</button>
 </form>
+{{if .SourcesAvailable}}<p><a href="/settings/sources">予定ソースの管理</a></p>{{end}}
 <h2>受信箱</h2>
 {{if .Captures}}
 <ul>
@@ -92,13 +100,24 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 </body>
 </html>`))
 
-func NewHandler(ctx context.Context, cfg config.Runtime, repo application.Repository) (http.Handler, error) {
-	provider, err := newOIDCRP(ctx, cfg, nil)
+func NewHandler(ctx context.Context, cfg config.Runtime, repo captureapplication.Repository, connectionRepo sourceapplication.ConnectionRepository, oidcClient *http.Client) (http.Handler, error) {
+	provider, err := newOIDCRP(ctx, cfg, oidcClient)
 	if err != nil {
 		return nil, err
 	}
 	sessions := newSessionManager(memstore.New())
-	return newHandler(cfg, repo, provider, sessions, systemClock{}), nil
+	var sources *sourceapplication.Connections
+	if cfg.GoogleCalendarEnabled {
+		oauth, err := googlecalendar.NewOAuth(cfg.GoogleOAuthClientID, cfg.GoogleOAuthClientSecret, cfg.GoogleRedirectURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		sources, err = sourceapplication.NewConnections(connectionRepo, oauth, cfg.GoogleTokenKeyring)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return newHandlerWithConnections(cfg, repo, provider, sessions, systemClock{}, sources), nil
 }
 
 func newSessionManager(store scs.Store) *scs.SessionManager {
@@ -116,8 +135,12 @@ func newSessionManager(store scs.Store) *scs.SessionManager {
 	return sessions
 }
 
-func newHandler(cfg config.Runtime, repo application.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock) http.Handler {
-	s := &server{captures: application.NewCaptures(repo), oidc: provider, sessions: sessions, clock: clock, issuer: cfg.Issuer, ownerSubject: cfg.OwnerSubject}
+func newHandler(cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock) http.Handler {
+	return newHandlerWithConnections(cfg, repo, provider, sessions, clock, nil)
+}
+
+func newHandlerWithConnections(cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, sources *sourceapplication.Connections) http.Handler {
+	s := &server{captures: captureapplication.NewCaptures(repo), sources: sources, oidc: provider, sessions: sessions, clock: clock, issuer: cfg.Issuer, ownerSubject: cfg.OwnerSubject}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.index)
 	mux.HandleFunc("GET /login", s.login)
@@ -125,6 +148,14 @@ func newHandler(cfg config.Runtime, repo application.Repository, provider oidcPr
 	mux.HandleFunc("GET /captures", s.capturesPage)
 	mux.HandleFunc("POST /captures", s.saveCapture)
 	mux.HandleFunc("POST /logout", s.logout)
+	mux.HandleFunc("GET /settings/sources", s.sourceList)
+	mux.HandleFunc("POST /settings/sources/google", s.createGoogleSource)
+	mux.HandleFunc("POST /settings/sources/{id}/connect", s.connectGoogleSource)
+	mux.HandleFunc("GET /settings/sources/google/callback", s.googleCallback)
+	mux.HandleFunc("POST /settings/sources/{id}/pause", s.pauseSource)
+	mux.HandleFunc("POST /settings/sources/{id}/disconnect", s.disconnectSource)
+	mux.HandleFunc("GET /settings/sources/{id}/delete", s.confirmSourceDelete)
+	mux.HandleFunc("POST /settings/sources/{id}/delete", s.deleteSource)
 
 	csrfHandler := csrf.Protect(cfg.CSRFKey[:],
 		csrf.Secure(true),
@@ -136,7 +167,22 @@ func newHandler(cfg config.Runtime, repo application.Repository, provider oidcPr
 			http.Error(w, "invalid request", http.StatusForbidden)
 		})),
 	)(mux)
-	return http.MaxBytesHandler(sessions.LoadAndSave(csrfHandler), 64*1024)
+	sessionHandler := sessions.LoadAndSave(csrfHandler)
+	serializedOAuthTransitions := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		authFlow := r.Method == http.MethodGet && (path == "/login" || path == "/auth/callback" || path == "/settings/sources/google/callback")
+		sourceStart := r.Method == http.MethodPost && (path == "/settings/sources/google" ||
+			strings.HasPrefix(path, "/settings/sources/") && strings.HasSuffix(path, "/connect"))
+		sourceList := r.Method == http.MethodGet && path == "/settings/sources"
+		logout := r.Method == http.MethodPost && path == "/logout"
+		if authFlow || sourceStart || sourceList || logout {
+			// Lock before SCS loads and saves session state to prevent stale writes from page reads or OAuth transitions.
+			s.oauthSessionMu.Lock()
+			defer s.oauthSessionMu.Unlock()
+		}
+		sessionHandler.ServeHTTP(w, r)
+	})
+	return http.MaxBytesHandler(serializedOAuthTransitions, 64*1024)
 }
 
 func (s *server) index(w http.ResponseWriter, r *http.Request) {
@@ -290,12 +336,13 @@ func (s *server) renderCaptures(w http.ResponseWriter, r *http.Request, status i
 		id = freshCaptureID()
 	}
 	s.render(w, status, pageData{
-		Authenticated: true,
-		CaptureID:     id,
-		Body:          body,
-		Message:       message,
-		Captures:      captures,
-		CSRFField:     csrf.TemplateField(r),
+		Authenticated:    true,
+		CaptureID:        id,
+		Body:             body,
+		Message:          message,
+		Captures:         captures,
+		SourcesAvailable: s.sources != nil,
+		CSRFField:        csrf.TemplateField(r),
 	})
 }
 

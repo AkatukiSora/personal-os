@@ -101,6 +101,44 @@ func TestRepositoryProtectsCredentialsAndRuntimePrivileges(t *testing.T) {
 	if _, err := repository.GetCredential(ctx, duplicate.ID); !errors.Is(err, sourcedomain.ErrNotFound) {
 		t.Fatal("failed account uniqueness check left a credential row")
 	}
+
+	if _, err := repository.pool.Exec(ctx, `UPDATE public.external_sources SET enabled = true WHERE id = $1`, uuid.UUID(connected.ID)); err != nil {
+		t.Fatal("enable synthetic source for reauthorization test")
+	}
+	if err := repository.MarkReauthRequired(ctx, connected.ID, connected.AuthEpoch); err != nil {
+		t.Fatal("mark expired authorization for reauthorization:", err)
+	}
+	reauthRequired, err := repository.GetSource(ctx, connected.ID)
+	if err != nil || reauthRequired.Connection != sourcedomain.ConnectionReauth || !reauthRequired.Enabled || reauthRequired.Revision != connected.Revision+1 || reauthRequired.AuthEpoch != connected.AuthEpoch {
+		t.Fatal("reauthorization requirement changed the enabled preference or authentication epoch")
+	}
+	var retainedCiphertext []byte
+	if err := repository.pool.QueryRow(ctx, `SELECT ciphertext FROM public.source_credentials WHERE source_id = $1`, uuid.UUID(connected.ID)).Scan(&retainedCiphertext); err != nil || !bytes.Equal(retainedCiphertext, updatedCredential.Ciphertext) {
+		t.Fatal("reauthorization requirement removed or replaced the encrypted credential")
+	}
+	if _, err := repository.GetCredential(ctx, connected.ID); !errors.Is(err, sourcedomain.ErrNotFound) {
+		t.Fatal("reauthorization-required source exposed its inactive credential")
+	}
+	paused, err := repository.PauseSource(ctx, connected.ID, reauthRequired.Revision)
+	if err != nil || paused.Enabled || paused.AuthEpoch != reauthRequired.AuthEpoch {
+		t.Fatal("pausing a source requiring reauthorization changed its credential epoch or left it enabled")
+	}
+	if err := repository.pool.QueryRow(ctx, `SELECT ciphertext FROM public.source_credentials WHERE source_id = $1`, uuid.UUID(connected.ID)).Scan(&retainedCiphertext); err != nil || !bytes.Equal(retainedCiphertext, updatedCredential.Ciphertext) {
+		t.Fatal("pausing removed or replaced the saved credential")
+	}
+	disconnected, err := repository.DisconnectSource(ctx, connected.ID, paused.Revision)
+	if err != nil || disconnected.Connection != sourcedomain.ConnectionDisconnected || disconnected.AuthEpoch != paused.AuthEpoch+1 {
+		t.Fatal("disconnect did not advance the authentication epoch")
+	}
+	if _, err := repository.GetCredential(ctx, connected.ID); !errors.Is(err, sourcedomain.ErrNotFound) {
+		t.Fatal("disconnect retained the active credential")
+	}
+	if err := repository.SaveCredential(ctx, updatedCredential); !errors.Is(err, sourcedomain.ErrConflict) {
+		t.Fatal("disconnect allowed a stale token refresh to restore credentials")
+	}
+	if _, err := repository.CompleteConnection(ctx, connected.ID, paused.Revision, paused.AuthEpoch, accountKey, updatedCredential); !errors.Is(err, sourcedomain.ErrConflict) {
+		t.Fatal("disconnect allowed a stale OAuth callback to restore credentials")
+	}
 }
 
 // Contract: ADR-0095 / generation-guarded-additive-calendar-cache.

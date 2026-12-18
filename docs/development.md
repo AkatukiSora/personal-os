@@ -52,6 +52,36 @@ chmod 0600 secrets/database-url secrets/client-secret secrets/csrf-key
 
 設定値は対応する環境変数で上書きできる: `PERSONAL_OS_LISTEN_ADDR`、`PERSONAL_OS_DATABASE_URL_FILE`、`PERSONAL_OS_ISSUER`、`PERSONAL_OS_CLIENT_ID`、`PERSONAL_OS_REDIRECT_URL`、`PERSONAL_OS_OWNER_SUBJECT`、`PERSONAL_OS_CLIENT_SECRET_FILE`、`PERSONAL_OS_CSRF_KEY_FILE`。
 
+## Google Calendar ソース接続
+
+Google Calendar 接続は既定で無効であり、既存の段階1設定のまま起動できる。有効にする場合は設定 JSON に次の field を追加する。
+
+```json
+{
+  "google_calendar_enabled": true,
+  "google_oauth_client_file": "secrets/google-oauth-client.json",
+  "google_token_keyring_file": "secrets/google-token-keyring.json",
+  "google_redirect_url": "https://personal-os.sora-lab.dev/settings/sources/google/callback"
+}
+```
+
+`google_oauth_client_file` は Google Cloud から取得した Web client JSON を指す。アプリは `web.client_id` と `web.client_secret` だけを読み、JSON 内の endpoint は使わない。`google_token_keyring_file` は次の形式にし、鍵には独立した32-byteのランダム値を64桁のhexで指定する。
+
+```json
+{
+  "active_key_id": "calendar-v1",
+  "keys": {
+    "calendar-v1": "<64桁のランダムhex>"
+  }
+}
+```
+
+鍵と client secret は設定 JSON や環境変数に書かず、秘密ファイルに保存する。Google Calendar が無効な場合、アプリはこれらのファイルを読み込まない。ファイルには既存の秘密ファイルと同じ権限検査が適用される。環境変数 `PERSONAL_OS_GOOGLE_CALENDAR_ENABLED`、`PERSONAL_OS_GOOGLE_OAUTH_CLIENT_FILE`、`PERSONAL_OS_GOOGLE_TOKEN_KEYRING_FILE`、`PERSONAL_OS_GOOGLE_REDIRECT_URL` で対応する設定を上書きできる。
+
+鍵を切り替える間は、旧 `active_key_id` のプロセスを停止してから新しい設定で起動する。異なる active key のプロセスを並行稼働させると、資格情報が旧鍵で再暗号化される可能性がある。
+
+ログイン後に `/settings/sources` を開くと、Google Calendar ソースを追加・再同意・停止・切断・削除できる。Google 接続は Personal OS のログインには使わない。停止は資格情報を保持し、切断は Personal OS 内の資格情報を削除するが、Google 側の許可は取り消さない。ソース削除は確認後に保存データも削除する。この段階では予定の自動取得は行わない。
+
 ## 起動と HTTPS
 
 ```bash

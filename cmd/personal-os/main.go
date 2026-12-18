@@ -11,6 +11,8 @@ import (
 
 	"github.com/AkatukiSora/personal-os/internal/capture/postgres"
 	"github.com/AkatukiSora/personal-os/internal/config"
+	"github.com/AkatukiSora/personal-os/internal/source/application"
+	sourcepostgres "github.com/AkatukiSora/personal-os/internal/source/postgres"
 	"github.com/AkatukiSora/personal-os/internal/version"
 	"github.com/AkatukiSora/personal-os/internal/web"
 	migrationfiles "github.com/AkatukiSora/personal-os/migrations"
@@ -58,7 +60,16 @@ func serve() error {
 		return errors.New("database unavailable")
 	}
 	defer repository.Close()
-	handler, err := web.NewHandler(ctx, cfg, repository)
+	var connectionRepository application.ConnectionRepository
+	if cfg.GoogleCalendarEnabled {
+		sourceRepository, err := sourcepostgres.Open(ctx, cfg.DatabaseURL)
+		if err != nil {
+			return errors.New("calendar source database unavailable")
+		}
+		defer sourceRepository.Close()
+		connectionRepository = sourceRepository
+	}
+	handler, err := web.NewHandler(ctx, cfg, repository, connectionRepository, nil)
 	if err != nil {
 		return errors.New("OIDC provider unavailable")
 	}

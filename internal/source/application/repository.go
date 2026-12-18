@@ -11,8 +11,11 @@ import (
 
 type Repository interface {
 	CreateSource(context.Context, domain.Source) (domain.Source, error)
+	ListSources(context.Context, *domain.ID, int) ([]domain.Source, bool, error)
 	GetSource(context.Context, domain.ID) (domain.Source, error)
 	CompleteConnection(context.Context, domain.ID, int64, int64, string, domain.Credential) (domain.Source, error)
+	PauseSource(context.Context, domain.ID, int64) (domain.Source, error)
+	DisconnectSource(context.Context, domain.ID, int64) (domain.Source, error)
 	SaveCredential(context.Context, domain.Credential) error
 	GetCredential(context.Context, domain.ID) (domain.Credential, error)
 	SaveCalendar(context.Context, calendardomain.Calendar, int64, int64, int64) error
@@ -26,5 +29,6 @@ type Repository interface {
 	AdvanceSchedulerCursor(context.Context, *uuid.UUID) error
 	SaveSettingsSnapshot(context.Context, domain.SettingsSnapshot) error
 	DeleteSource(context.Context, domain.ID) error
+	DeleteSourceAtRevision(context.Context, domain.ID, int64) error
 	CleanupExpiredOccurrences(context.Context, time.Time) (int64, error)
 }

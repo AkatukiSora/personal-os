@@ -87,6 +87,10 @@ func (k *Keyring) DecryptRefreshToken(credential Credential) (string, error) {
 	return string(plaintext), nil
 }
 
+func (k *Keyring) NeedsReencryption(credential Credential) bool {
+	return credential.KeyID != k.activeKeyID
+}
+
 func RestoreCredential(credential Credential) (Credential, error) {
 	if credential.SourceID == (ID{}) || !validKeyID(credential.KeyID) || len(credential.Ciphertext) < 29 || credential.AuthEpoch < 0 || credential.UpdatedAt.IsZero() {
 		return Credential{}, ErrInvalidCredential
