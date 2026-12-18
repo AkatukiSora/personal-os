@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/AkatukiSora/personal-os/internal/config"
-	sourceapplication "github.com/AkatukiSora/personal-os/internal/source/application"
-	sourcedomain	"github.com/AkatukiSora/personal-os/internal/source/domain"
+	sourceapplication	"github.com/AkatukiSora/personal-os/internal/source/application"
+	sourcedomain		"github.com/AkatukiSora/personal-os/internal/source/domain"
 	"github.com/alexedwards/scs/v2/memstore"
 	"github.com/google/uuid"
 	"golang.org/x/oauth2"

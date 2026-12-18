@@ -288,7 +288,7 @@ func TestCompleteReauthorizationAlwaysLeavesSourcePaused(t *testing.T) {
 func TestCompleteRequiresReadOnlyScopeAndMatchingAccount(t *testing.T) {
 	repository, keyring, id := newConnectedSource(t, false)
 	oauth := &googleOAuthStub{
-		exchange: OAuthTokens{AccessToken: "synthetic-access-token", RefreshToken: "synthetic-new-refresh-token", Scopes: []string{GoogleCalendarScope, "profile"}},
+		exchange:   OAuthTokens{AccessToken: "synthetic-access-token", RefreshToken: "synthetic-new-refresh-token", Scopes: []string{GoogleCalendarScope, "profile"}},
 		accountKey: "synthetic-calendar-account",
 	}
 	connections, err := NewConnections(repository, oauth, keyring)
