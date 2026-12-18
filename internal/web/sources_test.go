@@ -836,6 +836,9 @@ func TestSourceStopDuringHTTPCodeExchangeRejectsCallbackWithoutCredentialRestore
 	}
 }
 
+// Contract: A Google-enabled handler starts with its explicit connection repository and an isolated OIDC endpoint.
+// Why: Production wiring must not depend on the capture repository implementing the calendar interface.
+// Risk: A wiring regression prevents all authenticated web service startup when calendar integration is enabled.
 func TestNewHandlerStartsHTTPServerWithGoogleCalendarEnabled(t *testing.T) {
 	idp := newFakeIDP(t, testRedirectURL, nil)
 	keyring, err := sourcedomain.NewKeyring("calendar-test", map[string][32]byte{"calendar-test": {1}})
