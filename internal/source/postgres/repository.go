@@ -405,6 +405,31 @@ RETURNING display_timezone, revision, scheduler_source_cursor::text, updated_at`
 	return preferences, nil
 }
 
+func (r *Repository) UpdateDisplayTimezone(ctx context.Context, expectedPreferencesRevision int64, timezone string) (calendardomain.Preferences, error) {
+	if expectedPreferencesRevision < 1 || expectedPreferencesRevision == math.MaxInt64 || !validTimezone(timezone) {
+		return calendardomain.Preferences{}, calendardomain.ErrCorruptCalendar
+	}
+	preferences, err := scanPreferences(r.pool.QueryRow(ctx, `
+UPDATE public.calendar_preferences
+SET display_timezone = $1, revision = revision + 1, updated_at = now()
+WHERE singleton AND revision = $2
+RETURNING display_timezone, revision, scheduler_source_cursor::text, updated_at`, timezone, expectedPreferencesRevision))
+	if errors.Is(err, pgx.ErrNoRows) {
+		var exists bool
+		if err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.calendar_preferences WHERE singleton)`).Scan(&exists); err != nil {
+			return calendardomain.Preferences{}, persistenceError(err)
+		}
+		if !exists {
+			return calendardomain.Preferences{}, ErrCorruptData
+		}
+		return calendardomain.Preferences{}, sourcedomain.ErrConflict
+	}
+	if err != nil {
+		return calendardomain.Preferences{}, persistenceError(err)
+	}
+	return preferences, nil
+}
+
 func (r *Repository) AdvanceSchedulerCursor(ctx context.Context, sourceID *uuid.UUID) error {
 	var id any
 	if sourceID != nil {

@@ -57,6 +57,7 @@ type CalendarScreensRepository interface {
 	GetCalendarOverview(context.Context, time.Time) (CalendarOverview, error)
 	GetPreferences(context.Context) (calendardomain.Preferences, error)
 	UpdatePreferences(context.Context, sourcedomain.ID, int64, int64, string) (calendardomain.Preferences, error)
+	UpdateDisplayTimezone(context.Context, int64, string) (calendardomain.Preferences, error)
 }
 
 type CalendarScreens struct {
@@ -120,5 +121,10 @@ func (s *CalendarScreens) Preferences(ctx context.Context) (calendardomain.Prefe
 
 func (s *CalendarScreens) UpdateTimezone(ctx context.Context, sourceID sourcedomain.ID, sourceRevision, preferencesRevision int64, timezone string) error {
 	_, err := s.repository.UpdatePreferences(ctx, sourceID, sourceRevision, preferencesRevision, timezone)
+	return err
+}
+
+func (s *CalendarScreens) UpdateDisplayTimezone(ctx context.Context, expectedRevision int64, timezone string) error {
+	_, err := s.repository.UpdateDisplayTimezone(ctx, expectedRevision, timezone)
 	return err
 }

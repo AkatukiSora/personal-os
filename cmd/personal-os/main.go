@@ -13,6 +13,8 @@ import (
 
 	"github.com/AkatukiSora/personal-os/internal/capture/postgres"
 	"github.com/AkatukiSora/personal-os/internal/config"
+	planningapplication "github.com/AkatukiSora/personal-os/internal/planning/application"
+	planningpostgres "github.com/AkatukiSora/personal-os/internal/planning/postgres"
 	"github.com/AkatukiSora/personal-os/internal/source/application"
 	"github.com/AkatukiSora/personal-os/internal/source/googlecalendar"
 	sourcepostgres "github.com/AkatukiSora/personal-os/internal/source/postgres"
@@ -68,16 +70,25 @@ func serve() error {
 	}
 	defer repository.Close()
 
-	var sourceRepository *sourcepostgres.Repository
+	sourceRepository, err := sourcepostgres.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return errors.New("calendar source database unavailable")
+	}
+	defer sourceRepository.Close()
+	calendarScreens, err := application.NewCalendarScreens(sourceRepository)
+	if err != nil {
+		return errors.New("calendar screen service unavailable")
+	}
+	planningRepository, err := planningpostgres.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return errors.New("planning settings database unavailable")
+	}
+	defer planningRepository.Close()
+	planning := planningapplication.NewPlanning(planningRepository)
+
 	var sourceConnections *application.Connections
-	var calendarScreens *application.CalendarScreens
 	var fetcher *application.Fetcher
 	if cfg.GoogleCalendarEnabled {
-		sourceRepository, err = sourcepostgres.Open(ctx, cfg.DatabaseURL)
-		if err != nil {
-			return errors.New("calendar source database unavailable")
-		}
-		defer sourceRepository.Close()
 		oauth, err := googlecalendar.NewOAuth(cfg.GoogleOAuthClientID, cfg.GoogleOAuthClientSecret, cfg.GoogleRedirectURL, nil)
 		if err != nil {
 			return errors.New("calendar OAuth unavailable")
@@ -86,16 +97,12 @@ func serve() error {
 		if err != nil {
 			return errors.New("calendar connection service unavailable")
 		}
-		calendarScreens, err = application.NewCalendarScreens(sourceRepository)
-		if err != nil {
-			return errors.New("calendar screen service unavailable")
-		}
 		fetcher, err = application.NewFetcher(sourceRepository, sourceConnections, googlecalendar.NewCalendarClient(nil))
 		if err != nil {
 			return errors.New("calendar fetch service unavailable")
 		}
 	}
-	handler, err := web.NewHandlerWithConnections(ctx, cfg, repository, sourceConnections, calendarScreens, nil)
+	handler, err := web.NewHandlerWithSettings(ctx, cfg, repository, planning, sourceConnections, calendarScreens, nil)
 	if err != nil {
 		return errors.New("OIDC provider unavailable")
 	}

@@ -31,6 +31,7 @@ type Repository interface {
 	GetOccurrence(context.Context, uuid.UUID, string, string) (calendardomain.Occurrence, error)
 	GetPreferences(context.Context) (calendardomain.Preferences, error)
 	UpdatePreferences(context.Context, domain.ID, int64, int64, string) (calendardomain.Preferences, error)
+	UpdateDisplayTimezone(context.Context, int64, string) (calendardomain.Preferences, error)
 	AdvanceSchedulerCursor(context.Context, *uuid.UUID) error
 	SaveSettingsSnapshot(context.Context, domain.SettingsSnapshot) error
 	DeleteSource(context.Context, domain.ID) error

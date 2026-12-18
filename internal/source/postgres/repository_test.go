@@ -59,6 +59,41 @@ VALUES ($1, 'synthetic-primary', 'reader', true)`, uuid.UUID(source.ID)); err !=
 	}
 }
 
+// Contract: An owner can change display timezone before connecting a calendar source without moving the scheduler cursor or source revision.
+// Why: Presentation preferences must not depend on Google credentials or alter fetch scheduling state.
+// Risk: Coupled updates could skip a source or make its stored revision stale during initial setup.
+func TestRepositoryUpdatesDisplayTimezoneWithoutChangingSourceState(t *testing.T) {
+	repository, ctx := openTestRepository(t)
+	source := createTestSource(t, ctx, repository, "Synthetic timezone source")
+	cursor := uuid.UUID(source.ID)
+	if err := repository.AdvanceSchedulerCursor(ctx, &cursor); err != nil {
+		t.Fatalf("set scheduler cursor fixture: %v", err)
+	}
+	preferences, err := repository.GetPreferences(ctx)
+	if err != nil {
+		t.Fatalf("read initial preferences: %v", err)
+	}
+
+	updated, err := repository.UpdateDisplayTimezone(ctx, preferences.Revision, "Asia/Tokyo")
+	if err != nil {
+		t.Fatalf("update display timezone without a connected source: %v", err)
+	}
+	currentSource, err := repository.GetSource(ctx, source.ID)
+	if err != nil {
+		t.Fatalf("read source after timezone update: %v", err)
+	}
+	if updated.DisplayTimezone != "Asia/Tokyo" || updated.Revision != preferences.Revision+1 ||
+		updated.SchedulerSourceCursor == nil || *updated.SchedulerSourceCursor != uuid.UUID(source.ID) || currentSource.Revision != source.Revision {
+		t.Fatal("timezone update changed unrelated scheduler/source state or was not persisted")
+	}
+	if _, err := repository.UpdateDisplayTimezone(ctx, preferences.Revision, "UTC"); !errors.Is(err, sourcedomain.ErrConflict) {
+		t.Fatalf("timezone update with stale preferences revision error = %v, want conflict", err)
+	}
+	if _, err := repository.UpdateDisplayTimezone(ctx, updated.Revision, "not/a-timezone"); !errors.Is(err, calendardomain.ErrCorruptCalendar) {
+		t.Fatalf("timezone update with invalid location error = %v, want invalid timezone", err)
+	}
+}
+
 // Contract: ADR-0095 / runtime-calendar-storage-and-credential-encryption.
 // Why: A database row must not expose refresh tokens, and credentials must remain bound to their source and auth epoch.
 // Risk: A database dump, duplicate account connection, or over-privileged runtime role could expose or corrupt private data.
