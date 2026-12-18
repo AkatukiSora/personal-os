@@ -12,6 +12,7 @@ import (
 	captureapplication "github.com/AkatukiSora/personal-os/internal/capture/application"
 	"github.com/AkatukiSora/personal-os/internal/capture/domain"
 	"github.com/AkatukiSora/personal-os/internal/config"
+	planningapplication "github.com/AkatukiSora/personal-os/internal/planning/application"
 	sourceapplication "github.com/AkatukiSora/personal-os/internal/source/application"
 	"github.com/AkatukiSora/personal-os/internal/source/googlecalendar"
 	"github.com/alexedwards/scs/v2"
@@ -47,11 +48,13 @@ type pageData struct {
 	Captures          []domain.Capture
 	SourcesAvailable  bool
 	CalendarAvailable bool
+	PlanningAvailable bool
 	CSRFField         template.HTML
 }
 
 type server struct {
 	captures        *captureapplication.Captures
+	planning        *planningapplication.Planning
 	sources         *sourceapplication.Connections
 	calendarScreens *sourceapplication.CalendarScreens
 	oidc            oidcProvider
@@ -88,6 +91,7 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 </form>
 {{if .SourcesAvailable}}<p><a href="/settings/sources">予定ソースの管理</a></p>{{end}}
 {{if .CalendarAvailable}}<p><a href="/calendar">次の予定</a></p>{{end}}
+{{if .PlanningAvailable}}<p><a href="/settings/planning">本人設定・登録経路</a></p>{{end}}
 <h2>受信箱</h2>
 {{if .Captures}}
 <ul>
@@ -144,6 +148,23 @@ func NewHandlerWithConnections(ctx context.Context, cfg config.Runtime, repo cap
 	return newHandlerWithConnections(cfg, repo, provider, sessions, systemClock{}, sources, calendarScreens), nil
 }
 
+func NewHandlerWithSettings(ctx context.Context, cfg config.Runtime, repo captureapplication.Repository, planning *planningapplication.Planning, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens, oidcClient *http.Client) (http.Handler, error) {
+	provider, err := newOIDCRP(ctx, cfg, oidcClient)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.GoogleCalendarEnabled && (sources == nil || calendarScreens == nil) {
+		return nil, errors.New("calendar services unavailable")
+	}
+	if planning != nil && calendarScreens == nil {
+		return nil, errors.New("planning settings repository unavailable")
+	}
+	if !cfg.GoogleCalendarEnabled {
+		sources = nil
+	}
+	return newHandlerWithSettings(cfg, repo, provider, newSessionManager(memstore.New()), systemClock{}, planning, sources, calendarScreens), nil
+}
+
 func newSessionManager(store scs.Store) *scs.SessionManager {
 	sessions := scs.New()
 	sessions.Store = store
@@ -164,7 +185,11 @@ func newHandler(cfg config.Runtime, repo captureapplication.Repository, provider
 }
 
 func newHandlerWithConnections(cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens) http.Handler {
-	s := &server{captures: captureapplication.NewCaptures(repo), sources: sources, calendarScreens: calendarScreens, oidc: provider, sessions: sessions, clock: clock, issuer: cfg.Issuer, ownerSubject: cfg.OwnerSubject}
+	return newHandlerWithSettings(cfg, repo, provider, sessions, clock, nil, sources, calendarScreens)
+}
+
+func newHandlerWithSettings(cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, planning *planningapplication.Planning, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens) http.Handler {
+	s := &server{captures: captureapplication.NewCaptures(repo), planning: planning, sources: sources, calendarScreens: calendarScreens, oidc: provider, sessions: sessions, clock: clock, issuer: cfg.Issuer, ownerSubject: cfg.OwnerSubject}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.index)
 	mux.HandleFunc("GET /login", s.login)
@@ -185,6 +210,12 @@ func newHandlerWithConnections(cfg config.Runtime, repo captureapplication.Repos
 	mux.HandleFunc("POST /settings/sources/{id}/calendars", s.saveCalendarSelection)
 	mux.HandleFunc("GET /calendar", s.calendar)
 	mux.HandleFunc("POST /calendar/preferences", s.saveCalendarPreferences)
+	mux.HandleFunc("GET /settings/planning", s.planningSettings)
+	mux.HandleFunc("POST /settings/planning/preferences", s.savePlanningPreferences)
+	mux.HandleFunc("POST /settings/planning/timezone", s.savePlanningTimezone)
+	mux.HandleFunc("POST /settings/planning/routes", s.createPlanningRoute)
+	mux.HandleFunc("POST /settings/planning/routes/{id}", s.updatePlanningRoute)
+	mux.HandleFunc("POST /settings/planning/routes/{id}/delete", s.deletePlanningRoute)
 
 	csrfHandler := csrf.Protect(cfg.CSRFKey[:],
 		csrf.Secure(true),
@@ -372,6 +403,7 @@ func (s *server) renderCaptures(w http.ResponseWriter, r *http.Request, status i
 		Captures:          captures,
 		SourcesAvailable:  s.sources != nil,
 		CalendarAvailable: s.calendarScreens != nil,
+		PlanningAvailable: s.planning != nil,
 		CSRFField:         csrf.TemplateField(r),
 	})
 }

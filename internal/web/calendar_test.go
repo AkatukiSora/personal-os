@@ -23,6 +23,7 @@ type calendarScreenTestRepository struct {
 	mu                    sync.Mutex
 	preferences           calendardomain.Preferences
 	overview              sourceapplication.CalendarOverview
+	schedulerCursor       *uuid.UUID
 	calendars             map[uuid.UUID][]calendardomain.Calendar
 	revisions             map[uuid.UUID]int64
 	sourceRevisions       map[uuid.UUID]int64
@@ -150,6 +151,27 @@ func (r *calendarScreenTestRepository) UpdatePreferences(_ context.Context, sour
 	}
 	if r.sourceRevisions[uuid.UUID(sourceID)] != sourceRevision || r.preferences.Revision != preferencesRevision {
 		return calendardomain.Preferences{}, sourcedomain.ErrConflict
+	}
+	if _, err := time.LoadLocation(timezone); err != nil {
+		return calendardomain.Preferences{}, calendardomain.ErrCorruptCalendar
+	}
+	r.preferences.DisplayTimezone = timezone
+	r.preferences.Revision++
+	r.preferences.UpdatedAt = time.Now().UTC()
+	return r.preferences, nil
+}
+
+func (r *calendarScreenTestRepository) UpdateDisplayTimezone(_ context.Context, expectedRevision int64, timezone string) (calendardomain.Preferences, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.failure != nil {
+		return calendardomain.Preferences{}, r.failure
+	}
+	if r.preferences.Revision != expectedRevision {
+		return calendardomain.Preferences{}, sourcedomain.ErrConflict
+	}
+	if timezone == "Local" {
+		return calendardomain.Preferences{}, calendardomain.ErrCorruptCalendar
 	}
 	if _, err := time.LoadLocation(timezone); err != nil {
 		return calendardomain.Preferences{}, calendardomain.ErrCorruptCalendar
