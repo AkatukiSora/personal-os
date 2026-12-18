@@ -41,6 +41,7 @@ type ConnectionRepository interface {
 	GetSource(context.Context, domain.ID) (domain.Source, error)
 	CompleteConnection(context.Context, domain.ID, int64, int64, string, domain.Credential) (domain.Source, error)
 	PauseSource(context.Context, domain.ID, int64) (domain.Source, error)
+	ResumeSource(context.Context, domain.ID, int64) (domain.Source, error)
 	DisconnectSource(context.Context, domain.ID, int64) (domain.Source, error)
 	SaveCredential(context.Context, domain.Credential) error
 	GetCredential(context.Context, domain.ID) (domain.Credential, error)
@@ -194,6 +195,10 @@ func (c *Connections) Complete(ctx context.Context, id domain.ID, expectedRevisi
 
 func (c *Connections) Pause(ctx context.Context, id domain.ID, expectedRevision int64) (domain.Source, error) {
 	return c.repository.PauseSource(ctx, id, expectedRevision)
+}
+
+func (c *Connections) Resume(ctx context.Context, id domain.ID, expectedRevision int64) (domain.Source, error) {
+	return c.repository.ResumeSource(ctx, id, expectedRevision)
 }
 
 func (c *Connections) Disconnect(ctx context.Context, id domain.ID, expectedRevision int64) (domain.Source, error) {

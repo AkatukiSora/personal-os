@@ -1,6 +1,6 @@
-# Web Capture の開発
+# Web アプリの開発
 
-段階1の Web アプリは、OIDC で本人を確認し、Capture を PostgreSQL に保存して一覧表示する。Capture は平文で保存される。段階1の画面では検索・削除を提供せず、保存した内容はデータベースに残る。Android のオフライン保存は後続段階の機能である。
+Web アプリは OIDC で本人を確認し、Capture を PostgreSQL に保存して一覧表示するほか、Google Calendar の接続・取得・対象選択・予定と取得状態の確認を提供する。Capture は平文で保存される。Capture 画面では検索・削除を提供せず、保存した内容はデータベースに残る。Android のオフライン保存は後続段階の機能である。
 
 ## 必要なもの
 

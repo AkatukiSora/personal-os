@@ -31,18 +31,19 @@ const (
 )
 
 type sourceRow struct {
-	ID, Label, Connection, ConnectLabel                string
-	Enabled                                            bool
-	Revision                                           int64
-	ShowConnect, ShowPause, ShowDisconnect             bool
-	ConnectPath, PausePath, DisconnectPath, DeletePath string
+	ID, Label, Connection, ConnectLabel                                           string
+	Enabled                                                                       bool
+	Revision                                                                      int64
+	ShowConnect, ShowPause, ShowResume, ShowResumeSetup, ShowDisconnect           bool
+	ConnectPath, PausePath, ResumePath, DisconnectPath, DeletePath, CalendarsPath string
 }
 
 type sourcePageData struct {
-	Message   string
-	Sources   []sourceRow
-	Next      string
-	CSRFField template.HTML
+	Message                  string
+	Sources                  []sourceRow
+	Next                     string
+	CSRFField                template.HTML
+	CalendarScreensAvailable bool
 }
 
 type deletePageData struct {
@@ -59,8 +60,11 @@ var sourcePageTemplate = template.Must(template.New("sources").Parse(`<!doctype 
 {{if .Sources}}<ul>{{range .Sources}}<li><h2>{{.Label}}</h2><p>接続: {{.Connection}} / 取込: {{if .Enabled}}有効{{else}}停止中{{end}}</p>
 {{if .ShowConnect}}<form action="{{.ConnectPath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><button type="submit">{{.ConnectLabel}}</button></form>{{end}}
 {{if .ShowPause}}<form action="{{.PausePath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><button type="submit">停止</button></form>{{end}}
+{{if .ShowResume}}<form action="{{.ResumePath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><button type="submit">予定取込を開始</button></form>{{else if .ShowResumeSetup}}<p>Calendar を選択し、表示 timezone を保存すると予定取込を開始できます。</p>{{end}}
 {{if .ShowDisconnect}}<form action="{{.DisconnectPath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><button type="submit">切断</button></form>{{end}}
-<form action="{{.DeletePath}}" method="get"><button type="submit">削除</button></form></li>{{end}}</ul>{{else}}<p>登録済みのソースはありません。</p>{{end}}
+<form action="{{.DeletePath}}" method="get"><button type="submit">削除</button></form>
+{{if $.CalendarScreensAvailable}}<p><a href="{{.CalendarsPath}}">対象 Calendar を選択</a></p>{{end}}
+</li>{{end}}</ul>{{else}}<p>登録済みのソースはありません。</p>{{end}}
 {{if .Next}}<p><a href="/settings/sources?after={{.Next}}">次のソース</a></p>{{end}}
 </main></body></html>`))
 
@@ -106,23 +110,39 @@ func (s *server) sourceList(w http.ResponseWriter, r *http.Request) {
 	rows := make([]sourceRow, 0, len(sources))
 	for _, source := range sources {
 		id := uuid.UUID(source.ID).String()
+		canResume, needsResumeSetup := false, false
+		if source.Connection == sourcedomain.ConnectionConnected && !source.Enabled && s.calendarScreens != nil {
+			canResume, err = s.calendarScreens.CanResume(r.Context(), uuid.UUID(source.ID))
+			if err != nil {
+				http.Error(w, "source settings unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			needsResumeSetup = !canResume
+		}
 		rows = append(rows, sourceRow{
-			ID:             id,
-			Label:          source.Label,
-			Connection:     sourceConnectionLabel(source.Connection),
-			Enabled:        source.Enabled,
-			Revision:       source.Revision,
-			ConnectLabel:   sourceConnectLabel(source),
-			ShowConnect:    source.Connection != sourcedomain.ConnectionConnected || !source.Enabled,
-			ShowPause:      source.Enabled && (source.Connection == sourcedomain.ConnectionConnected || source.Connection == sourcedomain.ConnectionReauth),
-			ShowDisconnect: source.Connection != sourcedomain.ConnectionDisconnected,
-			ConnectPath:    "/settings/sources/" + id + "/connect",
-			PausePath:      "/settings/sources/" + id + "/pause",
-			DisconnectPath: "/settings/sources/" + id + "/disconnect",
-			DeletePath:     "/settings/sources/" + id + "/delete",
+			ID:              id,
+			Label:           source.Label,
+			Connection:      sourceConnectionLabel(source.Connection),
+			Enabled:         source.Enabled,
+			Revision:        source.Revision,
+			ConnectLabel:    sourceConnectLabel(source),
+			ShowConnect:     source.Connection != sourcedomain.ConnectionConnected || !source.Enabled,
+			ShowPause:       source.Enabled && (source.Connection == sourcedomain.ConnectionConnected || source.Connection == sourcedomain.ConnectionReauth),
+			ShowResume:      canResume,
+			ShowResumeSetup: needsResumeSetup,
+			ShowDisconnect:  source.Connection != sourcedomain.ConnectionDisconnected,
+			ConnectPath:     "/settings/sources/" + id + "/connect",
+			PausePath:       "/settings/sources/" + id + "/pause",
+			ResumePath:      "/settings/sources/" + id + "/resume",
+			DisconnectPath:  "/settings/sources/" + id + "/disconnect",
+			DeletePath:      "/settings/sources/" + id + "/delete",
+			CalendarsPath:   "/settings/sources/" + id + "/calendars",
 		})
 	}
-	data := sourcePageData{Sources: rows, CSRFField: csrf.TemplateField(r), Message: s.sessions.PopString(r.Context(), googleMessageKey)}
+	data := sourcePageData{
+		Sources: rows, CSRFField: csrf.TemplateField(r), Message: s.sessions.PopString(r.Context(), googleMessageKey),
+		CalendarScreensAvailable: s.calendarScreens != nil,
+	}
 	if hasMore && len(sources) > 0 {
 		data.Next = uuid.UUID(sources[len(sources)-1].ID).String()
 	}
@@ -318,6 +338,13 @@ func (s *server) failGoogleConnection(w http.ResponseWriter, r *http.Request, me
 func (s *server) pauseSource(w http.ResponseWriter, r *http.Request) {
 	s.updateSource(w, r, func(ctx context.Context, id sourcedomain.ID, revision int64) error {
 		_, err := s.sources.Pause(ctx, id, revision)
+		return err
+	})
+}
+
+func (s *server) resumeSource(w http.ResponseWriter, r *http.Request) {
+	s.updateSource(w, r, func(ctx context.Context, id sourcedomain.ID, revision int64) error {
+		_, err := s.sources.Resume(ctx, id, revision)
 		return err
 	})
 }

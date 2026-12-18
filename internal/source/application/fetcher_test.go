@@ -276,6 +276,23 @@ func (fetchAPIStub) Event(context.Context, string, string, string, *string) (cal
 	return calendardomain.Occurrence{}, errors.New("synthetic lookup failure")
 }
 
+type resumeCycleRepository struct {
+	*fetchRepositoryStub
+	*connectionRepositoryStub
+}
+
+func (r *resumeCycleRepository) ListSources(ctx context.Context, after *sourcedomain.ID, limit int) ([]sourcedomain.Source, bool, error) {
+	return r.fetchRepositoryStub.ListSources(ctx, after, limit)
+}
+
+func (r *resumeCycleRepository) ResumeSource(ctx context.Context, id sourcedomain.ID, revision int64) (sourcedomain.Source, error) {
+	source, err := r.connectionRepositoryStub.ResumeSource(ctx, id, revision)
+	if err == nil {
+		r.fetchRepositoryStub.source = source
+	}
+	return source, err
+}
+
 // Contract: stage2-spec §6.2 and §8.2 / unknown-occurrence-freshness.
 // Why: A first-seen malformed row is not evidence that the source scan completed successfully.
 // Risk: Advancing last_success_at for unknown data would present stale or incomplete schedules as fresh.
@@ -348,6 +365,49 @@ func TestFetcherCyclesSourcesAcrossCursorWrap(t *testing.T) {
 	}
 	if catalogCalls != 3 {
 		t.Fatalf("single connected source catalog ran %d times across three cycles, want 3", catalogCalls)
+	}
+}
+
+// Contract: Explicitly resuming a connected paused source makes its selected Calendar run in the next fetch cycle.
+// Why: Connection and reauthorization intentionally leave acquisition paused until the owner starts it.
+// Risk: A resume action that does not reach the scheduler leaves the user's schedule stale indefinitely.
+func TestResumingConnectedSourceFetchesEventsOnNextCycle(t *testing.T) {
+	base := newFetchRepositoryStub(false)
+	calendar := calendardomain.Calendar{SourceID: uuid.UUID(base.source.ID), ID: "calendar-a", AccessRole: calendardomain.RoleReader, Selected: true}
+	base.calendars[calendar.ID] = calendar
+	repository := &resumeCycleRepository{
+		fetchRepositoryStub:      base,
+		connectionRepositoryStub: &connectionRepositoryStub{source: base.source},
+	}
+	keyring, err := sourcedomain.NewKeyring("synthetic-resume-key", map[string][32]byte{"synthetic-resume-key": {1, 2, 3}})
+	if err != nil {
+		t.Fatal("configure synthetic resume keyring")
+	}
+	connections, err := NewConnections(repository, &googleOAuthStub{}, keyring)
+	if err != nil {
+		t.Fatal("construct source connections")
+	}
+	revision := base.source.Revision
+	resumed, err := connections.Resume(context.Background(), base.source.ID, revision)
+	if err != nil || !resumed.Enabled || resumed.Revision != revision+1 {
+		t.Fatalf("resume connected source = (%v, %v), want enabled source with advanced revision", resumed.Enabled, err)
+	}
+	var eventsCalls int
+	fetcher, err := NewFetcher(repository, fetchTokenStub{}, fetchAPIStub{
+		catalog: CatalogPage{Calendars: []CalendarInfo{{ID: calendar.ID, AccessRole: calendardomain.RoleReader}}},
+		events: func(context.Context, string, string) (OccurrencePage, error) {
+			eventsCalls++
+			return OccurrencePage{}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal("construct synthetic fetcher")
+	}
+	if err := fetcher.Cycle(context.Background()); err != nil {
+		t.Fatalf("run fetch cycle after resume: %v", err)
+	}
+	if eventsCalls != 1 {
+		t.Fatalf("events API calls after explicit resume = %d, want 1", eventsCalls)
 	}
 }
 

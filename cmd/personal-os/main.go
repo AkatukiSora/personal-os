@@ -70,6 +70,7 @@ func serve() error {
 
 	var sourceRepository *sourcepostgres.Repository
 	var sourceConnections *application.Connections
+	var calendarScreens *application.CalendarScreens
 	var fetcher *application.Fetcher
 	if cfg.GoogleCalendarEnabled {
 		sourceRepository, err = sourcepostgres.Open(ctx, cfg.DatabaseURL)
@@ -85,12 +86,16 @@ func serve() error {
 		if err != nil {
 			return errors.New("calendar connection service unavailable")
 		}
+		calendarScreens, err = application.NewCalendarScreens(sourceRepository)
+		if err != nil {
+			return errors.New("calendar screen service unavailable")
+		}
 		fetcher, err = application.NewFetcher(sourceRepository, sourceConnections, googlecalendar.NewCalendarClient(nil))
 		if err != nil {
 			return errors.New("calendar fetch service unavailable")
 		}
 	}
-	handler, err := web.NewHandlerWithConnections(ctx, cfg, repository, sourceConnections, nil)
+	handler, err := web.NewHandlerWithConnections(ctx, cfg, repository, sourceConnections, calendarScreens, nil)
 	if err != nil {
 		return errors.New("OIDC provider unavailable")
 	}

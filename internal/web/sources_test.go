@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
 	"github.com/AkatukiSora/personal-os/internal/config"
 	sourceapplication "github.com/AkatukiSora/personal-os/internal/source/application"
 	sourcedomain "github.com/AkatukiSora/personal-os/internal/source/domain"
@@ -110,6 +112,23 @@ func (r *sourceWebRepository) PauseSource(_ context.Context, id sourcedomain.ID,
 		return sourcedomain.Source{}, sourcedomain.ErrConflict
 	}
 	source.Enabled = false
+	source.Revision++
+	source.UpdatedAt = time.Now().UTC()
+	r.sources[id] = source
+	return source, nil
+}
+
+func (r *sourceWebRepository) ResumeSource(_ context.Context, id sourcedomain.ID, revision int64) (sourcedomain.Source, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	source, exists := r.sources[id]
+	if !exists {
+		return sourcedomain.Source{}, sourcedomain.ErrNotFound
+	}
+	if source.Revision != revision || source.Connection != sourcedomain.ConnectionConnected || source.Enabled {
+		return sourcedomain.Source{}, sourcedomain.ErrConflict
+	}
+	source.Enabled = true
 	source.Revision++
 	source.UpdatedAt = time.Now().UTC()
 	r.sources[id] = source
@@ -244,8 +263,9 @@ func (o *sourceWebOAuth) exchanges() (int, string, string) {
 
 type sourceWebHarness struct {
 	*webHarness
-	sourceRepo *sourceWebRepository
-	oauth      *sourceWebOAuth
+	sourceRepo   *sourceWebRepository
+	oauth        *sourceWebOAuth
+	calendarRepo *calendarScreenTestRepository
 }
 
 func newSourceWebHarness(t *testing.T) *sourceWebHarness {
@@ -273,8 +293,13 @@ func newSourceWebHarness(t *testing.T) *sourceWebHarness {
 	if err != nil {
 		t.Fatal("create Google source connections")
 	}
+	calendarRepo := newCalendarScreenTestRepository(clock.Now())
+	calendarScreens, err := sourceapplication.NewCalendarScreens(calendarRepo)
+	if err != nil {
+		t.Fatal("create calendar screens")
+	}
 	captureRepo := newMemoryRepository()
-	handler := newHandlerWithConnections(cfg, captureRepo, provider, newSessionManager(memstore.New()), clock, connections)
+	handler := newHandlerWithConnections(cfg, captureRepo, provider, newSessionManager(memstore.New()), clock, connections, calendarScreens)
 	app := httptest.NewTLSServer(handler)
 	t.Cleanup(app.Close)
 	jar, err := cookiejar.New(nil)
@@ -286,7 +311,7 @@ func newSourceWebHarness(t *testing.T) *sourceWebHarness {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &sourceWebHarness{
 		webHarness: &webHarness{app: app, idp: idp, client: client, clock: clock, repo: captureRepo},
-		sourceRepo: sourceRepo, oauth: oauth,
+		sourceRepo: sourceRepo, oauth: oauth, calendarRepo: calendarRepo,
 	}
 }
 
@@ -747,6 +772,68 @@ func TestSourceLifecycleHTTPRequiresCurrentRevisionAndExplicitDeletion(t *testin
 	}
 }
 
+// Contract: the owner can explicitly resume a ready, paused source with CSRF and its current revision.
+// Why: Initial connection and reauthorization must remain paused until the owner starts acquisition.
+// Risk: Missing or stale controls can either keep the product unusable or start an outdated source state.
+func TestSourceResumeHTTPRequiresOwnerCSRFAndCurrentRevision(t *testing.T) {
+	h := newSourceWebHarness(t)
+	unauthenticated, err := h.client.Get(h.app.URL + "/settings/sources")
+	if err != nil {
+		t.Fatal("request source settings without an owner session")
+	}
+	closeBody(t, unauthenticated.Body)
+	if unauthenticated.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated source settings status = %d, want 401", unauthenticated.StatusCode)
+	}
+	closeBody(t, h.login(t).Body)
+	source := connectedCalendarSource(t, h, "Synthetic paused source")
+	source.Enabled = false
+	h.sourceRepo.mu.Lock()
+	h.sourceRepo.sources[source.ID] = source
+	h.sourceRepo.mu.Unlock()
+	h.calendarRepo.setCalendars(uuid.UUID(source.ID), []calendardomain.Calendar{{
+		SourceID: uuid.UUID(source.ID), ID: "primary", Selected: true,
+	}}, source.Revision)
+	h.calendarRepo.mu.Lock()
+	h.calendarRepo.preferences.Revision++
+	h.calendarRepo.mu.Unlock()
+
+	page, err := h.client.Get(h.app.URL + "/settings/sources")
+	if err != nil {
+		t.Fatal("request source settings as owner")
+	}
+	body := readResponse(t, page)
+	closeBody(t, page.Body)
+	if page.StatusCode != http.StatusOK || !strings.Contains(body, "/resume") || !strings.Contains(body, "予定取込を開始") {
+		t.Fatal("ready paused source did not offer the explicit resume action")
+	}
+	path := "/settings/sources/" + uuid.UUID(source.ID).String() + "/resume"
+	csrf := calendarCSRFToken(t, body)
+	withoutCSRF := h.post(t, path, url.Values{"revision": {fmt.Sprint(source.Revision)}})
+	closeBody(t, withoutCSRF.Body)
+	if withoutCSRF.StatusCode != http.StatusForbidden {
+		t.Fatalf("resume without CSRF status = %d, want 403", withoutCSRF.StatusCode)
+	}
+	resumed := h.post(t, path, url.Values{
+		"revision": {fmt.Sprint(source.Revision)}, csrfFormField: {csrf},
+	})
+	closeBody(t, resumed.Body)
+	if resumed.StatusCode != http.StatusSeeOther {
+		t.Fatalf("resume status = %d, want redirect", resumed.StatusCode)
+	}
+	stored, err := h.sourceRepo.GetSource(context.Background(), source.ID)
+	if err != nil || !stored.Enabled || stored.Revision != source.Revision+1 {
+		t.Fatal("resume did not enable the source and advance its revision")
+	}
+	stale := h.post(t, path, url.Values{
+		"revision": {fmt.Sprint(source.Revision)}, csrfFormField: {csrf},
+	})
+	closeBody(t, stale.Body)
+	if stale.StatusCode != http.StatusConflict {
+		t.Fatalf("resume with stale revision status = %d, want 409", stale.StatusCode)
+	}
+}
+
 // Contract: stopping a source over HTTP during reauthorization invalidates the in-flight callback and retains its existing credential.
 // Why: Owner changes during code exchange must win over a delayed provider response.
 // Risk: A late callback could otherwise replace credentials after the source was stopped.
@@ -854,7 +941,7 @@ func TestNewHandlerStartsHTTPServerWithGoogleCalendarEnabled(t *testing.T) {
 	for i := range cfg.CSRFKey {
 		cfg.CSRFKey[i] = byte(i + 1)
 	}
-	handler, err := NewHandler(context.Background(), cfg, newMemoryRepository(), newSourceWebRepository(), idp.server.Client())
+	handler, err := NewHandler(context.Background(), cfg, newMemoryRepository(), newSourceWebRepository(), newCalendarScreenTestRepository(time.Now()), idp.server.Client())
 	if err != nil {
 		t.Fatalf("create Google-enabled handler: %v", err)
 	}
@@ -867,6 +954,14 @@ func TestNewHandlerStartsHTTPServerWithGoogleCalendarEnabled(t *testing.T) {
 	closeBody(t, response.Body)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("server home status = %d, want 200", response.StatusCode)
+	}
+	calendarResponse, err := app.Client().Get(app.URL + "/calendar")
+	if err != nil {
+		t.Fatal("request calendar route from the Google-enabled handler")
+	}
+	closeBody(t, calendarResponse.Body)
+	if calendarResponse.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated calendar route status = %d, want 401 rather than an unregistered route", calendarResponse.StatusCode)
 	}
 }
 

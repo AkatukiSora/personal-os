@@ -40,24 +40,26 @@ type systemClock struct{}
 func (systemClock) Now() time.Time { return time.Now() }
 
 type pageData struct {
-	Authenticated    bool
-	CaptureID        string
-	Body             string
-	Message          string
-	Captures         []domain.Capture
-	SourcesAvailable bool
-	CSRFField        template.HTML
+	Authenticated     bool
+	CaptureID         string
+	Body              string
+	Message           string
+	Captures          []domain.Capture
+	SourcesAvailable  bool
+	CalendarAvailable bool
+	CSRFField         template.HTML
 }
 
 type server struct {
-	captures       *captureapplication.Captures
-	sources        *sourceapplication.Connections
-	oidc           oidcProvider
-	sessions       *scs.SessionManager
-	clock          clock
-	issuer         string
-	ownerSubject   string
-	oauthSessionMu sync.Mutex
+	captures        *captureapplication.Captures
+	sources         *sourceapplication.Connections
+	calendarScreens *sourceapplication.CalendarScreens
+	oidc            oidcProvider
+	sessions        *scs.SessionManager
+	clock           clock
+	issuer          string
+	ownerSubject    string
+	oauthSessionMu  sync.Mutex
 }
 
 var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
@@ -85,6 +87,7 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 <button type="submit">ログアウト</button>
 </form>
 {{if .SourcesAvailable}}<p><a href="/settings/sources">予定ソースの管理</a></p>{{end}}
+{{if .CalendarAvailable}}<p><a href="/calendar">次の予定</a></p>{{end}}
 <h2>受信箱</h2>
 {{if .Captures}}
 <ul>
@@ -100,13 +103,14 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 </body>
 </html>`))
 
-func NewHandler(ctx context.Context, cfg config.Runtime, repo captureapplication.Repository, connectionRepo sourceapplication.ConnectionRepository, oidcClient *http.Client) (http.Handler, error) {
+func NewHandler(ctx context.Context, cfg config.Runtime, repo captureapplication.Repository, connectionRepo sourceapplication.ConnectionRepository, calendarRepository sourceapplication.CalendarScreensRepository, oidcClient *http.Client) (http.Handler, error) {
 	provider, err := newOIDCRP(ctx, cfg, oidcClient)
 	if err != nil {
 		return nil, err
 	}
 	sessions := newSessionManager(memstore.New())
 	var sources *sourceapplication.Connections
+	var calendarScreens *sourceapplication.CalendarScreens
 	if cfg.GoogleCalendarEnabled {
 		oauth, err := googlecalendar.NewOAuth(cfg.GoogleOAuthClientID, cfg.GoogleOAuthClientSecret, cfg.GoogleRedirectURL, nil)
 		if err != nil {
@@ -116,23 +120,28 @@ func NewHandler(ctx context.Context, cfg config.Runtime, repo captureapplication
 		if err != nil {
 			return nil, err
 		}
+		calendarScreens, err = sourceapplication.NewCalendarScreens(calendarRepository)
+		if err != nil {
+			return nil, err
+		}
 	}
-	return newHandlerWithConnections(cfg, repo, provider, sessions, systemClock{}, sources), nil
+	return newHandlerWithConnections(cfg, repo, provider, sessions, systemClock{}, sources, calendarScreens), nil
 }
 
-func NewHandlerWithConnections(ctx context.Context, cfg config.Runtime, repo captureapplication.Repository, sources *sourceapplication.Connections, oidcClient *http.Client) (http.Handler, error) {
+func NewHandlerWithConnections(ctx context.Context, cfg config.Runtime, repo captureapplication.Repository, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens, oidcClient *http.Client) (http.Handler, error) {
 	provider, err := newOIDCRP(ctx, cfg, oidcClient)
 	if err != nil {
 		return nil, err
 	}
-	if cfg.GoogleCalendarEnabled && sources == nil {
-		return nil, errors.New("calendar connection service unavailable")
+	if cfg.GoogleCalendarEnabled && (sources == nil || calendarScreens == nil) {
+		return nil, errors.New("calendar services unavailable")
 	}
 	sessions := newSessionManager(memstore.New())
 	if !cfg.GoogleCalendarEnabled {
 		sources = nil
+		calendarScreens = nil
 	}
-	return newHandlerWithConnections(cfg, repo, provider, sessions, systemClock{}, sources), nil
+	return newHandlerWithConnections(cfg, repo, provider, sessions, systemClock{}, sources, calendarScreens), nil
 }
 
 func newSessionManager(store scs.Store) *scs.SessionManager {
@@ -151,11 +160,11 @@ func newSessionManager(store scs.Store) *scs.SessionManager {
 }
 
 func newHandler(cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock) http.Handler {
-	return newHandlerWithConnections(cfg, repo, provider, sessions, clock, nil)
+	return newHandlerWithConnections(cfg, repo, provider, sessions, clock, nil, nil)
 }
 
-func newHandlerWithConnections(cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, sources *sourceapplication.Connections) http.Handler {
-	s := &server{captures: captureapplication.NewCaptures(repo), sources: sources, oidc: provider, sessions: sessions, clock: clock, issuer: cfg.Issuer, ownerSubject: cfg.OwnerSubject}
+func newHandlerWithConnections(cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens) http.Handler {
+	s := &server{captures: captureapplication.NewCaptures(repo), sources: sources, calendarScreens: calendarScreens, oidc: provider, sessions: sessions, clock: clock, issuer: cfg.Issuer, ownerSubject: cfg.OwnerSubject}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.index)
 	mux.HandleFunc("GET /login", s.login)
@@ -168,9 +177,14 @@ func newHandlerWithConnections(cfg config.Runtime, repo captureapplication.Repos
 	mux.HandleFunc("POST /settings/sources/{id}/connect", s.connectGoogleSource)
 	mux.HandleFunc("GET /settings/sources/google/callback", s.googleCallback)
 	mux.HandleFunc("POST /settings/sources/{id}/pause", s.pauseSource)
+	mux.HandleFunc("POST /settings/sources/{id}/resume", s.resumeSource)
 	mux.HandleFunc("POST /settings/sources/{id}/disconnect", s.disconnectSource)
 	mux.HandleFunc("GET /settings/sources/{id}/delete", s.confirmSourceDelete)
 	mux.HandleFunc("POST /settings/sources/{id}/delete", s.deleteSource)
+	mux.HandleFunc("GET /settings/sources/{id}/calendars", s.calendarSelection)
+	mux.HandleFunc("POST /settings/sources/{id}/calendars", s.saveCalendarSelection)
+	mux.HandleFunc("GET /calendar", s.calendar)
+	mux.HandleFunc("POST /calendar/preferences", s.saveCalendarPreferences)
 
 	csrfHandler := csrf.Protect(cfg.CSRFKey[:],
 		csrf.Secure(true),
@@ -351,13 +365,14 @@ func (s *server) renderCaptures(w http.ResponseWriter, r *http.Request, status i
 		id = freshCaptureID()
 	}
 	s.render(w, status, pageData{
-		Authenticated:    true,
-		CaptureID:        id,
-		Body:             body,
-		Message:          message,
-		Captures:         captures,
-		SourcesAvailable: s.sources != nil,
-		CSRFField:        csrf.TemplateField(r),
+		Authenticated:     true,
+		CaptureID:         id,
+		Body:              body,
+		Message:           message,
+		Captures:          captures,
+		SourcesAvailable:  s.sources != nil,
+		CalendarAvailable: s.calendarScreens != nil,
+		CSRFField:         csrf.TemplateField(r),
 	})
 }
 
