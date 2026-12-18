@@ -106,7 +106,7 @@ func TestLoadGoogleCalendarReadsOnlyConfiguredPrivateSecrets(t *testing.T) {
 	secretsDir := configFixture(t, make([]byte, 32))
 	configPath := os.Getenv("PERSONAL_OS_CONFIG_FILE")
 	secretFiles := map[string]string{
-		"google-client.json": `{"web":{"client_id":"synthetic-google-client","client_secret":"synthetic-google-secret"}}`,
+		"google-client.json":  `{"web":{"client_id":"synthetic-google-client","client_secret":"synthetic-google-secret"}}`,
 		"google-keyring.json": `{"active_key_id":"calendar-test","keys":{"calendar-test":"` + strings.Repeat("01", 32) + `"}}`,
 	}
 	for name, content := range secretFiles {

@@ -80,7 +80,7 @@ func (o *OAuth) Exchange(ctx context.Context, code, verifier string) (applicatio
 	}, nil
 }
 
-func (o *OAuth) PrimaryCalendar(ctx context.Context, accessToken string) (string, error) {
+func (o *OAuth) PrimaryCalendar(ctx context.Context, accessToken string) (calendarID string, retErr error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, calendarEndpoint, nil)
 	if err != nil {
 		return "", errors.New("Google Calendar account verification failed")
@@ -90,7 +90,12 @@ func (o *OAuth) PrimaryCalendar(ctx context.Context, accessToken string) (string
 	if err != nil {
 		return "", errors.New("Google Calendar account verification failed")
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			calendarID = ""
+			retErr = errors.New("Google Calendar account verification failed")
+		}
+	}()
 	if response.StatusCode != http.StatusOK {
 		return "", errors.New("Google Calendar account verification failed")
 	}

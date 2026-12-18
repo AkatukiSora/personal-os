@@ -21,34 +21,34 @@ const GoogleCalendarRedirectURL = "https://personal-os.sora-lab.dev/settings/sou
 const maxGoogleSecretFileBytes = 16 * 1024
 
 type Runtime struct {
-	ListenAddr               string
-	DatabaseURL              string
-	Issuer                   string
-	ClientID                 string
-	RedirectURL              string
-	OwnerSubject             string
-	ClientSecret             string
-	CSRFKey                  [32]byte
-	GoogleCalendarEnabled    bool
-	GoogleOAuthClientID      string
-	GoogleOAuthClientSecret  string
-	GoogleRedirectURL        string
-	GoogleTokenKeyring       *sourcedomain.Keyring
+	ListenAddr              string
+	DatabaseURL             string
+	Issuer                  string
+	ClientID                string
+	RedirectURL             string
+	OwnerSubject            string
+	ClientSecret            string
+	CSRFKey                 [32]byte
+	GoogleCalendarEnabled   bool
+	GoogleOAuthClientID     string
+	GoogleOAuthClientSecret string
+	GoogleRedirectURL       string
+	GoogleTokenKeyring      *sourcedomain.Keyring
 }
 
 type fileConfig struct {
-	ListenAddr       string `json:"listen_addr"`
-	DatabaseURLFile  string `json:"database_url_file"`
-	Issuer           string `json:"issuer"`
-	ClientID         string `json:"client_id"`
-	RedirectURL      string `json:"redirect_url"`
-	OwnerSubject     string `json:"owner_subject"`
-	ClientSecretFile         string `json:"client_secret_file"`
-	CSRFKeyFile              string `json:"csrf_key_file"`
-	GoogleCalendarEnabled    bool   `json:"google_calendar_enabled"`
-	GoogleOAuthClientFile    string `json:"google_oauth_client_file"`
-	GoogleTokenKeyringFile   string `json:"google_token_keyring_file"`
-	GoogleRedirectURL        string `json:"google_redirect_url"`
+	ListenAddr             string `json:"listen_addr"`
+	DatabaseURLFile        string `json:"database_url_file"`
+	Issuer                 string `json:"issuer"`
+	ClientID               string `json:"client_id"`
+	RedirectURL            string `json:"redirect_url"`
+	OwnerSubject           string `json:"owner_subject"`
+	ClientSecretFile       string `json:"client_secret_file"`
+	CSRFKeyFile            string `json:"csrf_key_file"`
+	GoogleCalendarEnabled  bool   `json:"google_calendar_enabled"`
+	GoogleOAuthClientFile  string `json:"google_oauth_client_file"`
+	GoogleTokenKeyringFile string `json:"google_token_keyring_file"`
+	GoogleRedirectURL      string `json:"google_redirect_url"`
 }
 
 func Load() (Runtime, error) {

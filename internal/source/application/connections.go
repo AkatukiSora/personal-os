@@ -15,9 +15,9 @@ import (
 const GoogleCalendarScope = "https://www.googleapis.com/auth/calendar.readonly"
 
 var (
-	ErrAuthorizationRejected = errors.New("Google Calendar authorization rejected")
-	ErrCalendarVerification  = errors.New("Google Calendar account could not be verified")
-	ErrCredentialStorage    = errors.New("Google Calendar credential could not be stored")
+	ErrAuthorizationRejected = errors.New("calendar authorization rejected")
+	ErrCalendarVerification  = errors.New("calendar account could not be verified")
+	ErrCredentialStorage     = errors.New("calendar credential could not be stored")
 )
 
 type GoogleOAuth interface {
@@ -55,7 +55,7 @@ type Connections struct {
 
 func NewConnections(repository ConnectionRepository, oauth GoogleOAuth, keyring *domain.Keyring) (*Connections, error) {
 	if repository == nil || oauth == nil || keyring == nil {
-		return nil, errors.New("Google Calendar connection dependencies unavailable")
+		return nil, errors.New("calendar connection dependencies unavailable")
 	}
 	return &Connections{repository: repository, oauth: oauth, keyring: keyring, locks: make(map[domain.ID]*sync.Mutex)}, nil
 }
@@ -67,7 +67,7 @@ func (c *Connections) List(ctx context.Context, after *domain.ID) ([]domain.Sour
 func (c *Connections) Create(ctx context.Context, label string) (domain.Source, error) {
 	id, err := uuid.NewRandom()
 	if err != nil {
-		return domain.Source{}, errors.New("Google Calendar source unavailable")
+		return domain.Source{}, errors.New("calendar source unavailable")
 	}
 	source, err := domain.NewGoogleCalendarSource(domain.ID(id), label)
 	if err != nil {
@@ -196,13 +196,13 @@ func (c *Connections) RefreshAccessToken(ctx context.Context, id domain.ID) (str
 	}
 	refreshToken, err := c.keyring.DecryptRefreshToken(credential)
 	if err != nil {
-		return "", errors.New("Google Calendar credential unavailable")
+		return "", errors.New("calendar credential unavailable")
 	}
 	refreshCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	tokens, err := c.oauth.Refresh(refreshCtx, refreshToken)
 	if err != nil || tokens.AccessToken == "" {
-		return "", errors.New("Google Calendar token refresh failed")
+		return "", errors.New("calendar token refresh failed")
 	}
 	rotatedRefreshToken := tokens.RefreshToken
 	if rotatedRefreshToken == "" {
@@ -211,11 +211,11 @@ func (c *Connections) RefreshAccessToken(ctx context.Context, id domain.ID) (str
 	if rotatedRefreshToken != refreshToken || c.keyring.NeedsReencryption(credential) {
 		updatedCredential, err := c.keyring.EncryptRefreshToken(id, rotatedRefreshToken)
 		if err != nil {
-			return "", errors.New("Google Calendar credential update failed")
+			return "", errors.New("calendar credential update failed")
 		}
 		updatedCredential.AuthEpoch = credential.AuthEpoch
 		if err := c.repository.SaveCredential(ctx, updatedCredential); err != nil {
-			return "", errors.New("Google Calendar credential update failed")
+			return "", errors.New("calendar credential update failed")
 		}
 	}
 	current, err := c.repository.GetSource(ctx, id)
