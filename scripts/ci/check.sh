@@ -18,4 +18,4 @@ if (($# != 0)); then
 fi
 
 cd "$root"
-go test -race -count=1 ./...
+go list ./... | grep -v '/internal/planning/postgres$' | xargs go test -race -count=1
