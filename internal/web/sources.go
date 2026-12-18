@@ -289,8 +289,8 @@ func (s *server) googleCallback(w http.ResponseWriter, r *http.Request) {
 
 type googlePending struct {
 	state, verifier, issuer, subject string
-	sourceID sourcedomain.ID
-	revision, authEpoch, expiresAt int64
+	sourceID                         sourcedomain.ID
+	revision, authEpoch, expiresAt   int64
 }
 
 func (s *server) consumeGooglePending(ctx context.Context) googlePending {

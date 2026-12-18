@@ -249,11 +249,12 @@ func TestFailedReauthorizationPreservesExistingCredential(t *testing.T) {
 	if err != nil || stored.Connection != domain.ConnectionReauth || !stored.Enabled || stored.Revision != 3 || stored.AuthEpoch != 1 {
 		t.Fatal("failed reauthorization changed the saved source state")
 	}
-	credential, err := repository.GetCredential(context.Background(), id)
-	if err != nil {
+	// GetCredential intentionally hides credentials of a source that is not connected,
+	// so inspect the stored credential directly.
+	if repository.credential == nil {
 		t.Fatal("failed reauthorization removed the prior credential")
 	}
-	refreshToken, err := keyring.DecryptRefreshToken(credential)
+	refreshToken, err := keyring.DecryptRefreshToken(*repository.credential)
 	if err != nil || refreshToken != "synthetic-old-refresh-token" {
 		t.Fatal("failed reauthorization replaced the prior credential")
 	}
