@@ -48,7 +48,7 @@ func TestOAuthUsesSeparateReadOnlyPKCEFlowAndFixedEndpoints(t *testing.T) {
 			if request.Method != http.MethodPost {
 				t.Fatal("OAuth exchange did not use POST")
 			}
-			if _, ok := request.BasicAuth(); ok {
+			if _, _, ok := request.BasicAuth(); ok {
 				t.Fatal("OAuth client credentials used HTTP Basic authentication")
 			}
 			body, err := io.ReadAll(request.Body)
