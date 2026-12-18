@@ -120,6 +120,21 @@ func NewHandler(ctx context.Context, cfg config.Runtime, repo captureapplication
 	return newHandlerWithConnections(cfg, repo, provider, sessions, systemClock{}, sources), nil
 }
 
+func NewHandlerWithConnections(ctx context.Context, cfg config.Runtime, repo captureapplication.Repository, sources *sourceapplication.Connections, oidcClient *http.Client) (http.Handler, error) {
+	provider, err := newOIDCRP(ctx, cfg, oidcClient)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.GoogleCalendarEnabled && sources == nil {
+		return nil, errors.New("calendar connection service unavailable")
+	}
+	sessions := newSessionManager(memstore.New())
+	if !cfg.GoogleCalendarEnabled {
+		sources = nil
+	}
+	return newHandlerWithConnections(cfg, repo, provider, sessions, systemClock{}, sources), nil
+}
+
 func newSessionManager(store scs.Store) *scs.SessionManager {
 	sessions := scs.New()
 	sessions.Store = store

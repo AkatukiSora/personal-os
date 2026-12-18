@@ -19,8 +19,13 @@ type Repository interface {
 	SaveCredential(context.Context, domain.Credential) error
 	GetCredential(context.Context, domain.ID) (domain.Credential, error)
 	SaveCalendar(context.Context, calendardomain.Calendar, int64, int64, int64) error
+	ListCalendars(context.Context, uuid.UUID, *string, int, bool) ([]calendardomain.Calendar, bool, error)
+	SetCalendarCursor(context.Context, domain.ID, int64, int64, *string) error
 	SetCalendarSelected(context.Context, domain.ID, string, bool, int64) error
 	BeginFetch(context.Context, domain.ID, domain.FetchKind, string, int64, int64, time.Time) (domain.FetchStatus, error)
+	CheckFetch(context.Context, domain.ID, domain.FetchKind, string, int64, int64, int64) error
+	SaveCatalogProgress(context.Context, domain.ID, int64, int64, int64, *string, *time.Time, *time.Time) error
+	ListOccurrenceIDs(context.Context, uuid.UUID, string, *string, int, time.Time) ([]string, bool, error)
 	SaveFetchStatus(context.Context, domain.FetchStatus) error
 	SaveOccurrence(context.Context, calendardomain.Occurrence, int64, int64, int64) error
 	GetOccurrence(context.Context, uuid.UUID, string, string) (calendardomain.Occurrence, error)

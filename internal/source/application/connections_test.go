@@ -142,6 +142,7 @@ func (r *connectionRepositoryStub) MarkReauthRequired(_ context.Context, id doma
 type googleOAuthStub struct {
 	exchangeCalls int
 	primaryCalls  int
+	refreshCalls  int
 	exchange      OAuthTokens
 	refresh       OAuthTokens
 	accountKey    string
@@ -167,6 +168,7 @@ func (o *googleOAuthStub) PrimaryCalendar(context.Context, string) (string, erro
 	return o.accountKey, o.primaryErr
 }
 func (o *googleOAuthStub) Refresh(context.Context, string) (OAuthTokens, error) {
+	o.refreshCalls++
 	if o.refreshHook != nil {
 		o.refreshHook()
 	}
@@ -419,6 +421,71 @@ func TestRefreshAccessTokenPersistsRotationWithoutExposingCredential(t *testing.
 	}
 	if err := repository.SaveCredential(context.Background(), stored); !errors.Is(err, domain.ErrConflict) {
 		t.Fatal("disconnected credential was restored")
+	}
+}
+
+// Contract: a valid access token is reused from memory and a matching 401 invalidation forces one refresh.
+// Why: Polling once per minute must not exchange a refresh token before its access token expires.
+// Risk: Excess token requests can consume quota; retaining a rejected token would repeat unauthorized calls.
+func TestRefreshAccessTokenCachesUntilInvalidated(t *testing.T) {
+	repository, keyring, id := newConnectedSource(t, true)
+	oauth := &googleOAuthStub{refresh: OAuthTokens{
+		AccessToken: "synthetic-access-token", ExpiresAt: time.Now().Add(time.Hour),
+	}}
+	connections, err := NewConnections(repository, oauth, keyring)
+	if err != nil {
+		t.Fatal("create connection service")
+	}
+	for range 2 {
+		if token, err := connections.RefreshAccessToken(context.Background(), id); err != nil || token != "synthetic-access-token" {
+			t.Fatal("usable cached access token was not returned")
+		}
+	}
+	if oauth.refreshCalls != 1 {
+		t.Fatalf("refreshed %d times before expiry, want one", oauth.refreshCalls)
+	}
+	if err := connections.InvalidateAccessToken(context.Background(), id, "synthetic-other-token"); err != nil {
+		t.Fatal("invalidation for another token failed")
+	}
+	if _, err := connections.RefreshAccessToken(context.Background(), id); err != nil || oauth.refreshCalls != 1 {
+		t.Fatal("invalidation for another token evicted the cached token")
+	}
+	oauth.refresh = OAuthTokens{AccessToken: "synthetic-replacement-token", ExpiresAt: time.Now().Add(time.Hour)}
+	if err := connections.InvalidateAccessToken(context.Background(), id, "synthetic-access-token"); err != nil {
+		t.Fatal("matching token invalidation failed")
+	}
+	if token, err := connections.RefreshAccessToken(context.Background(), id); err != nil || token != "synthetic-replacement-token" || oauth.refreshCalls != 2 {
+		t.Fatal("matching unauthorized token was not refreshed")
+	}
+	if err := connections.InvalidateAccessToken(context.Background(), id, "synthetic-replacement-token"); !errors.Is(err, ErrReauthorizationRequired) {
+		t.Fatal("a second unauthorized refreshed token did not require reauthorization")
+	}
+}
+
+// Contract: catalog refresh can rotate and persist credentials for a connected but paused source.
+// Why: Pausing suppresses event reads without preventing catalog maintenance.
+// Risk: Dropping a rotated token while paused can permanently break later reads.
+func TestCatalogRefreshPersistsRotationWhilePaused(t *testing.T) {
+	repository, keyring, id := newConnectedSource(t, false)
+	oauth := &googleOAuthStub{refresh: OAuthTokens{AccessToken: "synthetic-access-token", RefreshToken: "synthetic-rotated-refresh-token"}}
+	connections, err := NewConnections(repository, oauth, keyring)
+	if err != nil {
+		t.Fatal("create connection service")
+	}
+	accessToken, err := connections.RefreshAccessTokenForCatalog(context.Background(), id)
+	if err != nil || accessToken != "synthetic-access-token" {
+		t.Fatal("paused source catalog refresh did not return a usable synthetic access token")
+	}
+	stored, err := repository.GetCredential(context.Background(), id)
+	if err != nil {
+		t.Fatal("read rotated credential for paused source")
+	}
+	rotated, err := keyring.DecryptRefreshToken(stored)
+	if err != nil || rotated != "synthetic-rotated-refresh-token" || stored.AuthEpoch != repository.source.AuthEpoch {
+		t.Fatal("paused source refresh did not persist its token rotation in the current epoch")
+	}
+	if repository.source.Enabled {
+		t.Fatal("catalog refresh resumed a paused source")
 	}
 }
 

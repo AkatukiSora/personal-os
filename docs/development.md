@@ -80,7 +80,7 @@ Google Calendar 接続は既定で無効であり、既存の段階1設定のま
 
 鍵を切り替える間は、旧 `active_key_id` のプロセスを停止してから新しい設定で起動する。異なる active key のプロセスを並行稼働させると、資格情報が旧鍵で再暗号化される可能性がある。
 
-ログイン後に `/settings/sources` を開くと、Google Calendar ソースを追加・再同意・停止・切断・削除できる。Google 接続は Personal OS のログインには使わない。停止は資格情報を保持し、切断は Personal OS 内の資格情報を削除するが、Google 側の許可は取り消さない。ソース削除は確認後に保存データも削除する。この段階では予定の自動取得は行わない。
+ログイン後に `/settings/sources` を開くと、Google Calendar ソースを追加・再同意・停止・切断・削除できる。Google 接続は Personal OS のログインには使わない。停止は資格情報を保持し、切断は Personal OS 内の資格情報を削除するが、Google 側の許可は取り消さない。ソース削除は確認後に保存データも削除する。自動取得の周期・対象・失敗時の扱いは [Google Calendar の予定取得](calendar-sources.md) を参照する。
 
 ## 起動と HTTPS
 
