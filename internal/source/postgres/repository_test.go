@@ -14,6 +14,51 @@ import (
 	"github.com/google/uuid"
 )
 
+// Contract: a source resumes only after a selected Calendar and an owner-confirmed display timezone exist.
+// Why: The first active fetch must reflect explicit target and presentation choices, not connection success alone.
+// Risk: Resuming too early can read unintended calendars or present dates in an unconfirmed timezone.
+func TestRepositoryResumesOnlyAfterCalendarAndTimezoneConfirmation(t *testing.T) {
+	repository, ctx := openTestRepository(t)
+	source := createTestSource(t, ctx, repository, "Synthetic resume source")
+	keyring, err := sourcedomain.NewKeyring("calendar-resume-test", map[string][32]byte{"calendar-resume-test": {1, 2, 3}})
+	if err != nil {
+		t.Fatal("configure synthetic keyring")
+	}
+	credential, err := keyring.EncryptRefreshToken(source.ID, "synthetic-resume-refresh-token")
+	if err != nil {
+		t.Fatal("encrypt synthetic refresh token")
+	}
+	source, err = repository.CompleteConnection(ctx, source.ID, source.Revision, source.AuthEpoch, "resume-account-"+uuid.NewString(), credential)
+	if err != nil || source.Enabled {
+		t.Fatal("new connection did not remain paused")
+	}
+	if _, err := repository.ResumeSource(ctx, source.ID, source.Revision); !errors.Is(err, sourcedomain.ErrConflict) {
+		t.Fatalf("resume without a selected Calendar error = %v, want conflict", err)
+	}
+	if _, err := repository.pool.Exec(ctx, `
+INSERT INTO public.source_calendars (source_id, calendar_id, access_role, selected)
+VALUES ($1, 'synthetic-primary', 'reader', true)`, uuid.UUID(source.ID)); err != nil {
+		t.Fatalf("select synthetic Calendar: %v", err)
+	}
+	if _, err := repository.ResumeSource(ctx, source.ID, source.Revision); !errors.Is(err, sourcedomain.ErrConflict) {
+		t.Fatalf("resume before timezone confirmation error = %v, want conflict", err)
+	}
+	preferences, err := repository.GetPreferences(ctx)
+	if err != nil {
+		t.Fatalf("read initial preferences: %v", err)
+	}
+	if _, err := repository.UpdatePreferences(ctx, source.ID, source.Revision, preferences.Revision, "Asia/Tokyo"); err != nil {
+		t.Fatalf("confirm display timezone: %v", err)
+	}
+	resumed, err := repository.ResumeSource(ctx, source.ID, source.Revision)
+	if err != nil || !resumed.Enabled || resumed.Revision != source.Revision+1 {
+		t.Fatalf("resume after owner choices = (%v, %v), want enabled source with advanced revision", resumed.Enabled, err)
+	}
+	if _, err := repository.ResumeSource(ctx, source.ID, resumed.Revision); !errors.Is(err, sourcedomain.ErrConflict) {
+		t.Fatalf("resume an already enabled source error = %v, want conflict", err)
+	}
+}
+
 // Contract: ADR-0095 / runtime-calendar-storage-and-credential-encryption.
 // Why: A database row must not expose refresh tokens, and credentials must remain bound to their source and auth epoch.
 // Risk: A database dump, duplicate account connection, or over-privileged runtime role could expose or corrupt private data.
@@ -810,9 +855,21 @@ func TestCalendarScreensPersistPageSelectionsAndLimitUpcomingOverview(t *testing
 		t.Fatalf("calendar overview returned %d events with more=%t, want 20 and more=true", len(overview.Occurrences), overview.More)
 	}
 	foundAllDay := false
+	foundEventsGeneration := false
+	for _, status := range overview.Statuses {
+		if status.Kind == sourcedomain.FetchEvents {
+			foundEventsGeneration = status.Generation == eventsFetch.Generation
+		}
+	}
+	if !foundEventsGeneration {
+		t.Fatal("calendar overview did not expose the current events fetch generation")
+	}
 	for _, item := range overview.Occurrences {
 		if item.Occurrence.OccurrenceID == "all-day" {
 			foundAllDay = true
+			if item.FetchGeneration != eventsFetch.Generation || item.Occurrence.LastConfirmedGeneration == nil || *item.Occurrence.LastConfirmedGeneration != eventsFetch.Generation {
+				t.Fatal("calendar overview did not preserve the event's current confirmed generation")
+			}
 		}
 		if item.Occurrence.OccurrenceID == "declined" || item.Occurrence.OccurrenceID == "cancelled" {
 			t.Fatal("overview returned a declined or cancelled event")

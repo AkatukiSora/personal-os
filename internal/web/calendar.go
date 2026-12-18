@@ -268,7 +268,7 @@ func (s *server) calendar(w http.ResponseWriter, r *http.Request) {
 			Value: status.SourceID.String() + ":" + strconv.FormatInt(status.SourceRevision, 10), Label: status.SourceLabel,
 		})
 	}
-	catalogNotices, unavailable, partial, sourceStates, staleCalendars := make(map[string]struct{}), make(map[string]struct{}), make(map[string]struct{}), make(map[string]struct{}), make(map[string]struct{})
+	catalogNotices, unavailable, partial, incomplete, sourceStates, staleCalendars := make(map[string]struct{}), make(map[string]struct{}), make(map[string]struct{}), make(map[string]struct{}), make(map[string]struct{}), make(map[string]struct{})
 	for _, status := range overview.Statuses {
 		sourceState := ""
 		if status.Connection == sourcedomain.ConnectionDisconnected {
@@ -286,7 +286,20 @@ func (s *server) calendar(w http.ResponseWriter, r *http.Request) {
 			name = status.SourceLabel + " / " + *status.CalendarName
 		}
 		if status.Kind == sourcedomain.FetchCatalog && (status.Outcome != sourcedomain.FetchSuccess || !status.CatalogComplete) {
-			catalogNotices[name+" の Calendar 一覧が未完了です（"+fetchOutcomeLabel(status.Outcome)+"）。"] = struct{}{}
+			detail := name + " の Calendar 一覧が未完了です（" + fetchOutcomeLabel(status.Outcome) + "）。"
+			if status.Outcome == sourcedomain.FetchRunning {
+				if status.StartedAt != nil && now.Sub(*status.StartedAt) > 5*time.Minute {
+					detail = name + " の Calendar 一覧が未完了です（開始: " + formatTime(status.StartedAt, location) + "）。"
+				} else {
+					detail = name + " の Calendar 一覧は取得中です。"
+				}
+			}
+			if status.Outcome == sourcedomain.FetchPartial || status.Outcome == sourcedomain.FetchFailed {
+				if label := fetchErrorLabel(status.Error); label != "" {
+					detail += " " + label
+				}
+			}
+			catalogNotices[detail] = struct{}{}
 		}
 		if status.Kind == sourcedomain.FetchEvents {
 			if status.LastSuccessAt == nil {
@@ -301,6 +314,9 @@ func (s *server) calendar(w http.ResponseWriter, r *http.Request) {
 				}
 				unavailable[detail] = struct{}{}
 			}
+			if status.Outcome == sourcedomain.FetchRunning && status.StartedAt != nil && now.Sub(*status.StartedAt) > 5*time.Minute {
+				incomplete[name+" の予定取得が未完了です（開始: "+formatTime(status.StartedAt, location)+"）。"] = struct{}{}
+			}
 			if status.Outcome == sourcedomain.FetchPartial || status.CandidatesTruncated || status.RecheckTruncated {
 				detail := name + " の保存済み候補には未確認の予定があります。"
 				if status.CandidatesTruncated {
@@ -311,6 +327,11 @@ func (s *server) calendar(w http.ResponseWriter, r *http.Request) {
 				}
 				if !status.CandidatesTruncated && !status.RecheckTruncated {
 					detail += " 取得が部分完了です。"
+				}
+				if status.Outcome == sourcedomain.FetchPartial {
+					if label := fetchErrorLabel(status.Error); label != "" {
+						detail += " " + label
+					}
 				}
 				partial[detail] = struct{}{}
 			}
@@ -324,6 +345,9 @@ func (s *server) calendar(w http.ResponseWriter, r *http.Request) {
 	}
 	for text := range partial {
 		data.Notices = append(data.Notices, calendarNotice{Title: "取得の打切り", Detail: text})
+	}
+	for text := range incomplete {
+		data.Notices = append(data.Notices, calendarNotice{Title: "未完了の取得", Detail: text})
 	}
 	for text := range sourceStates {
 		data.Notices = append(data.Notices, calendarNotice{Title: "ソースの状態", Detail: text + "。保存済み予定は最新とは限りません。"})
@@ -357,9 +381,12 @@ func (s *server) calendar(w http.ResponseWriter, r *http.Request) {
 		if occurrence.LookupState == calendardomain.LookupUnknown {
 			state = append(state, "取得不明。以前の予定内容を保持しています")
 		}
-		if item.LastSuccessAt == nil {
-			state = append(state, "この Calendar で成功した取得はありません")
-		} else if now.Sub(*item.LastSuccessAt) > 5*time.Minute {
+		if item.FetchGeneration > 0 && (occurrence.LastConfirmedGeneration == nil || *occurrence.LastConfirmedGeneration < item.FetchGeneration) {
+			state = append(state, "今回の取得では未確認")
+		}
+		if occurrence.LastConfirmedAt == nil {
+			state = append(state, "確認時刻がありません")
+		} else if now.Sub(*occurrence.LastConfirmedAt) > 5*time.Minute {
 			state = append(state, "取得結果が5分を超えて古い可能性があります")
 		}
 		if item.Connection == sourcedomain.ConnectionDisconnected {

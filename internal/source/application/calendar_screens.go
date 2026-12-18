@@ -13,6 +13,7 @@ import (
 type CalendarFetchState struct {
 	SourceID            uuid.UUID
 	SourceRevision      int64
+	Generation          int64
 	SourceLabel         string
 	Connection          sourcedomain.ConnectionState
 	Enabled             bool
@@ -30,14 +31,15 @@ type CalendarFetchState struct {
 }
 
 type CalendarOccurrence struct {
-	Occurrence    calendardomain.Occurrence
-	SourceLabel   string
-	CalendarName  *string
-	Connection    sourcedomain.ConnectionState
-	Enabled       bool
-	FetchOutcome  sourcedomain.FetchOutcome
-	FetchError    *sourcedomain.FetchError
-	LastSuccessAt *time.Time
+	Occurrence      calendardomain.Occurrence
+	SourceLabel     string
+	CalendarName    *string
+	Connection      sourcedomain.ConnectionState
+	Enabled         bool
+	FetchGeneration int64
+	FetchOutcome    sourcedomain.FetchOutcome
+	FetchError      *sourcedomain.FetchError
+	LastSuccessAt   *time.Time
 }
 
 type CalendarOverview struct {
@@ -70,6 +72,21 @@ func NewCalendarScreens(repository CalendarScreensRepository) (*CalendarScreens,
 
 func (s *CalendarScreens) ListCalendars(ctx context.Context, sourceID uuid.UUID, after *string) ([]calendardomain.Calendar, bool, error) {
 	return s.repository.ListCalendars(ctx, sourceID, after, 20, false)
+}
+
+func (s *CalendarScreens) CanResume(ctx context.Context, sourceID uuid.UUID) (bool, error) {
+	calendars, _, err := s.repository.ListCalendars(ctx, sourceID, nil, 1, true)
+	if err != nil {
+		return false, err
+	}
+	if len(calendars) == 0 {
+		return false, nil
+	}
+	preferences, err := s.repository.GetPreferences(ctx)
+	if err != nil {
+		return false, err
+	}
+	return preferences.Revision > 1, nil
 }
 
 func (s *CalendarScreens) SaveCalendarPage(ctx context.Context, sourceID sourcedomain.ID, after *string, expectedPageIDs, selected []string, revision int64) error {

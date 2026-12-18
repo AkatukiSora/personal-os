@@ -177,6 +177,7 @@ func newHandlerWithConnections(cfg config.Runtime, repo captureapplication.Repos
 	mux.HandleFunc("POST /settings/sources/{id}/connect", s.connectGoogleSource)
 	mux.HandleFunc("GET /settings/sources/google/callback", s.googleCallback)
 	mux.HandleFunc("POST /settings/sources/{id}/pause", s.pauseSource)
+	mux.HandleFunc("POST /settings/sources/{id}/resume", s.resumeSource)
 	mux.HandleFunc("POST /settings/sources/{id}/disconnect", s.disconnectSource)
 	mux.HandleFunc("GET /settings/sources/{id}/delete", s.confirmSourceDelete)
 	mux.HandleFunc("POST /settings/sources/{id}/delete", s.deleteSource)

@@ -215,7 +215,7 @@ ORDER BY 1, 5, 6`)
 		states = append(states, sourceapplication.CalendarFetchState{
 			SourceID: sourceUUID, SourceRevision: sourceRevision, SourceLabel: label,
 			Connection: sourcedomain.ConnectionState(connection), Enabled: enabled,
-			Kind: status.Kind, CalendarID: calendarID, CalendarName: calendarName, Outcome: status.Outcome,
+			Kind: status.Kind, CalendarID: calendarID, CalendarName: calendarName, Generation: status.Generation, Outcome: status.Outcome,
 			Error: status.Error, StartedAt: status.StartedAt, CompletedAt: status.CompletedAt,
 			LastSuccessAt: status.LastSuccessAt, CatalogComplete: catalogComplete,
 			CandidatesTruncated: status.CandidatesTruncated, RecheckTruncated: status.RecheckTruncated,
@@ -291,7 +291,7 @@ LIMIT 21`, now.UTC(), displayTimezone)
 		items = append(items, sourceapplication.CalendarOccurrence{
 			Occurrence: occurrence, SourceLabel: sourceLabel, CalendarName: calendarName,
 			Connection: sourcedomain.ConnectionState(connection), Enabled: enabled,
-			FetchOutcome: status.Outcome, FetchError: status.Error, LastSuccessAt: status.LastSuccessAt,
+			FetchGeneration: status.Generation, FetchOutcome: status.Outcome, FetchError: status.Error, LastSuccessAt: status.LastSuccessAt,
 		})
 	}
 	if err := rows.Err(); err != nil {

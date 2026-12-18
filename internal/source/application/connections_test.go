@@ -73,6 +73,21 @@ func (r *connectionRepositoryStub) PauseSource(_ context.Context, id domain.ID, 
 	return r.source, nil
 }
 
+func (r *connectionRepositoryStub) ResumeSource(_ context.Context, id domain.ID, revision int64) (domain.Source, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.source.ID != id {
+		return domain.Source{}, domain.ErrNotFound
+	}
+	if r.source.Revision != revision || r.source.Connection != domain.ConnectionConnected || r.source.Enabled {
+		return domain.Source{}, domain.ErrConflict
+	}
+	r.source.Enabled = true
+	r.source.Revision++
+	r.source.UpdatedAt = time.Now().UTC()
+	return r.source, nil
+}
+
 func (r *connectionRepositoryStub) DisconnectSource(_ context.Context, id domain.ID, revision int64) (domain.Source, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

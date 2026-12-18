@@ -258,15 +258,16 @@ func TestCalendarPageRendersCachedEvidenceWithLimitsAndEscaping(t *testing.T) {
 	attempt := now.Add(-2 * time.Minute)
 	partial := sourcedomain.FetchPartial
 	failed := sourcedomain.FetchFailed
-	upstream := sourcedomain.ErrorUpstream
+	forbidden := sourcedomain.ErrorForbidden
+	notFoundError := sourcedomain.ErrorNotFound
 	statuses := []sourceapplication.CalendarFetchState{
 		{SourceID: sourceID, SourceRevision: 1, SourceLabel: "Primary source", Connection: sourcedomain.ConnectionConnected, Enabled: true,
-			Kind: sourcedomain.FetchCatalog, Outcome: failed, Error: &upstream, StartedAt: &attempt, LastSuccessAt: &now},
+			Kind: sourcedomain.FetchCatalog, Outcome: failed, Error: &notFoundError, StartedAt: &attempt, LastSuccessAt: &now},
 		{SourceID: sourceID, SourceRevision: 1, SourceLabel: "Primary source", Connection: sourcedomain.ConnectionConnected, Enabled: true,
-			Kind: sourcedomain.FetchEvents, CalendarID: "primary", CalendarName: stringPointer("Primary"), Outcome: partial,
+			Kind: sourcedomain.FetchEvents, CalendarID: "primary", CalendarName: stringPointer("Primary"), Generation: 2, Outcome: partial, Error: &forbidden,
 			CandidatesTruncated: true, StartedAt: &attempt, LastSuccessAt: &old},
 		{SourceID: sourceID, SourceRevision: 1, SourceLabel: "Primary source", Connection: sourcedomain.ConnectionConnected, Enabled: true,
-			Kind: sourcedomain.FetchEvents, CalendarID: "secondary", CalendarName: stringPointer("Secondary"), Outcome: failed, Error: &upstream,
+			Kind: sourcedomain.FetchEvents, CalendarID: "secondary", CalendarName: stringPointer("Secondary"), Generation: 2, Outcome: failed, Error: &forbidden,
 			StartedAt: &attempt, LastSuccessAt: &old},
 		{SourceID: uuid.New(), SourceLabel: "Paused source", Connection: sourcedomain.ConnectionConnected, Enabled: false,
 			Kind: sourcedomain.FetchCatalog, Outcome: sourcedomain.FetchNever},
@@ -274,9 +275,16 @@ func TestCalendarPageRendersCachedEvidenceWithLimitsAndEscaping(t *testing.T) {
 			Kind: sourcedomain.FetchCatalog, Outcome: sourcedomain.FetchNever},
 	}
 	events := make([]sourceapplication.CalendarOccurrence, 21)
+	confirmedGeneration, previousGeneration := int64(2), int64(1)
 	for i := range events {
 		events[i] = calendarEventFixture(sourceID, i, now)
+		events[i].FetchGeneration = confirmedGeneration
+		events[i].LastSuccessAt = &old
+		events[i].Occurrence.LastConfirmedGeneration = &confirmedGeneration
 	}
+	events[0].Occurrence.LastConfirmedAt = &old
+	events[0].Occurrence.LastConfirmedGeneration = &previousGeneration
+	events[1].Occurrence.LastConfirmedGeneration = &previousGeneration
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	overnightStart, overnightEnd := dayStart.Add(23*time.Hour+30*time.Minute), dayStart.Add(24*time.Hour+30*time.Minute)
 	events[3].Occurrence.StartAt, events[3].Occurrence.EndAt = &overnightStart, &overnightEnd
@@ -337,6 +345,7 @@ func TestCalendarPageRendersCachedEvidenceWithLimitsAndEscaping(t *testing.T) {
 	for _, expected := range []string{
 		"Calendar の鮮度", "予定の最終成功取得から5分を超えています", "Calendar 一覧", "取得不能 Calendar", "取得の打切り",
 		"停止中", "切断済み", "取得不明。以前の予定内容を保持しています", "出欠不明", "提供元で仮予定", "出欠未回答", "(終日)",
+		"今回の取得では未確認", "取得結果が5分を超えて古い可能性があります", "権限が不足しています。", "Calendar が見つかりません。",
 		"&lt;script&gt;calendar-data&lt;/script&gt;", "DB に21件以上の候補",
 	} {
 		if !strings.Contains(body, expected) {
@@ -346,8 +355,55 @@ func TestCalendarPageRendersCachedEvidenceWithLimitsAndEscaping(t *testing.T) {
 	if strings.Contains(body, "event-20") || strings.Contains(body, "<script>calendar-data</script>") {
 		t.Fatal("calendar page rendered an event beyond the limit or unescaped summary")
 	}
+	if got := strings.Count(body, "取得結果が5分を超えて古い可能性があります"); got != 1 {
+		t.Fatalf("rows marked stale by their own confirmation time = %d, want exactly the one stale row", got)
+	}
 	if !strings.Contains(body, overnightEnd.Format("2006-01-02 15:04 MST")) {
 		t.Fatal("overnight event end time omitted its local date")
+	}
+}
+
+// Contract: Catalog and event fetches running past five minutes are marked incomplete with their start time.
+// Why: A worker interruption can leave a running status persisted without an active request.
+// Risk: Showing an old running status as current hides a stalled acquisition.
+func TestCalendarPageMarksRunningFetchIncompleteAfterFiveMinutes(t *testing.T) {
+	h := newSourceWebHarness(t)
+	closeBody(t, h.login(t).Body)
+	now := h.clock.Now().UTC()
+	startedAt := now.Add(-5 * time.Minute)
+	sourceID := uuid.New()
+	h.calendarRepo.setOverview(sourceapplication.CalendarOverview{
+		Preferences: calendardomain.Preferences{DisplayTimezone: "UTC", Revision: 1, UpdatedAt: now},
+		Statuses: []sourceapplication.CalendarFetchState{
+			{SourceID: sourceID, SourceRevision: 1, SourceLabel: "Primary source", Connection: sourcedomain.ConnectionConnected,
+				Kind: sourcedomain.FetchCatalog, Outcome: sourcedomain.FetchRunning, StartedAt: &startedAt},
+			{SourceID: sourceID, SourceRevision: 1, SourceLabel: "Primary source", Connection: sourcedomain.ConnectionConnected,
+				Kind: sourcedomain.FetchEvents, CalendarID: "primary", CalendarName: stringPointer("Primary"), Outcome: sourcedomain.FetchRunning, StartedAt: &startedAt},
+		},
+	})
+	requestPage := func() string {
+		response, err := h.client.Get(h.app.URL + "/calendar")
+		if err != nil {
+			t.Fatal("request calendar page")
+		}
+		body := readResponse(t, response)
+		closeBody(t, response.Body)
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("calendar page status = %d, want 200", response.StatusCode)
+		}
+		return body
+	}
+	body := requestPage()
+	if strings.Contains(body, "Calendar 一覧が未完了") || strings.Contains(body, "予定取得が未完了") {
+		t.Fatal("fetches exactly five minutes old were marked incomplete")
+	}
+	h.clock.Advance(time.Second)
+	body = requestPage()
+	startLabel := startedAt.Format("2006-01-02 15:04 MST")
+	for _, expected := range []string{"Calendar 一覧が未完了", "予定取得が未完了", startLabel} {
+		if !strings.Contains(body, expected) {
+			t.Errorf("calendar page omitted aged-running evidence %q", expected)
+		}
 	}
 }
 

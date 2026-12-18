@@ -15,6 +15,7 @@ type Repository interface {
 	GetSource(context.Context, domain.ID) (domain.Source, error)
 	CompleteConnection(context.Context, domain.ID, int64, int64, string, domain.Credential) (domain.Source, error)
 	PauseSource(context.Context, domain.ID, int64) (domain.Source, error)
+	ResumeSource(context.Context, domain.ID, int64) (domain.Source, error)
 	DisconnectSource(context.Context, domain.ID, int64) (domain.Source, error)
 	SaveCredential(context.Context, domain.Credential) error
 	GetCredential(context.Context, domain.ID) (domain.Credential, error)

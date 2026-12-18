@@ -182,6 +182,35 @@ RETURNING id::text, kind, label, account_key, connection_state, enabled, revisio
 	return source, nil
 }
 
+func (r *Repository) ResumeSource(ctx context.Context, id sourcedomain.ID, expectedRevision int64) (sourcedomain.Source, error) {
+	if id == (sourcedomain.ID{}) || expectedRevision < 1 || expectedRevision == math.MaxInt64 {
+		return sourcedomain.Source{}, sourcedomain.ErrInvalidSource
+	}
+	source, err := scanSource(r.pool.QueryRow(ctx, `
+UPDATE public.external_sources AS source
+SET enabled = true, revision = revision + 1, updated_at = now()
+WHERE source.id = $1 AND source.revision = $2 AND source.connection_state = 'connected' AND NOT source.enabled
+  AND EXISTS (
+      SELECT 1 FROM public.source_calendars AS calendar
+      WHERE calendar.source_id = source.id AND calendar.selected
+  )
+  AND EXISTS (
+      SELECT 1 FROM public.calendar_preferences AS preferences
+      WHERE preferences.singleton AND preferences.revision > 1
+  )
+RETURNING source.id::text, source.kind, source.label, source.account_key, source.connection_state, source.enabled,
+          source.revision, source.auth_epoch, source.catalog_page_token, source.catalog_sweep_started_at,
+          source.catalog_sweep_ended_at, source.calendar_cursor, source.created_at, source.updated_at`,
+		uuid.UUID(id), expectedRevision))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sourcedomain.Source{}, classifySourceRevision(ctx, r, id)
+	}
+	if err != nil {
+		return sourcedomain.Source{}, persistenceError(err)
+	}
+	return source, nil
+}
+
 func (r *Repository) DisconnectSource(ctx context.Context, id sourcedomain.ID, expectedRevision int64) (sourcedomain.Source, error) {
 	if id == (sourcedomain.ID{}) || expectedRevision < 1 || expectedRevision == math.MaxInt64 {
 		return sourcedomain.Source{}, sourcedomain.ErrInvalidSource
