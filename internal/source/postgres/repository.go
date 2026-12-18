@@ -1,0 +1,457 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
+	"github.com/AkatukiSora/personal-os/internal/source/application"
+	sourcedomain "github.com/AkatukiSora/personal-os/internal/source/domain"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var ErrCorruptData = errors.New("corrupt calendar persistence data")
+
+var _ application.Repository = (*Repository)(nil)
+
+type Repository struct {
+	pool *pgxpool.Pool
+}
+
+func Open(ctx context.Context, databaseURL string) (*Repository, error) {
+	config, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("parse PostgreSQL configuration: %w", err)
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		return nil, fmt.Errorf("open PostgreSQL pool: %w", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
+	}
+	return &Repository{pool: pool}, nil
+}
+
+func (r *Repository) Close() {
+	r.pool.Close()
+}
+
+func (r *Repository) CreateSource(ctx context.Context, source sourcedomain.Source) (sourcedomain.Source, error) {
+	if _, err := sourcedomain.NewGoogleCalendarSource(source.ID, source.Label); err != nil || source.Kind != sourcedomain.GoogleCalendar ||
+		source.Connection != sourcedomain.ConnectionDisconnected || source.Enabled || source.Revision != 1 || source.AuthEpoch != 0 || source.AccountKey != nil {
+		return sourcedomain.Source{}, sourcedomain.ErrInvalidSource
+	}
+	saved, err := scanSource(r.pool.QueryRow(ctx, `
+INSERT INTO public.external_sources (id, kind, label)
+VALUES ($1, $2, $3)
+RETURNING id::text, kind, label, account_key, connection_state, enabled, revision, auth_epoch,
+          catalog_page_token, catalog_sweep_started_at, catalog_sweep_ended_at, calendar_cursor,
+          created_at, updated_at`, uuid.UUID(source.ID), source.Kind, source.Label))
+	if err != nil {
+		return sourcedomain.Source{}, persistenceError(err)
+	}
+	return saved, nil
+}
+
+func (r *Repository) GetSource(ctx context.Context, id sourcedomain.ID) (sourcedomain.Source, error) {
+	source, err := scanSource(r.pool.QueryRow(ctx, `
+SELECT id::text, kind, label, account_key, connection_state, enabled, revision, auth_epoch,
+       catalog_page_token, catalog_sweep_started_at, catalog_sweep_ended_at, calendar_cursor,
+       created_at, updated_at
+FROM public.external_sources WHERE id = $1`, uuid.UUID(id)))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sourcedomain.Source{}, sourcedomain.ErrNotFound
+	}
+	if err != nil {
+		return sourcedomain.Source{}, persistenceError(err)
+	}
+	return source, nil
+}
+
+func (r *Repository) CompleteConnection(ctx context.Context, id sourcedomain.ID, expectedRevision, expectedAuthEpoch int64, accountKey string, credential sourcedomain.Credential) (sourcedomain.Source, error) {
+	if id == (sourcedomain.ID{}) || expectedRevision < 1 || expectedRevision == math.MaxInt64 || expectedAuthEpoch < 0 || expectedAuthEpoch == math.MaxInt64 ||
+		accountKey == "" || len(accountKey) > 2048 || !utf8.ValidString(accountKey) || strings.ContainsRune(accountKey, 0) || credential.SourceID != id {
+		return sourcedomain.Source{}, sourcedomain.ErrInvalidSource
+	}
+	credential.AuthEpoch = expectedAuthEpoch + 1
+	credential.UpdatedAt = time.Now().UTC()
+	if _, err := sourcedomain.RestoreCredential(credential); err != nil {
+		return sourcedomain.Source{}, err
+	}
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return sourcedomain.Source{}, persistenceError(err)
+	}
+	defer tx.Rollback(ctx)
+	source, err := scanSource(tx.QueryRow(ctx, `
+UPDATE public.external_sources
+SET account_key = $4, connection_state = 'connected', enabled = false,
+    revision = revision + 1, auth_epoch = auth_epoch + 1, updated_at = now()
+WHERE id = $1 AND revision = $2 AND auth_epoch = $3
+RETURNING id::text, kind, label, account_key, connection_state, enabled, revision, auth_epoch,
+          catalog_page_token, catalog_sweep_started_at, catalog_sweep_ended_at, calendar_cursor,
+          created_at, updated_at`, uuid.UUID(id), expectedRevision, expectedAuthEpoch, accountKey))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sourcedomain.Source{}, sourcedomain.ErrConflict
+	}
+	if err != nil {
+		return sourcedomain.Source{}, persistenceError(err)
+	}
+	_, err = tx.Exec(ctx, `
+INSERT INTO public.source_credentials (source_id, key_id, ciphertext, auth_epoch, updated_at)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (source_id) DO UPDATE
+SET key_id = EXCLUDED.key_id, ciphertext = EXCLUDED.ciphertext,
+    auth_epoch = EXCLUDED.auth_epoch, updated_at = EXCLUDED.updated_at`,
+		uuid.UUID(id), credential.KeyID, credential.Ciphertext, credential.AuthEpoch, credential.UpdatedAt)
+	if err != nil {
+		return sourcedomain.Source{}, persistenceError(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return sourcedomain.Source{}, persistenceError(err)
+	}
+	return source, nil
+}
+
+func (r *Repository) SaveCredential(ctx context.Context, credential sourcedomain.Credential) error {
+	credential.UpdatedAt = time.Now().UTC()
+	if _, err := sourcedomain.RestoreCredential(credential); err != nil {
+		return err
+	}
+	tag, err := r.pool.Exec(ctx, `
+UPDATE public.source_credentials AS credential
+SET key_id = $2, ciphertext = $3, updated_at = $4
+FROM public.external_sources AS source
+WHERE credential.source_id = $1 AND credential.auth_epoch = $5
+  AND source.id = credential.source_id AND source.auth_epoch = $5 AND source.connection_state = 'connected'`,
+		uuid.UUID(credential.SourceID), credential.KeyID, credential.Ciphertext, credential.UpdatedAt, credential.AuthEpoch)
+	if err != nil {
+		return persistenceError(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return sourcedomain.ErrConflict
+	}
+	return nil
+}
+
+func (r *Repository) GetCredential(ctx context.Context, id sourcedomain.ID) (sourcedomain.Credential, error) {
+	credential, err := scanCredential(r.pool.QueryRow(ctx, `
+SELECT credential.source_id::text, credential.key_id, credential.ciphertext,
+       credential.auth_epoch, credential.updated_at
+FROM public.source_credentials AS credential
+JOIN public.external_sources AS source ON source.id = credential.source_id
+  AND source.auth_epoch = credential.auth_epoch AND source.connection_state = 'connected'
+WHERE credential.source_id = $1`, uuid.UUID(id)))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sourcedomain.Credential{}, sourcedomain.ErrNotFound
+	}
+	if err != nil {
+		return sourcedomain.Credential{}, persistenceError(err)
+	}
+	return credential, nil
+}
+
+func (r *Repository) SaveCalendar(ctx context.Context, calendar calendardomain.Calendar, revision, authEpoch, generation int64) error {
+	calendar, err := calendardomain.RestoreCalendar(calendar)
+	if err != nil {
+		return err
+	}
+	if revision < 1 || authEpoch < 0 || generation < 1 || calendar.LastSeenGeneration == nil || *calendar.LastSeenGeneration != generation {
+		return sourcedomain.ErrConflict
+	}
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return persistenceError(err)
+	}
+	defer tx.Rollback(ctx)
+	var connection string
+	var currentRevision, currentEpoch int64
+	if err := tx.QueryRow(ctx, `
+SELECT connection_state, revision, auth_epoch
+FROM public.external_sources WHERE id = $1 FOR UPDATE`, calendar.SourceID).Scan(&connection, &currentRevision, &currentEpoch); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sourcedomain.ErrNotFound
+		}
+		return persistenceError(err)
+	}
+	if connection != string(sourcedomain.ConnectionConnected) || currentRevision != revision || currentEpoch != authEpoch {
+		return sourcedomain.ErrConflict
+	}
+	var currentGeneration int64
+	if err := tx.QueryRow(ctx, `
+SELECT generation FROM public.source_status
+WHERE source_id = $1 AND kind = 'catalog' AND calendar_id = '' AND revision = $2 AND auth_epoch = $3`,
+		calendar.SourceID, revision, authEpoch).Scan(&currentGeneration); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sourcedomain.ErrConflict
+		}
+		return persistenceError(err)
+	}
+	if currentGeneration != generation {
+		return sourcedomain.ErrConflict
+	}
+	_, err = tx.Exec(ctx, `
+INSERT INTO public.source_calendars
+    (source_id, calendar_id, name, time_zone, access_role, selected, catalog_seen_at, last_full_sweep_at, last_seen_generation)
+VALUES ($1, $2, $3, $4, $5, false, $6, $7, $8)
+ON CONFLICT (source_id, calendar_id) DO UPDATE
+SET name = EXCLUDED.name, time_zone = EXCLUDED.time_zone, access_role = EXCLUDED.access_role,
+    catalog_seen_at = EXCLUDED.catalog_seen_at, last_full_sweep_at = EXCLUDED.last_full_sweep_at,
+    last_seen_generation = EXCLUDED.last_seen_generation`,
+		calendar.SourceID, calendar.ID, calendar.Name, calendar.TimeZone, calendar.AccessRole,
+		calendar.CatalogSeenAt, calendar.LastFullSweepAt, calendar.LastSeenGeneration)
+	if err != nil {
+		return persistenceError(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return persistenceError(err)
+	}
+	return nil
+}
+
+func (r *Repository) SetCalendarSelected(ctx context.Context, id sourcedomain.ID, calendarID string, selected bool, expectedRevision int64) error {
+	if id == (sourcedomain.ID{}) || calendarID == "" || expectedRevision < 1 || expectedRevision == math.MaxInt64 {
+		return sourcedomain.ErrInvalidSource
+	}
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return persistenceError(err)
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `
+UPDATE public.external_sources SET revision = revision + 1, updated_at = now()
+WHERE id = $1 AND revision = $2 AND connection_state = 'connected'`, uuid.UUID(id), expectedRevision)
+	if err != nil {
+		return persistenceError(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return sourcedomain.ErrConflict
+	}
+	tag, err = tx.Exec(ctx, `
+UPDATE public.source_calendars SET selected = $3
+WHERE source_id = $1 AND calendar_id = $2 AND ($3 = false OR access_role <> 'freeBusyReader')`,
+		uuid.UUID(id), calendarID, selected)
+	if err != nil {
+		return persistenceError(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return sourcedomain.ErrConflict
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return persistenceError(err)
+	}
+	return nil
+}
+
+func (r *Repository) GetPreferences(ctx context.Context) (calendardomain.Preferences, error) {
+	preferences, err := scanPreferences(r.pool.QueryRow(ctx, `
+SELECT display_timezone, revision, scheduler_source_cursor::text, updated_at
+FROM public.calendar_preferences WHERE singleton`))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return calendardomain.Preferences{}, ErrCorruptData
+	}
+	if err != nil {
+		return calendardomain.Preferences{}, persistenceError(err)
+	}
+	return preferences, nil
+}
+
+func (r *Repository) UpdatePreferences(ctx context.Context, expectedRevision int64, timezone string) (calendardomain.Preferences, error) {
+	if expectedRevision < 1 || expectedRevision == math.MaxInt64 || !validTimezone(timezone) {
+		return calendardomain.Preferences{}, calendardomain.ErrCorruptCalendar
+	}
+	preferences, err := scanPreferences(r.pool.QueryRow(ctx, `
+UPDATE public.calendar_preferences SET display_timezone = $1, revision = revision + 1, updated_at = now()
+WHERE singleton AND revision = $2
+RETURNING display_timezone, revision, scheduler_source_cursor::text, updated_at`, timezone, expectedRevision))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return calendardomain.Preferences{}, sourcedomain.ErrConflict
+	}
+	if err != nil {
+		return calendardomain.Preferences{}, persistenceError(err)
+	}
+	return preferences, nil
+}
+
+func (r *Repository) AdvanceSchedulerCursor(ctx context.Context, sourceID *uuid.UUID) error {
+	var id any
+	if sourceID != nil {
+		if *sourceID == uuid.Nil {
+			return calendardomain.ErrCorruptCalendar
+		}
+		id = *sourceID
+	}
+	_, err := r.pool.Exec(ctx, `UPDATE public.calendar_preferences SET scheduler_source_cursor = $1 WHERE singleton`, id)
+	if err != nil {
+		return persistenceError(err)
+	}
+	return nil
+}
+
+func (r *Repository) SaveSettingsSnapshot(ctx context.Context, snapshot sourcedomain.SettingsSnapshot) error {
+	snapshot, err := sourcedomain.RestoreSettingsSnapshot(snapshot)
+	if err != nil {
+		return err
+	}
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return persistenceError(err)
+	}
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, `
+INSERT INTO public.source_settings_history
+    (source_id, revision, label, enabled, target_calendar_ids, display_timezone, changed_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+	`,
+		uuid.UUID(snapshot.SourceID), snapshot.Revision, snapshot.Label, snapshot.Enabled,
+		snapshot.TargetCalendarIDs, snapshot.DisplayTimezone, snapshot.ChangedAt)
+	if err != nil {
+		return persistenceError(err)
+	}
+	_, err = tx.Exec(ctx, `
+DELETE FROM public.source_settings_history
+WHERE source_id = $1 AND revision NOT IN (
+    SELECT revision FROM public.source_settings_history
+    WHERE source_id = $1 ORDER BY revision DESC LIMIT 10
+)`, uuid.UUID(snapshot.SourceID))
+	if err != nil {
+		return persistenceError(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return persistenceError(err)
+	}
+	return nil
+}
+
+func (r *Repository) DeleteSource(ctx context.Context, id sourcedomain.ID) error {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM public.external_sources WHERE id = $1`, uuid.UUID(id))
+	if err != nil {
+		return persistenceError(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return sourcedomain.ErrNotFound
+	}
+	return nil
+}
+
+func (r *Repository) CleanupExpiredOccurrences(ctx context.Context, now time.Time) (int64, error) {
+	if now.IsZero() {
+		return 0, calendardomain.ErrCorruptCalendar
+	}
+	tag, err := r.pool.Exec(ctx, `
+DELETE FROM public.calendar_occurrences
+WHERE (end_at IS NOT NULL AND end_at < $1 - interval '30 days')
+   OR (end_date IS NOT NULL AND end_date < ($1::date - 30))
+   OR (provider_status = 'cancelled' AND end_at IS NULL AND end_date IS NULL
+       AND last_confirmed_at < $1 - interval '30 days')`, now.UTC())
+	if err != nil {
+		return 0, persistenceError(err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+func scanSource(row pgx.Row) (sourcedomain.Source, error) {
+	var idText, kind, label, connection string
+	var accountKey, catalogToken, calendarCursor *string
+	var enabled bool
+	var revision, authEpoch int64
+	var sweepStarted, sweepEnded *time.Time
+	var createdAt, updatedAt time.Time
+	if err := row.Scan(&idText, &kind, &label, &accountKey, &connection, &enabled, &revision, &authEpoch,
+		&catalogToken, &sweepStarted, &sweepEnded, &calendarCursor, &createdAt, &updatedAt); err != nil {
+		return sourcedomain.Source{}, err
+	}
+	id, err := uuid.Parse(idText)
+	if err != nil {
+		return sourcedomain.Source{}, ErrCorruptData
+	}
+	source, err := sourcedomain.RestoreSource(sourcedomain.Source{
+		ID: sourcedomain.ID(id), Kind: sourcedomain.SourceKind(kind), Label: label,
+		AccountKey: accountKey, Connection: sourcedomain.ConnectionState(connection), Enabled: enabled,
+		Revision: revision, AuthEpoch: authEpoch, CatalogPageToken: catalogToken,
+		CatalogSweepStartedAt: sweepStarted, CatalogSweepEndedAt: sweepEnded,
+		CalendarCursor: calendarCursor, CreatedAt: createdAt, UpdatedAt: updatedAt,
+	})
+	if err != nil {
+		return sourcedomain.Source{}, ErrCorruptData
+	}
+	return source, nil
+}
+
+func scanCredential(row pgx.Row) (sourcedomain.Credential, error) {
+	var idText, keyID string
+	var ciphertext []byte
+	var authEpoch int64
+	var updatedAt time.Time
+	if err := row.Scan(&idText, &keyID, &ciphertext, &authEpoch, &updatedAt); err != nil {
+		return sourcedomain.Credential{}, err
+	}
+	id, err := uuid.Parse(idText)
+	if err != nil {
+		return sourcedomain.Credential{}, ErrCorruptData
+	}
+	credential, err := sourcedomain.RestoreCredential(sourcedomain.Credential{
+		SourceID: sourcedomain.ID(id), KeyID: keyID, Ciphertext: ciphertext,
+		AuthEpoch: authEpoch, UpdatedAt: updatedAt,
+	})
+	if err != nil {
+		return sourcedomain.Credential{}, ErrCorruptData
+	}
+	return credential, nil
+}
+
+func scanPreferences(row pgx.Row) (calendardomain.Preferences, error) {
+	var timezone string
+	var revision int64
+	var cursorText *string
+	var updatedAt time.Time
+	if err := row.Scan(&timezone, &revision, &cursorText, &updatedAt); err != nil {
+		return calendardomain.Preferences{}, err
+	}
+	var cursor *uuid.UUID
+	if cursorText != nil {
+		parsed, err := uuid.Parse(*cursorText)
+		if err != nil {
+			return calendardomain.Preferences{}, ErrCorruptData
+		}
+		cursor = &parsed
+	}
+	preferences, err := calendardomain.RestorePreferences(calendardomain.Preferences{
+		DisplayTimezone: timezone, Revision: revision, SchedulerSourceCursor: cursor, UpdatedAt: updatedAt,
+	})
+	if err != nil {
+		return calendardomain.Preferences{}, ErrCorruptData
+	}
+	return preferences, nil
+}
+
+func validTimezone(name string) bool {
+	if name == "" || len(name) > 128 {
+		return false
+	}
+	_, err := time.LoadLocation(name)
+	return err == nil
+}
+
+func persistenceError(err error) error {
+	var pgError *pgconn.PgError
+	if errors.As(err, &pgError) {
+		switch pgError.Code {
+		case "23505", "23514":
+			return sourcedomain.ErrConflict
+		case "23503":
+			return sourcedomain.ErrNotFound
+		}
+	}
+	return err
+}

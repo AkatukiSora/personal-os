@@ -1,0 +1,30 @@
+package application
+
+import (
+	"context"
+	"time"
+
+	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
+	"github.com/AkatukiSora/personal-os/internal/source/domain"
+	"github.com/google/uuid"
+)
+
+type Repository interface {
+	CreateSource(context.Context, domain.Source) (domain.Source, error)
+	GetSource(context.Context, domain.ID) (domain.Source, error)
+	CompleteConnection(context.Context, domain.ID, int64, int64, string, domain.Credential) (domain.Source, error)
+	SaveCredential(context.Context, domain.Credential) error
+	GetCredential(context.Context, domain.ID) (domain.Credential, error)
+	SaveCalendar(context.Context, calendardomain.Calendar, int64, int64, int64) error
+	SetCalendarSelected(context.Context, domain.ID, string, bool, int64) error
+	BeginFetch(context.Context, domain.ID, domain.FetchKind, string, int64, int64, time.Time) (domain.FetchStatus, error)
+	SaveFetchStatus(context.Context, domain.FetchStatus) error
+	SaveOccurrence(context.Context, calendardomain.Occurrence, int64, int64, int64) error
+	GetOccurrence(context.Context, uuid.UUID, string, string) (calendardomain.Occurrence, error)
+	GetPreferences(context.Context) (calendardomain.Preferences, error)
+	UpdatePreferences(context.Context, int64, string) (calendardomain.Preferences, error)
+	AdvanceSchedulerCursor(context.Context, *uuid.UUID) error
+	SaveSettingsSnapshot(context.Context, domain.SettingsSnapshot) error
+	DeleteSource(context.Context, domain.ID) error
+	CleanupExpiredOccurrences(context.Context, time.Time) (int64, error)
+}
