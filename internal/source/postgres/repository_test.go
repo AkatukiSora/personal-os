@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -195,8 +196,12 @@ func TestRepositoryGuardsFetchGenerationsAndRetainsOnlyRecentOccurrencesAndSetti
 	if err := repository.SaveCalendar(ctx, calendar, source.Revision, source.AuthEpoch, catalogGeneration); err != nil {
 		t.Fatalf("save current catalog result: %v", err)
 	}
-	if err := repository.SetCalendarSelected(ctx, source.ID, calendarID, true, source.Revision); err != nil {
-		t.Fatalf("select synthetic calendar: %v", err)
+	sweepEndedAt := now.Add(2 * time.Second)
+	if err := repository.SaveCatalogProgress(ctx, source.ID, source.Revision, source.AuthEpoch, catalogGeneration, nil, &now, &sweepEndedAt); err != nil {
+		t.Fatalf("complete current catalog sweep: %v", err)
+	}
+	if err := repository.SaveCalendarPage(ctx, source.ID, nil, []string{calendarID}, []string{calendarID}, source.Revision); err != nil {
+		t.Fatalf("select confirmed synthetic calendar: %v", err)
 	}
 	source, err = repository.GetSource(ctx, source.ID)
 	if err != nil {
@@ -408,9 +413,16 @@ SELECT count(*), min(revision) FROM public.source_settings_history WHERE source_
 	if err != nil {
 		t.Fatalf("read initial calendar preferences: %v", err)
 	}
-	updatedPreferences, err := repository.UpdatePreferences(ctx, preferences.Revision, "America/Los_Angeles")
+	source, err = repository.GetSource(ctx, source.ID)
+	if err != nil {
+		t.Fatalf("read source before calendar preference update: %v", err)
+	}
+	updatedPreferences, err := repository.UpdatePreferences(ctx, source.ID, source.Revision, preferences.Revision, "America/Los_Angeles")
 	if err != nil || updatedPreferences.Revision != preferences.Revision+1 {
-		t.Fatal("calendar preference update did not compare and increment its revision")
+		t.Fatal("calendar preference update did not compare source and preference revisions")
+	}
+	if _, err := repository.UpdatePreferences(ctx, source.ID, source.Revision-1, updatedPreferences.Revision, "UTC"); !errors.Is(err, sourcedomain.ErrConflict) {
+		t.Fatalf("calendar preference update with stale source revision error = %v, want conflict", err)
 	}
 	cursor := uuid.UUID(source.ID)
 	if err := repository.AdvanceSchedulerCursor(ctx, &cursor); err != nil {
@@ -639,3 +651,195 @@ func allDayOccurrence(sourceID sourcedomain.ID, calendarID, occurrenceID, start,
 		LastGeneration: generation,
 	}
 }
+
+// Contract: Saving one calendar page preserves selections on other pages, and the overview returns only upcoming non-cancelled, non-declined events with a 20-item limit.
+// Why: Selection updates and the calendar view share persisted state that controls which commitments are collected and displayed.
+// Risk: A page update could silently deselect calendars, while stale or declined events could mislead the owner.
+func TestCalendarScreensPersistPageSelectionsAndLimitUpcomingOverview(t *testing.T) {
+	repository, ctx := openTestRepository(t)
+	source := createTestSource(t, ctx, repository, "Synthetic screen source")
+	keyring, err := sourcedomain.NewKeyring("calendar-screen-test", map[string][32]byte{"calendar-screen-test": {9, 8, 7}})
+	if err != nil {
+		t.Fatal("configure synthetic keyring")
+	}
+	credential, err := keyring.EncryptRefreshToken(source.ID, "synthetic-calendar-screen-refresh")
+	if err != nil {
+		t.Fatal("encrypt synthetic refresh token")
+	}
+	source, err = repository.CompleteConnection(ctx, source.ID, source.Revision, source.AuthEpoch, "screen-account-"+uuid.NewString(), credential)
+	if err != nil {
+		t.Fatalf("connect synthetic source: %v", err)
+	}
+	if _, err := repository.pool.Exec(ctx, `UPDATE public.external_sources SET enabled = true, revision = revision + 1 WHERE id = $1`, uuid.UUID(source.ID)); err != nil {
+		t.Fatalf("enable synthetic source: %v", err)
+	}
+	source, err = repository.GetSource(ctx, source.ID)
+	if err != nil {
+		t.Fatalf("read enabled source: %v", err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	catalog, err := repository.BeginFetch(ctx, source.ID, sourcedomain.FetchCatalog, "", source.Revision, source.AuthEpoch, now)
+	if err != nil {
+		t.Fatalf("begin synthetic catalog fetch: %v", err)
+	}
+	seenAt := now
+	for index := 0; index < 25; index++ {
+		calendarID := fmt.Sprintf("calendar-%02d", index)
+		name := "Synthetic " + calendarID
+		calendar := calendardomain.Calendar{
+			SourceID: uuid.UUID(source.ID), ID: calendarID, Name: &name,
+			AccessRole: calendardomain.RoleReader, CatalogSeenAt: &seenAt,
+			LastSeenGeneration: &catalog.Generation,
+		}
+		if err := repository.SaveCalendar(ctx, calendar, source.Revision, source.AuthEpoch, catalog.Generation); err != nil {
+			t.Fatalf("save synthetic calendar %s: %v", calendarID, err)
+		}
+	}
+	sweepEndedAt := now.Add(time.Second)
+	if err := repository.SaveCatalogProgress(ctx, source.ID, source.Revision, source.AuthEpoch, catalog.Generation, nil, &now, &sweepEndedAt); err != nil {
+		t.Fatalf("complete synthetic catalog sweep: %v", err)
+	}
+	firstPageIDs := make([]string, 20)
+	for index := range firstPageIDs {
+		firstPageIDs[index] = fmt.Sprintf("calendar-%02d", index)
+	}
+	secondPageIDs := []string{"calendar-20", "calendar-21", "calendar-22", "calendar-23", "calendar-24"}
+	if err := repository.SaveCalendarPage(ctx, source.ID, stringPointerForTest("calendar-19"), secondPageIDs, []string{"calendar-24"}, source.Revision); err != nil {
+		t.Fatalf("select calendar on another page: %v", err)
+	}
+	source, err = repository.GetSource(ctx, source.ID)
+	if err != nil {
+		t.Fatalf("read source after calendar selection: %v", err)
+	}
+	if err := repository.SaveCalendarPage(ctx, source.ID, nil, firstPageIDs, []string{"calendar-00"}, source.Revision); err != nil {
+		t.Fatalf("save first calendar page: %v", err)
+	}
+	if err := repository.SaveCalendarPage(ctx, source.ID, nil, firstPageIDs, nil, source.Revision); !errors.Is(err, sourcedomain.ErrConflict) {
+		t.Fatalf("stale page revision error = %v, want conflict", err)
+	}
+	calendars, _, err := repository.ListCalendars(ctx, uuid.UUID(source.ID), nil, 20, false)
+	if err != nil || len(calendars) != 20 || !calendars[0].Selected || calendars[1].Selected {
+		t.Fatal("first page did not persist only its requested calendar selections")
+	}
+	lastPage, _, err := repository.ListCalendars(ctx, uuid.UUID(source.ID), stringPointerForTest("calendar-19"), 20, false)
+	if err != nil || len(lastPage) != 5 || !lastPage[len(lastPage)-1].Selected {
+		t.Fatal("saving the first page cleared a selection on the second page")
+	}
+	source, err = repository.GetSource(ctx, source.ID)
+	if err != nil {
+		t.Fatalf("read source before clearing page selections: %v", err)
+	}
+	if err := repository.SaveCalendarPage(ctx, source.ID, nil, firstPageIDs, nil, source.Revision); err != nil {
+		t.Fatalf("clear all first-page selections: %v", err)
+	}
+	calendars, _, err = repository.ListCalendars(ctx, uuid.UUID(source.ID), nil, 20, false)
+	if err != nil || len(calendars) != 20 {
+		t.Fatal("read first page after clearing selections")
+	}
+	for _, calendar := range calendars {
+		if calendar.Selected {
+			t.Fatal("saving an empty selection left a first-page calendar selected")
+		}
+	}
+	lastPage, _, err = repository.ListCalendars(ctx, uuid.UUID(source.ID), stringPointerForTest("calendar-19"), 20, false)
+	if err != nil || len(lastPage) != 5 || !lastPage[len(lastPage)-1].Selected {
+		t.Fatal("clearing the first page changed a selection on the second page")
+	}
+	source, err = repository.GetSource(ctx, source.ID)
+	if err != nil {
+		t.Fatalf("read source before selecting an event calendar: %v", err)
+	}
+	if err := repository.SaveCalendarPage(ctx, source.ID, nil, firstPageIDs, []string{"calendar-00"}, source.Revision); err != nil {
+		t.Fatalf("reselect event calendar: %v", err)
+	}
+	source, err = repository.GetSource(ctx, source.ID)
+	if err != nil {
+		t.Fatalf("read source before events fetch: %v", err)
+	}
+	eventsFetch, err := repository.BeginFetch(ctx, source.ID, sourcedomain.FetchEvents, "calendar-00", source.Revision, source.AuthEpoch, now)
+	if err != nil {
+		t.Fatalf("begin synthetic event fetch: %v", err)
+	}
+	for index := 0; index < 18; index++ {
+		start := now.Add(time.Duration(index+1) * time.Minute)
+		end := start.Add(30 * time.Minute)
+		event := timedOccurrence(source.ID, "calendar-00", fmt.Sprintf("timed-%02d", index), start, end, eventsFetch.Generation)
+		event.SelfResponse = calendardomain.ResponseAccepted
+		summary := fmt.Sprintf("Synthetic meeting %02d", index)
+		event.Summary = &summary
+		if err := repository.SaveOccurrence(ctx, event, source.Revision, source.AuthEpoch, eventsFetch.Generation); err != nil {
+			t.Fatalf("save upcoming synthetic event: %v", err)
+		}
+	}
+	startDate := now.AddDate(0, 0, 1).Format("2006-01-02")
+	endDate := now.AddDate(0, 0, 2).Format("2006-01-02")
+	allDay := allDayOccurrence(source.ID, "calendar-00", "all-day", startDate, endDate, eventsFetch.Generation)
+	allDay.SelfResponse = calendardomain.ResponseAccepted
+	allDay.Summary = stringPointerForTest("Synthetic all-day")
+	if err := repository.SaveOccurrence(ctx, allDay, source.Revision, source.AuthEpoch, eventsFetch.Generation); err != nil {
+		t.Fatalf("save all-day event: %v", err)
+	}
+	for index := 0; index < 3; index++ {
+		start := now.Add(23*time.Hour + time.Duration(index)*time.Hour)
+		end := start.Add(30 * time.Minute)
+		event := timedOccurrence(source.ID, "calendar-00", fmt.Sprintf("later-%02d", index), start, end, eventsFetch.Generation)
+		event.SelfResponse = calendardomain.ResponseAccepted
+		if err := repository.SaveOccurrence(ctx, event, source.Revision, source.AuthEpoch, eventsFetch.Generation); err != nil {
+			t.Fatalf("save later synthetic event: %v", err)
+		}
+	}
+	declinedStart := now.Add(time.Hour)
+	declined := timedOccurrence(source.ID, "calendar-00", "declined", declinedStart, declinedStart.Add(time.Hour), eventsFetch.Generation)
+	declined.SelfResponse = calendardomain.ResponseDeclined
+	if err := repository.SaveOccurrence(ctx, declined, source.Revision, source.AuthEpoch, eventsFetch.Generation); err != nil {
+		t.Fatalf("save declined synthetic event: %v", err)
+	}
+	cancelledStart := now.Add(2 * time.Hour)
+	cancelled := timedOccurrence(source.ID, "calendar-00", "cancelled", cancelledStart, cancelledStart.Add(time.Hour), eventsFetch.Generation)
+	cancelled.ProviderStatus = calendardomain.ProviderCancelled
+	if err := repository.SaveOccurrence(ctx, cancelled, source.Revision, source.AuthEpoch, eventsFetch.Generation); err != nil {
+		t.Fatalf("save cancelled synthetic event: %v", err)
+	}
+
+	overview, err := repository.GetCalendarOverview(ctx, now)
+	if err != nil {
+		t.Fatalf("read calendar overview: %v", err)
+	}
+	if len(overview.Occurrences) != 20 || !overview.More {
+		t.Fatalf("calendar overview returned %d events with more=%t, want 20 and more=true", len(overview.Occurrences), overview.More)
+	}
+	foundAllDay := false
+	for _, item := range overview.Occurrences {
+		if item.Occurrence.OccurrenceID == "all-day" {
+			foundAllDay = true
+		}
+		if item.Occurrence.OccurrenceID == "declined" || item.Occurrence.OccurrenceID == "cancelled" {
+			t.Fatal("overview returned a declined or cancelled event")
+		}
+	}
+	if !foundAllDay {
+		t.Fatal("overview omitted the upcoming all-day event")
+	}
+
+	sweepStartedAt := now.Add(2 * time.Hour)
+	catalog, err = repository.BeginFetch(ctx, source.ID, sourcedomain.FetchCatalog, "", source.Revision, source.AuthEpoch, sweepStartedAt)
+	if err != nil {
+		t.Fatalf("begin next catalog sweep: %v", err)
+	}
+	if err := repository.SaveCatalogProgress(ctx, source.ID, source.Revision, source.AuthEpoch, catalog.Generation, nil, &sweepStartedAt, nil); err != nil {
+		t.Fatalf("mark next catalog sweep in progress: %v", err)
+	}
+	if err := repository.SaveCalendarPage(ctx, source.ID, nil, firstPageIDs, []string{"calendar-00"}, source.Revision); err != nil {
+		t.Fatalf("preserve existing selection while catalog sweep is in progress: %v", err)
+	}
+	source, err = repository.GetSource(ctx, source.ID)
+	if err != nil {
+		t.Fatalf("read source after preserving selection: %v", err)
+	}
+	if err := repository.SaveCalendarPage(ctx, source.ID, nil, firstPageIDs, []string{"calendar-00", "calendar-01"}, source.Revision); !errors.Is(err, sourcedomain.ErrInvalidSource) {
+		t.Fatalf("new selection during an incomplete catalog sweep error = %v, want invalid source", err)
+	}
+}
+
+func stringPointerForTest(value string) *string { return &value }

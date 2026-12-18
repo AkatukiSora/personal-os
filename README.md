@@ -4,7 +4,7 @@
 
 ## 状況
 
-段階1では、Web の OIDC ログインと PostgreSQL を使った思考の保存・一覧を実装する。実 Authentik の設定、稼働環境への認証設定、通知送信、配備は含まない。後続段階の機能は設計・計画の段階である。
+段階1の Web Capture と、段階2の Google Calendar 接続管理・読み取り・定期取得を実装済みである。段階2の対象選択・次の予定画面は開発中で、実環境での接続と本人による利用確認が残っている。通知送信と配備はまだ提供していない。
 
 ## 価値を届ける3つの機能
 
@@ -22,7 +22,7 @@ Go の単一アプリケーションと PostgreSQL を中心に、Kotlin Android
 
 [`docs/README.md`](docs/README.md) から読み始める。
 
-Web Capture の設定と開発手順は [`docs/development.md`](docs/development.md) を参照する。
+Web アプリの設定と開発手順は [`docs/development.md`](docs/development.md) を参照する。
 
 | 目的 | 文書 |
 |---|---|

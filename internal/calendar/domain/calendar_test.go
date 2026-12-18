@@ -8,6 +8,19 @@ import (
 	"github.com/google/uuid"
 )
 
+// Contract: ADR-0095 / calendar-display-timezone.
+// Why: A stable IANA timezone must not depend on the host's local timezone.
+// Risk: Host-dependent display times can move a personal appointment to the wrong date or hour.
+func TestRestorePreferencesRejectsHostLocalTimezone(t *testing.T) {
+	_, err := RestorePreferences(Preferences{
+		DisplayTimezone: "Local", Revision: 1,
+		UpdatedAt: time.Date(2026, time.December, 18, 12, 0, 0, 0, time.UTC),
+	})
+	if !errors.Is(err, ErrCorruptCalendar) {
+		t.Fatal("host-local timezone was accepted as a stable display timezone")
+	}
+}
+
 // Contract: ADR-0095 / calendar-occurrence-storage.
 // Why: Invalid dates must not become confirmed appointments, while sparse provider cancellations must remain representable.
 // Risk: A corrupt cache could create false reminders or erase the previously confirmed event details.

@@ -328,40 +328,6 @@ SET name = EXCLUDED.name, time_zone = EXCLUDED.time_zone, access_role = EXCLUDED
 	return nil
 }
 
-func (r *Repository) SetCalendarSelected(ctx context.Context, id sourcedomain.ID, calendarID string, selected bool, expectedRevision int64) error {
-	if id == (sourcedomain.ID{}) || calendarID == "" || expectedRevision < 1 || expectedRevision == math.MaxInt64 {
-		return sourcedomain.ErrInvalidSource
-	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return persistenceError(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	tag, err := tx.Exec(ctx, `
-UPDATE public.external_sources SET revision = revision + 1, updated_at = now()
-WHERE id = $1 AND revision = $2 AND connection_state = 'connected'`, uuid.UUID(id), expectedRevision)
-	if err != nil {
-		return persistenceError(err)
-	}
-	if tag.RowsAffected() != 1 {
-		return sourcedomain.ErrConflict
-	}
-	tag, err = tx.Exec(ctx, `
-UPDATE public.source_calendars SET selected = $3
-WHERE source_id = $1 AND calendar_id = $2 AND ($3 = false OR access_role <> 'freeBusyReader')`,
-		uuid.UUID(id), calendarID, selected)
-	if err != nil {
-		return persistenceError(err)
-	}
-	if tag.RowsAffected() != 1 {
-		return sourcedomain.ErrConflict
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return persistenceError(err)
-	}
-	return nil
-}
-
 func (r *Repository) GetPreferences(ctx context.Context) (calendardomain.Preferences, error) {
 	preferences, err := scanPreferences(r.pool.QueryRow(ctx, `
 SELECT display_timezone, revision, scheduler_source_cursor::text, updated_at
@@ -375,18 +341,36 @@ FROM public.calendar_preferences WHERE singleton`))
 	return preferences, nil
 }
 
-func (r *Repository) UpdatePreferences(ctx context.Context, expectedRevision int64, timezone string) (calendardomain.Preferences, error) {
-	if expectedRevision < 1 || expectedRevision == math.MaxInt64 || !validTimezone(timezone) {
+func (r *Repository) UpdatePreferences(ctx context.Context, sourceID sourcedomain.ID, expectedSourceRevision, expectedPreferencesRevision int64, timezone string) (calendardomain.Preferences, error) {
+	if sourceID == (sourcedomain.ID{}) || expectedSourceRevision < 1 || expectedPreferencesRevision < 1 || expectedPreferencesRevision == math.MaxInt64 || !validTimezone(timezone) {
 		return calendardomain.Preferences{}, calendardomain.ErrCorruptCalendar
 	}
-	preferences, err := scanPreferences(r.pool.QueryRow(ctx, `
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return calendardomain.Preferences{}, persistenceError(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var currentSourceRevision int64
+	if err := tx.QueryRow(ctx, `SELECT revision FROM public.external_sources WHERE id = $1 FOR UPDATE`, uuid.UUID(sourceID)).Scan(&currentSourceRevision); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return calendardomain.Preferences{}, sourcedomain.ErrNotFound
+		}
+		return calendardomain.Preferences{}, persistenceError(err)
+	}
+	if currentSourceRevision != expectedSourceRevision {
+		return calendardomain.Preferences{}, sourcedomain.ErrConflict
+	}
+	preferences, err := scanPreferences(tx.QueryRow(ctx, `
 UPDATE public.calendar_preferences SET display_timezone = $1, revision = revision + 1, updated_at = now()
 WHERE singleton AND revision = $2
-RETURNING display_timezone, revision, scheduler_source_cursor::text, updated_at`, timezone, expectedRevision))
+RETURNING display_timezone, revision, scheduler_source_cursor::text, updated_at`, timezone, expectedPreferencesRevision))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return calendardomain.Preferences{}, sourcedomain.ErrConflict
 	}
 	if err != nil {
+		return calendardomain.Preferences{}, persistenceError(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return calendardomain.Preferences{}, persistenceError(err)
 	}
 	return preferences, nil
@@ -564,7 +548,7 @@ func scanPreferences(row pgx.Row) (calendardomain.Preferences, error) {
 }
 
 func validTimezone(name string) bool {
-	if name == "" || len(name) > 128 {
+	if name == "" || len(name) > 128 || name == "Local" {
 		return false
 	}
 	_, err := time.LoadLocation(name)

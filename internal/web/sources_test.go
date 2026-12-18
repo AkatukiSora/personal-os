@@ -244,8 +244,9 @@ func (o *sourceWebOAuth) exchanges() (int, string, string) {
 
 type sourceWebHarness struct {
 	*webHarness
-	sourceRepo *sourceWebRepository
-	oauth      *sourceWebOAuth
+	sourceRepo   *sourceWebRepository
+	oauth        *sourceWebOAuth
+	calendarRepo *calendarScreenTestRepository
 }
 
 func newSourceWebHarness(t *testing.T) *sourceWebHarness {
@@ -273,8 +274,13 @@ func newSourceWebHarness(t *testing.T) *sourceWebHarness {
 	if err != nil {
 		t.Fatal("create Google source connections")
 	}
+	calendarRepo := newCalendarScreenTestRepository(clock.Now())
+	calendarScreens, err := sourceapplication.NewCalendarScreens(calendarRepo)
+	if err != nil {
+		t.Fatal("create calendar screens")
+	}
 	captureRepo := newMemoryRepository()
-	handler := newHandlerWithConnections(cfg, captureRepo, provider, newSessionManager(memstore.New()), clock, connections)
+	handler := newHandlerWithConnections(cfg, captureRepo, provider, newSessionManager(memstore.New()), clock, connections, calendarScreens)
 	app := httptest.NewTLSServer(handler)
 	t.Cleanup(app.Close)
 	jar, err := cookiejar.New(nil)
@@ -286,7 +292,7 @@ func newSourceWebHarness(t *testing.T) *sourceWebHarness {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &sourceWebHarness{
 		webHarness: &webHarness{app: app, idp: idp, client: client, clock: clock, repo: captureRepo},
-		sourceRepo: sourceRepo, oauth: oauth,
+		sourceRepo: sourceRepo, oauth: oauth, calendarRepo: calendarRepo,
 	}
 }
 
@@ -854,7 +860,7 @@ func TestNewHandlerStartsHTTPServerWithGoogleCalendarEnabled(t *testing.T) {
 	for i := range cfg.CSRFKey {
 		cfg.CSRFKey[i] = byte(i + 1)
 	}
-	handler, err := NewHandler(context.Background(), cfg, newMemoryRepository(), newSourceWebRepository(), idp.server.Client())
+	handler, err := NewHandler(context.Background(), cfg, newMemoryRepository(), newSourceWebRepository(), newCalendarScreenTestRepository(time.Now()), idp.server.Client())
 	if err != nil {
 		t.Fatalf("create Google-enabled handler: %v", err)
 	}
@@ -867,6 +873,14 @@ func TestNewHandlerStartsHTTPServerWithGoogleCalendarEnabled(t *testing.T) {
 	closeBody(t, response.Body)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("server home status = %d, want 200", response.StatusCode)
+	}
+	calendarResponse, err := app.Client().Get(app.URL + "/calendar")
+	if err != nil {
+		t.Fatal("request calendar route from the Google-enabled handler")
+	}
+	closeBody(t, calendarResponse.Body)
+	if calendarResponse.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated calendar route status = %d, want 401 rather than an unregistered route", calendarResponse.StatusCode)
 	}
 }
 

@@ -60,4 +60,4 @@ DB restore は使い捨て DB で試す。復元中に通知配送、端末同�
 
 ## 実装状況
 
-段階1には、fake OIDC provider を使う Web 認証・session・CSRF のテストと、Capture の PostgreSQL integration test がある。PostgreSQL test は `PERSONAL_OS_TEST_DSN` を必須とし、DB に接続できない場合は失敗する。CI は一時 PostgreSQL を起動して test を実行する。段階2以降のテスト項目は設計要件であり、未実装機能の検証結果ではない。実環境の IdP、Android、PC は未検証である。
+段階1には、fake OIDC provider を使う Web 認証・session・CSRF のテストと、Capture の PostgreSQL integration test がある。段階2には、Calendar 選択・予定と取得状態の HTTP 表示・revision 不一致・CSRF・HTML escape のテスト、および Calendar 選択と予定読込の PostgreSQL integration test がある。PostgreSQL test は `PERSONAL_OS_TEST_DSN` を必須とし、DB に接続できない場合は失敗する。CI は一時 PostgreSQL を起動して test を実行する。実環境の Google 接続と運用確認、IdP、Android、PC は未検証である。

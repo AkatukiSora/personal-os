@@ -65,6 +65,17 @@ type Calendar struct {
 	LastSeenGeneration *int64
 }
 
+func ConfirmedInCatalog(calendar Calendar, sweepStartedAt, sweepEndedAt *time.Time) bool {
+	if calendar.LastFullSweepAt == nil || calendar.CatalogSeenAt == nil || calendar.LastFullSweepAt.Before(*calendar.CatalogSeenAt) {
+		return false
+	}
+	latestSweep := sweepEndedAt
+	if latestSweep == nil {
+		latestSweep = sweepStartedAt
+	}
+	return latestSweep == nil || !calendar.LastFullSweepAt.Before(*latestSweep)
+}
+
 type Preferences struct {
 	DisplayTimezone       string
 	Revision              int64
@@ -176,7 +187,7 @@ func validOptionalTimezone(value *string) bool {
 }
 
 func validTimezone(value string) bool {
-	if !validText(value, 128) || value == "" {
+	if !validText(value, 128) || value == "" || value == "Local" {
 		return false
 	}
 	_, err := time.LoadLocation(value)

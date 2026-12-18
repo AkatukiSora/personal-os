@@ -514,6 +514,10 @@ func scanFetchStatus(row pgx.Row) (sourcedomain.FetchStatus, error) {
 }
 
 func scanOccurrence(row pgx.Row) (calendardomain.Occurrence, error) {
+	return scanOccurrenceWith(row)
+}
+
+func scanOccurrenceWith(row pgx.Row, extra ...any) (calendardomain.Occurrence, error) {
 	var sourceText, calendarID, occurrenceID, providerStatus, selfResponse, lookupState string
 	var recurringEventID, summary, location, timezone *string
 	var startAt, endAt, originalStartAt, providerUpdatedAt *time.Time
@@ -524,11 +528,15 @@ func scanOccurrence(row pgx.Row) (calendardomain.Occurrence, error) {
 	var lastConfirmedGeneration *int64
 	var lastGeneration int64
 	var errorText *string
-	if err := row.Scan(&sourceText, &calendarID, &occurrenceID, &recurringEventID, &summary, &location, &timezone,
+	destinations := []any{
+		&sourceText, &calendarID, &occurrenceID, &recurringEventID, &summary, &location, &timezone,
 		&startAt, &endAt, &startDate, &endDate, &originalStartAt, &originalStartDate, &providerStatus,
 		&providerUpdatedAt, &endTimeUnspecified, &recurrence, &attendeesOmitted, &selfResponse,
 		&confirmedAt, &lastConfirmedAt, &lastAttemptAt, &lastConfirmedGeneration, &lastGeneration,
-		&lookupState, &errorText); err != nil {
+		&lookupState, &errorText,
+	}
+	destinations = append(destinations, extra...)
+	if err := row.Scan(destinations...); err != nil {
 		return calendardomain.Occurrence{}, err
 	}
 	sourceID, err := uuid.Parse(sourceText)

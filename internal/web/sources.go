@@ -31,18 +31,19 @@ const (
 )
 
 type sourceRow struct {
-	ID, Label, Connection, ConnectLabel                string
-	Enabled                                            bool
-	Revision                                           int64
-	ShowConnect, ShowPause, ShowDisconnect             bool
-	ConnectPath, PausePath, DisconnectPath, DeletePath string
+	ID, Label, Connection, ConnectLabel                               string
+	Enabled                                                           bool
+	Revision                                                          int64
+	ShowConnect, ShowPause, ShowDisconnect                            bool
+	ConnectPath, PausePath, DisconnectPath, DeletePath, CalendarsPath string
 }
 
 type sourcePageData struct {
-	Message   string
-	Sources   []sourceRow
-	Next      string
-	CSRFField template.HTML
+	Message                  string
+	Sources                  []sourceRow
+	Next                     string
+	CSRFField                template.HTML
+	CalendarScreensAvailable bool
 }
 
 type deletePageData struct {
@@ -60,7 +61,9 @@ var sourcePageTemplate = template.Must(template.New("sources").Parse(`<!doctype 
 {{if .ShowConnect}}<form action="{{.ConnectPath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><button type="submit">{{.ConnectLabel}}</button></form>{{end}}
 {{if .ShowPause}}<form action="{{.PausePath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><button type="submit">停止</button></form>{{end}}
 {{if .ShowDisconnect}}<form action="{{.DisconnectPath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><button type="submit">切断</button></form>{{end}}
-<form action="{{.DeletePath}}" method="get"><button type="submit">削除</button></form></li>{{end}}</ul>{{else}}<p>登録済みのソースはありません。</p>{{end}}
+<form action="{{.DeletePath}}" method="get"><button type="submit">削除</button></form>
+{{if $.CalendarScreensAvailable}}<p><a href="{{.CalendarsPath}}">対象 Calendar を選択</a></p>{{end}}
+</li>{{end}}</ul>{{else}}<p>登録済みのソースはありません。</p>{{end}}
 {{if .Next}}<p><a href="/settings/sources?after={{.Next}}">次のソース</a></p>{{end}}
 </main></body></html>`))
 
@@ -120,9 +123,13 @@ func (s *server) sourceList(w http.ResponseWriter, r *http.Request) {
 			PausePath:      "/settings/sources/" + id + "/pause",
 			DisconnectPath: "/settings/sources/" + id + "/disconnect",
 			DeletePath:     "/settings/sources/" + id + "/delete",
+			CalendarsPath:  "/settings/sources/" + id + "/calendars",
 		})
 	}
-	data := sourcePageData{Sources: rows, CSRFField: csrf.TemplateField(r), Message: s.sessions.PopString(r.Context(), googleMessageKey)}
+	data := sourcePageData{
+		Sources: rows, CSRFField: csrf.TemplateField(r), Message: s.sessions.PopString(r.Context(), googleMessageKey),
+		CalendarScreensAvailable: s.calendarScreens != nil,
+	}
 	if hasMore && len(sources) > 0 {
 		data.Next = uuid.UUID(sources[len(sources)-1].ID).String()
 	}
