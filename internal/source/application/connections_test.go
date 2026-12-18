@@ -235,7 +235,7 @@ func TestFailedReauthorizationPreservesExistingCredential(t *testing.T) {
 	repository, keyring, id := newConnectedSource(t, true)
 	repository.source.Connection = domain.ConnectionReauth
 	oauth := &googleOAuthStub{
-		exchange: OAuthTokens{AccessToken: "synthetic-access-token", Scopes: []string{GoogleCalendarScope}},
+		exchange:   OAuthTokens{AccessToken: "synthetic-access-token", Scopes: []string{GoogleCalendarScope}},
 		accountKey: "synthetic-calendar-account",
 	}
 	connections, err := NewConnections(repository, oauth, keyring)

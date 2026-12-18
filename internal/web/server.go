@@ -340,13 +340,13 @@ func (s *server) renderCaptures(w http.ResponseWriter, r *http.Request, status i
 		id = freshCaptureID()
 	}
 	s.render(w, status, pageData{
-		Authenticated:   true,
-		CaptureID:       id,
-		Body:            body,
-		Message:         message,
-		Captures:        captures,
+		Authenticated:    true,
+		CaptureID:        id,
+		Body:             body,
+		Message:          message,
+		Captures:         captures,
 		SourcesAvailable: s.sources != nil,
-		CSRFField:       csrf.TemplateField(r),
+		CSRFField:        csrf.TemplateField(r),
 	})
 }
 
