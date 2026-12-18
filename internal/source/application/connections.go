@@ -15,9 +15,10 @@ import (
 const GoogleCalendarScope = "https://www.googleapis.com/auth/calendar.readonly"
 
 var (
-	ErrAuthorizationRejected = errors.New("calendar authorization rejected")
-	ErrCalendarVerification  = errors.New("calendar account could not be verified")
-	ErrCredentialStorage     = errors.New("calendar credential could not be stored")
+	ErrAuthorizationRejected   = errors.New("calendar authorization rejected")
+	ErrCalendarVerification    = errors.New("calendar account could not be verified")
+	ErrCredentialStorage       = errors.New("calendar credential could not be stored")
+	ErrReauthorizationRequired = errors.New("calendar reauthorization required")
 )
 
 type GoogleOAuth interface {
@@ -43,6 +44,7 @@ type ConnectionRepository interface {
 	SaveCredential(context.Context, domain.Credential) error
 	GetCredential(context.Context, domain.ID) (domain.Credential, error)
 	DeleteSourceAtRevision(context.Context, domain.ID, int64) error
+	MarkReauthRequired(context.Context, domain.ID, int64) error
 }
 
 type Connections struct {
@@ -201,6 +203,12 @@ func (c *Connections) RefreshAccessToken(ctx context.Context, id domain.ID) (str
 	refreshCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	tokens, err := c.oauth.Refresh(refreshCtx, refreshToken)
+	if errors.Is(err, ErrReauthorizationRequired) {
+		if err := c.repository.MarkReauthRequired(ctx, id, source.AuthEpoch); err != nil {
+			return "", err
+		}
+		return "", ErrReauthorizationRequired
+	}
 	if err != nil || tokens.AccessToken == "" {
 		return "", errors.New("calendar token refresh failed")
 	}

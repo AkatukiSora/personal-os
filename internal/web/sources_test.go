@@ -176,6 +176,23 @@ func (r *sourceWebRepository) DeleteSourceAtRevision(_ context.Context, id sourc
 	return nil
 }
 
+func (r *sourceWebRepository) MarkReauthRequired(_ context.Context, id sourcedomain.ID, authEpoch int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	source, exists := r.sources[id]
+	if !exists {
+		return sourcedomain.ErrNotFound
+	}
+	if source.AuthEpoch != authEpoch || source.Connection != sourcedomain.ConnectionConnected {
+		return sourcedomain.ErrConflict
+	}
+	source.Connection = sourcedomain.ConnectionReauth
+	source.Revision++
+	source.UpdatedAt = time.Now().UTC()
+	r.sources[id] = source
+	return nil
+}
+
 type sourceWebOAuth struct {
 	mu              sync.Mutex
 	exchangeCalls   int
@@ -650,6 +667,203 @@ func TestGoogleCallbackUsesSeparatePKCEAndRejectsReplay(t *testing.T) {
 	}
 	if calls, _, _ := h.oauth.exchanges(); calls != 1 {
 		t.Fatal("replayed callback reached the token exchange")
+	}
+}
+
+// Contract: source stop, disconnect, and deletion are revision-checked and preserve credentials only while paused.
+// Why: Management requests must reflect the owner's latest state and require explicit confirmation for deletion.
+// Risk: A stale or accidental request could restore or permanently remove a linked calendar source.
+func TestSourceLifecycleHTTPRequiresCurrentRevisionAndExplicitDeletion(t *testing.T) {
+	h := newSourceWebHarness(t)
+	closeBody(t, h.login(t).Body)
+	source, authorization := h.addSource(t)
+	response, err := h.client.Get(callbackURL(h.app.URL, url.Values{"state": {authorization.Get("state")}, "code": {"synthetic-code"}}))
+	if err != nil {
+		t.Fatal("complete synthetic Google connection")
+	}
+	closeBody(t, response.Body)
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("connection callback status = %d, want redirect", response.StatusCode)
+	}
+	path := "/settings/sources/" + uuid.UUID(source.ID).String()
+
+	stale := h.post(t, path+"/pause", url.Values{"revision": {"1"}, csrfFormField: {h.sourceCSRF(t)}})
+	closeBody(t, stale.Body)
+	if stale.StatusCode != http.StatusConflict {
+		t.Fatalf("stale pause status = %d, want 409", stale.StatusCode)
+	}
+	paused := h.post(t, path+"/pause", url.Values{"revision": {"2"}, csrfFormField: {h.sourceCSRF(t)}})
+	closeBody(t, paused.Body)
+	if paused.StatusCode != http.StatusSeeOther {
+		t.Fatalf("pause status = %d, want redirect", paused.StatusCode)
+	}
+	stored, err := h.sourceRepo.GetSource(context.Background(), source.ID)
+	if err != nil || stored.Enabled || stored.Revision != 3 {
+		t.Fatal("pause did not persist the owner's stopped state")
+	}
+	if _, err := h.sourceRepo.GetCredential(context.Background(), source.ID); err != nil {
+		t.Fatal("pause removed a credential that should be retained")
+	}
+
+	disconnected := h.post(t, path+"/disconnect", url.Values{"revision": {"3"}, csrfFormField: {h.sourceCSRF(t)}})
+	closeBody(t, disconnected.Body)
+	if disconnected.StatusCode != http.StatusSeeOther {
+		t.Fatalf("disconnect status = %d, want redirect", disconnected.StatusCode)
+	}
+	stored, err = h.sourceRepo.GetSource(context.Background(), source.ID)
+	if err != nil || stored.Connection != sourcedomain.ConnectionDisconnected || stored.AuthEpoch != 2 {
+		t.Fatal("disconnect did not persist the source state")
+	}
+	if _, err := h.sourceRepo.GetCredential(context.Background(), source.ID); err == nil {
+		t.Fatal("disconnect retained the source credential")
+	}
+
+	confirmation, err := h.client.Get(h.app.URL + path + "/delete")
+	if err != nil {
+		t.Fatal("load delete confirmation")
+	}
+	closeBody(t, confirmation.Body)
+	if confirmation.StatusCode != http.StatusOK {
+		t.Fatalf("delete confirmation status = %d, want 200", confirmation.StatusCode)
+	}
+	if _, err := h.sourceRepo.GetSource(context.Background(), source.ID); err != nil {
+		t.Fatal("GET delete confirmation removed the source")
+	}
+	unconfirmed := h.post(t, path+"/delete", url.Values{"revision": {"4"}, csrfFormField: {h.sourceCSRF(t)}})
+	closeBody(t, unconfirmed.Body)
+	if unconfirmed.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unconfirmed delete status = %d, want 400", unconfirmed.StatusCode)
+	}
+	deleted := h.post(t, path+"/delete", url.Values{"revision": {"4"}, "confirm": {"yes"}, csrfFormField: {h.sourceCSRF(t)}})
+	closeBody(t, deleted.Body)
+	if deleted.StatusCode != http.StatusSeeOther {
+		t.Fatalf("confirmed delete status = %d, want redirect", deleted.StatusCode)
+	}
+	if _, err := h.sourceRepo.GetSource(context.Background(), source.ID); err == nil {
+		t.Fatal("confirmed deletion retained the source")
+	}
+	if _, err := h.sourceRepo.GetCredential(context.Background(), source.ID); err == nil {
+		t.Fatal("confirmed deletion retained the source credential")
+	}
+}
+
+// Contract: stopping a source over HTTP during reauthorization invalidates the in-flight callback and retains its existing credential.
+// Why: Owner changes during code exchange must win over a delayed provider response.
+// Risk: A late callback could otherwise replace credentials after the source was stopped.
+func TestSourceStopDuringHTTPCodeExchangeRejectsCallbackWithoutCredentialRestore(t *testing.T) {
+	h := newSourceWebHarness(t)
+	closeBody(t, h.login(t).Body)
+	source, initialAuthorization := h.addSource(t)
+	connected, err := h.client.Get(callbackURL(h.app.URL, url.Values{"state": {initialAuthorization.Get("state")}, "code": {"synthetic-code"}}))
+	if err != nil {
+		t.Fatal("complete initial synthetic Google connection")
+	}
+	closeBody(t, connected.Body)
+	if connected.StatusCode != http.StatusSeeOther {
+		t.Fatalf("initial callback status = %d, want redirect", connected.StatusCode)
+	}
+	path := "/settings/sources/" + uuid.UUID(source.ID).String()
+	reconnect := h.post(t, path+"/connect", url.Values{"revision": {"2"}, csrfFormField: {h.sourceCSRF(t)}})
+	if reconnect.StatusCode != http.StatusSeeOther {
+		closeBody(t, reconnect.Body)
+		t.Fatalf("reconnect status = %d, want redirect", reconnect.StatusCode)
+	}
+	authorization, err := url.Parse(reconnect.Header.Get("Location"))
+	if err != nil {
+		closeBody(t, reconnect.Body)
+		t.Fatal("parse synthetic authorization URL")
+	}
+	closeBody(t, reconnect.Body)
+	csrf := h.sourceCSRF(t)
+
+	h.oauth.mu.Lock()
+	h.oauth.exchangeStarted = make(chan struct{}, 1)
+	h.oauth.exchangeRelease = make(chan struct{})
+	exchangeStarted, exchangeRelease := h.oauth.exchangeStarted, h.oauth.exchangeRelease
+	h.oauth.mu.Unlock()
+	callbackResult := make(chan *http.Response, 1)
+	callbackError := make(chan error, 1)
+	go func() {
+		response, err := h.client.Get(callbackURL(h.app.URL, url.Values{
+			"state": {authorization.Query().Get("state")}, "code": {"synthetic-reauth-code"},
+		}))
+		if err != nil {
+			callbackError <- err
+			return
+		}
+		callbackResult <- response
+	}()
+	select {
+	case <-exchangeStarted:
+	case <-time.After(5 * time.Second):
+		close(exchangeRelease)
+		t.Fatal("reauthorization callback did not reach the synthetic exchange")
+	}
+
+	paused := h.post(t, path+"/pause", url.Values{"revision": {"2"}, csrfFormField: {csrf}})
+	closeBody(t, paused.Body)
+	if paused.StatusCode != http.StatusSeeOther {
+		close(exchangeRelease)
+		t.Fatalf("pause during exchange status = %d, want redirect", paused.StatusCode)
+	}
+	close(exchangeRelease)
+	select {
+	case err := <-callbackError:
+		t.Fatalf("complete callback after stop: %v", err)
+	case callback := <-callbackResult:
+		closeBody(t, callback.Body)
+		if callback.StatusCode != http.StatusConflict {
+			t.Fatalf("callback after stop status = %d, want 409", callback.StatusCode)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("reauthorization callback did not finish after exchange resumed")
+	}
+	stored, err := h.sourceRepo.GetSource(context.Background(), source.ID)
+	if err != nil || stored.Connection != sourcedomain.ConnectionConnected || stored.Enabled || stored.Revision != 3 {
+		t.Fatal("late callback changed the stopped source state")
+	}
+	credential, err := h.sourceRepo.GetCredential(context.Background(), source.ID)
+	if err != nil {
+		t.Fatal("stop during exchange lost the existing credential")
+	}
+	keyring, err := sourcedomain.NewKeyring("calendar-test", map[string][32]byte{"calendar-test": {1}})
+	if err != nil {
+		t.Fatal("recreate synthetic token keyring")
+	}
+	refreshToken, err := keyring.DecryptRefreshToken(credential)
+	if err != nil || refreshToken != "synthetic-refresh-token" {
+		t.Fatal("late callback replaced the existing credential")
+	}
+}
+
+func TestNewHandlerStartsHTTPServerWithGoogleCalendarEnabled(t *testing.T) {
+	idp := newFakeIDP(t, testRedirectURL, nil)
+	keyring, err := sourcedomain.NewKeyring("calendar-test", map[string][32]byte{"calendar-test": {1}})
+	if err != nil {
+		t.Fatal("create synthetic Google token keyring")
+	}
+	cfg := config.Runtime{
+		Issuer: idp.server.URL, ClientID: "personal-os-web", ClientSecret: "synthetic-client-secret",
+		RedirectURL: testRedirectURL, OwnerSubject: "owner-subject", GoogleCalendarEnabled: true,
+		GoogleOAuthClientID: "synthetic-google-client", GoogleOAuthClientSecret: "synthetic-google-secret",
+		GoogleRedirectURL: config.GoogleCalendarRedirectURL, GoogleTokenKeyring: keyring,
+	}
+	for i := range cfg.CSRFKey {
+		cfg.CSRFKey[i] = byte(i + 1)
+	}
+	handler, err := NewHandler(context.Background(), cfg, newMemoryRepository(), newSourceWebRepository(), idp.server.Client())
+	if err != nil {
+		t.Fatalf("create Google-enabled handler: %v", err)
+	}
+	app := httptest.NewServer(handler)
+	t.Cleanup(app.Close)
+	response, err := app.Client().Get(app.URL + "/")
+	if err != nil {
+		t.Fatalf("start server with Google enabled: %v", err)
+	}
+	closeBody(t, response.Body)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("server home status = %d, want 200", response.StatusCode)
 	}
 }
 

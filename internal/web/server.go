@@ -100,8 +100,8 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 </body>
 </html>`))
 
-func NewHandler(ctx context.Context, cfg config.Runtime, repo captureapplication.Repository) (http.Handler, error) {
-	provider, err := newOIDCRP(ctx, cfg, nil)
+func NewHandler(ctx context.Context, cfg config.Runtime, repo captureapplication.Repository, connectionRepo sourceapplication.ConnectionRepository, oidcClient *http.Client) (http.Handler, error) {
+	provider, err := newOIDCRP(ctx, cfg, oidcClient)
 	if err != nil {
 		return nil, err
 	}
@@ -111,10 +111,6 @@ func NewHandler(ctx context.Context, cfg config.Runtime, repo captureapplication
 		oauth, err := googlecalendar.NewOAuth(cfg.GoogleOAuthClientID, cfg.GoogleOAuthClientSecret, cfg.GoogleRedirectURL, nil)
 		if err != nil {
 			return nil, err
-		}
-		connectionRepo, ok := repo.(sourceapplication.ConnectionRepository)
-		if !ok {
-			return nil, errors.New("calendar repository unavailable")
 		}
 		sources, err = sourceapplication.NewConnections(connectionRepo, oauth, cfg.GoogleTokenKeyring)
 		if err != nil {

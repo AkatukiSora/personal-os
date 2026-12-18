@@ -124,6 +124,21 @@ func (r *connectionRepositoryStub) DeleteSourceAtRevision(_ context.Context, id 
 	return nil
 }
 
+func (r *connectionRepositoryStub) MarkReauthRequired(_ context.Context, id domain.ID, authEpoch int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.source.ID != id {
+		return domain.ErrNotFound
+	}
+	if r.source.AuthEpoch != authEpoch || r.source.Connection != domain.ConnectionConnected {
+		return domain.ErrConflict
+	}
+	r.source.Connection = domain.ConnectionReauth
+	r.source.Revision++
+	r.source.UpdatedAt = time.Now().UTC()
+	return nil
+}
+
 type googleOAuthStub struct {
 	exchangeCalls int
 	primaryCalls  int
@@ -467,5 +482,41 @@ func TestRefreshAccessTokenDiscardsResultAfterDisconnect(t *testing.T) {
 	}
 	if _, err := repository.GetCredential(context.Background(), id); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatal("refresh restored a credential after disconnect")
+	}
+}
+
+// Contract: invalid_grant moves only the matching source epoch to reauthorization while transient failures preserve it.
+// Why: An expired grant must stop future acquisition attempts without changing the owner's enabled preference.
+// Risk: Treating temporary Google failures as revocation disrupts a valid connection; ignoring invalid_grant leaves it unusable.
+func TestRefreshAccessTokenRequiresReauthorizationOnlyForInvalidGrant(t *testing.T) {
+	repository, keyring, id := newConnectedSource(t, true)
+	oauth := &googleOAuthStub{refreshErr: ErrReauthorizationRequired}
+	connections, err := NewConnections(repository, oauth, keyring)
+	if err != nil {
+		t.Fatal("create connection service")
+	}
+	if _, err := connections.RefreshAccessToken(context.Background(), id); !errors.Is(err, ErrReauthorizationRequired) {
+		t.Fatal("invalid_grant was not classified as requiring reauthorization")
+	}
+	stored, err := repository.GetSource(context.Background(), id)
+	if err != nil || stored.Connection != domain.ConnectionReauth || !stored.Enabled || stored.Revision != 4 || stored.AuthEpoch != 1 {
+		t.Fatal("invalid_grant did not change only the matching source connection state")
+	}
+	if repository.credential == nil {
+		t.Fatal("invalid_grant discarded the existing credential")
+	}
+
+	temporaryRepository, temporaryKeyring, temporaryID := newConnectedSource(t, true)
+	temporaryOAuth := &googleOAuthStub{refreshErr: errors.New("temporary provider failure")}
+	temporaryConnections, err := NewConnections(temporaryRepository, temporaryOAuth, temporaryKeyring)
+	if err != nil {
+		t.Fatal("create connection service for temporary failure")
+	}
+	if _, err := temporaryConnections.RefreshAccessToken(context.Background(), temporaryID); err == nil || errors.Is(err, ErrReauthorizationRequired) {
+		t.Fatal("temporary provider failure was treated as invalid_grant")
+	}
+	unchanged, err := temporaryRepository.GetSource(context.Background(), temporaryID)
+	if err != nil || unchanged.Connection != domain.ConnectionConnected || !unchanged.Enabled || unchanged.Revision != 3 {
+		t.Fatal("temporary provider failure changed the saved connection state")
 	}
 }

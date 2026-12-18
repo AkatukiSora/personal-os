@@ -21,6 +21,7 @@ import (
 var ErrCorruptData = errors.New("corrupt calendar persistence data")
 
 var _ application.Repository = (*Repository)(nil)
+var _ application.ConnectionRepository = (*Repository)(nil)
 
 type Repository struct {
 	pool *pgxpool.Pool
@@ -211,6 +212,24 @@ RETURNING id::text, kind, label, account_key, connection_state, enabled, revisio
 		return sourcedomain.Source{}, persistenceError(err)
 	}
 	return source, nil
+}
+
+func (r *Repository) MarkReauthRequired(ctx context.Context, id sourcedomain.ID, expectedAuthEpoch int64) error {
+	if id == (sourcedomain.ID{}) || expectedAuthEpoch < 0 {
+		return sourcedomain.ErrInvalidSource
+	}
+	tag, err := r.pool.Exec(ctx, `
+UPDATE public.external_sources
+SET connection_state = 'reauth_required', revision = revision + 1, updated_at = now()
+WHERE id = $1 AND auth_epoch = $2 AND connection_state = 'connected' AND revision < $3`,
+		uuid.UUID(id), expectedAuthEpoch, math.MaxInt64)
+	if err != nil {
+		return persistenceError(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return sourcedomain.ErrConflict
+	}
+	return nil
 }
 
 func (r *Repository) SaveCredential(ctx context.Context, credential sourcedomain.Credential) error {

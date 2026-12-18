@@ -113,6 +113,10 @@ func (o *OAuth) Refresh(ctx context.Context, refreshToken string) (application.O
 	tokenSource := o.config.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken})
 	token, err := tokenSource.Token()
 	if err != nil {
+		var retrieveError *oauth2.RetrieveError
+		if errors.As(err, &retrieveError) && retrieveError.ErrorCode == "invalid_grant" {
+			return application.OAuthTokens{}, application.ErrReauthorizationRequired
+		}
 		return application.OAuthTokens{}, errors.New("calendar token refresh failed")
 	}
 	return application.OAuthTokens{AccessToken: token.AccessToken, RefreshToken: token.RefreshToken}, nil

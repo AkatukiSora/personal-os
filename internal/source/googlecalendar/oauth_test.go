@@ -2,6 +2,7 @@ package googlecalendar
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -105,5 +106,43 @@ func TestOAuthUsesSeparateReadOnlyPKCEFlowAndFixedEndpoints(t *testing.T) {
 	}
 	if account, err := oauth.PrimaryCalendar(context.Background(), "synthetic-access-token"); err != nil || account != "synthetic-primary-calendar" {
 		t.Fatal("primary calendar metadata was not read from the fixed endpoint")
+	}
+}
+
+// Contract: only a structured invalid_grant response is exposed as a reauthorization signal, without provider details.
+// Why: Invalid grants must stop future refresh attempts while transient failures remain recoverable.
+// Risk: Returning provider descriptions may disclose sensitive response data in logs or user-facing errors.
+func TestOAuthRefreshClassifiesInvalidGrantWithoutProviderDetails(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		statusCode int
+		body       string
+		wantReauth bool
+	}{
+		{name: "invalid grant", statusCode: http.StatusBadRequest, body: `{"error":"invalid_grant","error_description":"synthetic secret detail"}`, wantReauth: true},
+		{name: "temporary failure", statusCode: http.StatusServiceUnavailable, body: `{"error":"temporarily_unavailable","error_description":"synthetic outage detail"}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				if request.Method != http.MethodPost || request.URL.String() != tokenEndpoint {
+					t.Fatal("refresh used an unexpected endpoint")
+				}
+				return &http.Response{
+					StatusCode: test.statusCode, Header: http.Header{"Content-Type": {"application/json"}},
+					Body: io.NopCloser(strings.NewReader(test.body)), ContentLength: int64(len(test.body)),
+				}, nil
+			})}
+			oauth, err := NewOAuth("synthetic-client-id", "synthetic-client-secret", redirectURL, client)
+			if err != nil {
+				t.Fatal("create OAuth client")
+			}
+			_, err = oauth.Refresh(context.Background(), "synthetic-refresh-token")
+			if err == nil || errors.Is(err, application.ErrReauthorizationRequired) != test.wantReauth {
+				t.Fatalf("refresh error classification = %v, want reauthorization=%t", err, test.wantReauth)
+			}
+			if strings.Contains(err.Error(), "synthetic secret detail") || strings.Contains(err.Error(), "synthetic outage detail") {
+				t.Fatal("refresh error exposed the provider description")
+			}
+		})
 	}
 }
