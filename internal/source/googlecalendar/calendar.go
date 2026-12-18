@@ -479,7 +479,7 @@ type fixedGoogleTransport struct {
 func (t fixedGoogleTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	if request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "www.googleapis.com" ||
 		request.Method != http.MethodGet || t.base == nil {
-		return nil, errors.New("Google Calendar endpoint is not allowed")
+		return nil, errors.New("calendar endpoint is not allowed")
 	}
 	return t.base.RoundTrip(request)
 }
