@@ -1,0 +1,366 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
+	sourcedomain "github.com/AkatukiSora/personal-os/internal/source/domain"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+func (r *Repository) BeginFetch(ctx context.Context, sourceID sourcedomain.ID, kind sourcedomain.FetchKind, calendarID string, revision, authEpoch int64, startedAt time.Time) (sourcedomain.FetchStatus, error) {
+	if sourceID == (sourcedomain.ID{}) || revision < 1 || authEpoch < 0 || startedAt.IsZero() ||
+		(kind == sourcedomain.FetchCatalog && calendarID != "") || (kind == sourcedomain.FetchEvents && calendarID == "") ||
+		(kind != sourcedomain.FetchCatalog && kind != sourcedomain.FetchEvents) {
+		return sourcedomain.FetchStatus{}, sourcedomain.ErrInvalidSource
+	}
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return sourcedomain.FetchStatus{}, persistenceError(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var connection string
+	var enabled bool
+	var currentRevision, currentEpoch int64
+	if err := tx.QueryRow(ctx, `
+SELECT connection_state, enabled, revision, auth_epoch
+FROM public.external_sources WHERE id = $1 FOR UPDATE`, uuid.UUID(sourceID)).Scan(&connection, &enabled, &currentRevision, &currentEpoch); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sourcedomain.FetchStatus{}, sourcedomain.ErrNotFound
+		}
+		return sourcedomain.FetchStatus{}, persistenceError(err)
+	}
+	if connection != string(sourcedomain.ConnectionConnected) || currentRevision != revision || currentEpoch != authEpoch {
+		return sourcedomain.FetchStatus{}, sourcedomain.ErrConflict
+	}
+	if kind == sourcedomain.FetchEvents {
+		var selected bool
+		if err := tx.QueryRow(ctx, `
+SELECT selected AND access_role <> 'freeBusyReader'
+FROM public.source_calendars WHERE source_id = $1 AND calendar_id = $2`, uuid.UUID(sourceID), calendarID).Scan(&selected); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return sourcedomain.FetchStatus{}, sourcedomain.ErrNotFound
+			}
+			return sourcedomain.FetchStatus{}, persistenceError(err)
+		}
+		if !enabled || !selected {
+			return sourcedomain.FetchStatus{}, sourcedomain.ErrConflict
+		}
+	}
+	status, err := scanFetchStatus(tx.QueryRow(ctx, `
+INSERT INTO public.source_status
+    (source_id, kind, calendar_id, generation, started_at, outcome, revision, auth_epoch)
+VALUES ($1, $2, $3, 1, $4, 'running', $5, $6)
+ON CONFLICT (source_id, kind, calendar_id) DO UPDATE
+SET generation = source_status.generation + 1, started_at = EXCLUDED.started_at,
+    completed_at = NULL, outcome = 'running', error_code = NULL,
+    candidates_truncated = false, recheck_truncated = false,
+    revision = EXCLUDED.revision, auth_epoch = EXCLUDED.auth_epoch
+RETURNING source_id::text, kind, calendar_id, generation, started_at, completed_at,
+          last_success_at, outcome, error_code, candidates_truncated, recheck_truncated,
+          recheck_cursor, revision, auth_epoch`, uuid.UUID(sourceID), kind, calendarID, startedAt.UTC(), revision, authEpoch))
+	if err != nil {
+		return sourcedomain.FetchStatus{}, persistenceError(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return sourcedomain.FetchStatus{}, persistenceError(err)
+	}
+	return status, nil
+}
+
+func (r *Repository) SaveFetchStatus(ctx context.Context, status sourcedomain.FetchStatus) error {
+	status, err := sourcedomain.RestoreFetchStatus(status)
+	if err != nil {
+		return err
+	}
+	if status.StartedAt == nil || (status.Outcome == sourcedomain.FetchRunning) != (status.CompletedAt == nil) {
+		return sourcedomain.ErrInvalidSource
+	}
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return persistenceError(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var connection string
+	var enabled bool
+	var currentRevision, currentEpoch int64
+	if err := tx.QueryRow(ctx, `
+SELECT connection_state, enabled, revision, auth_epoch
+FROM public.external_sources WHERE id = $1 FOR UPDATE`, uuid.UUID(status.SourceID)).Scan(&connection, &enabled, &currentRevision, &currentEpoch); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sourcedomain.ErrNotFound
+		}
+		return persistenceError(err)
+	}
+	if connection != string(sourcedomain.ConnectionConnected) || currentRevision != status.Revision || currentEpoch != status.AuthEpoch {
+		return sourcedomain.ErrConflict
+	}
+	if status.Kind == sourcedomain.FetchEvents {
+		var selected bool
+		if err := tx.QueryRow(ctx, `
+SELECT selected AND access_role <> 'freeBusyReader'
+FROM public.source_calendars WHERE source_id = $1 AND calendar_id = $2`, uuid.UUID(status.SourceID), status.CalendarID).Scan(&selected); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return sourcedomain.ErrConflict
+			}
+			return persistenceError(err)
+		}
+		if !enabled || !selected {
+			return sourcedomain.ErrConflict
+		}
+	}
+	tag, err := tx.Exec(ctx, `
+UPDATE public.source_status AS status
+SET started_at = $5, completed_at = $6,
+    last_success_at = CASE WHEN $7 = 'success' THEN COALESCE($8::timestamptz, $6::timestamptz) ELSE status.last_success_at END,
+    outcome = $7, error_code = $9, candidates_truncated = $10,
+    recheck_truncated = $11, recheck_cursor = $12
+WHERE status.source_id = $1 AND status.kind = $2 AND status.calendar_id = $3 AND status.generation = $4
+AND status.revision = $13 AND status.auth_epoch = $14`,
+		uuid.UUID(status.SourceID), status.Kind, status.CalendarID, status.Generation,
+		status.StartedAt, status.CompletedAt, status.Outcome, status.LastSuccessAt, status.Error,
+		status.CandidatesTruncated, status.RecheckTruncated, status.RecheckCursor,
+		status.Revision, status.AuthEpoch)
+	if err != nil {
+		return persistenceError(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return sourcedomain.ErrConflict
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return persistenceError(err)
+	}
+	return nil
+}
+
+func (r *Repository) SaveOccurrence(ctx context.Context, occurrence calendardomain.Occurrence, revision, authEpoch, generation int64) error {
+	occurrence, err := calendardomain.RestoreOccurrence(occurrence)
+	if err != nil {
+		return err
+	}
+	if revision < 1 || authEpoch < 0 || generation < 1 || occurrence.LastGeneration != generation {
+		return sourcedomain.ErrConflict
+	}
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return persistenceError(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var connection string
+	var enabled bool
+	var currentRevision, currentEpoch int64
+	if err := tx.QueryRow(ctx, `
+SELECT connection_state, enabled, revision, auth_epoch
+FROM public.external_sources WHERE id = $1 FOR UPDATE`, occurrence.SourceID).Scan(&connection, &enabled, &currentRevision, &currentEpoch); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sourcedomain.ErrNotFound
+		}
+		return persistenceError(err)
+	}
+	if connection != string(sourcedomain.ConnectionConnected) || !enabled || currentRevision != revision || currentEpoch != authEpoch {
+		return sourcedomain.ErrConflict
+	}
+	var selected bool
+	if err := tx.QueryRow(ctx, `
+SELECT selected AND access_role <> 'freeBusyReader'
+FROM public.source_calendars WHERE source_id = $1 AND calendar_id = $2`, occurrence.SourceID, occurrence.CalendarID).Scan(&selected); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sourcedomain.ErrNotFound
+		}
+		return persistenceError(err)
+	}
+	if !selected {
+		return sourcedomain.ErrConflict
+	}
+	var currentGeneration int64
+	if err := tx.QueryRow(ctx, `
+SELECT generation FROM public.source_status
+WHERE source_id = $1 AND kind = 'events' AND calendar_id = $2
+  AND revision = $3 AND auth_epoch = $4`, occurrence.SourceID, occurrence.CalendarID, revision, authEpoch).Scan(&currentGeneration); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sourcedomain.ErrConflict
+		}
+		return persistenceError(err)
+	}
+	if currentGeneration != generation {
+		return sourcedomain.ErrConflict
+	}
+	now := time.Now().UTC()
+	occurrence.LastAttemptAt = &now
+	if occurrence.LookupState == calendardomain.LookupFound {
+		occurrence.ConfirmedAt = &now
+		occurrence.LastConfirmedAt = &now
+		occurrence.LastConfirmedGeneration = &generation
+	} else {
+		occurrence.ConfirmedAt = nil
+		occurrence.LastConfirmedAt = nil
+		occurrence.LastConfirmedGeneration = nil
+	}
+	recurrence := occurrence.Recurrence
+	if recurrence == nil {
+		recurrence = []string{}
+	}
+	_, err = tx.Exec(ctx, `
+INSERT INTO public.calendar_occurrences (
+    source_id, calendar_id, occurrence_id, recurring_event_id, summary, location, time_zone,
+    start_at, end_at, start_date, end_date, original_start_at, original_start_date,
+    provider_status, provider_updated_at, end_time_unspecified, recurrence, attendees_omitted,
+    self_response, confirmed_at, last_confirmed_at, last_attempt_at,
+    last_confirmed_generation, last_generation, lookup_state, error_code
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+    $17, $18, $19, $20, $21, $22, $23, $24, $25, $26
+)
+ON CONFLICT (source_id, calendar_id, occurrence_id) DO UPDATE SET
+    recurring_event_id = CASE WHEN EXCLUDED.lookup_state = 'unknown' OR (EXCLUDED.provider_status = 'cancelled' AND EXCLUDED.start_at IS NULL AND EXCLUDED.end_at IS NULL AND EXCLUDED.start_date IS NULL AND EXCLUDED.end_date IS NULL) OR
+        (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN calendar_occurrences.recurring_event_id ELSE EXCLUDED.recurring_event_id END,
+    summary = CASE WHEN EXCLUDED.lookup_state = 'unknown' OR (EXCLUDED.provider_status = 'cancelled' AND EXCLUDED.start_at IS NULL AND EXCLUDED.end_at IS NULL AND EXCLUDED.start_date IS NULL AND EXCLUDED.end_date IS NULL) OR
+        (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN calendar_occurrences.summary ELSE EXCLUDED.summary END,
+    location = CASE WHEN EXCLUDED.lookup_state = 'unknown' OR (EXCLUDED.provider_status = 'cancelled' AND EXCLUDED.start_at IS NULL AND EXCLUDED.end_at IS NULL AND EXCLUDED.start_date IS NULL AND EXCLUDED.end_date IS NULL) OR
+        (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN calendar_occurrences.location ELSE EXCLUDED.location END,
+    time_zone = CASE WHEN EXCLUDED.lookup_state = 'unknown' OR (EXCLUDED.provider_status = 'cancelled' AND EXCLUDED.start_at IS NULL AND EXCLUDED.end_at IS NULL AND EXCLUDED.start_date IS NULL AND EXCLUDED.end_date IS NULL) OR
+        (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN calendar_occurrences.time_zone ELSE EXCLUDED.time_zone END,
+    start_at = CASE WHEN EXCLUDED.lookup_state = 'unknown' OR (EXCLUDED.provider_status = 'cancelled' AND EXCLUDED.start_at IS NULL AND EXCLUDED.end_at IS NULL AND EXCLUDED.start_date IS NULL AND EXCLUDED.end_date IS NULL) OR
+        (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN calendar_occurrences.start_at ELSE EXCLUDED.start_at END,
+    end_at = CASE WHEN EXCLUDED.lookup_state = 'unknown' OR (EXCLUDED.provider_status = 'cancelled' AND EXCLUDED.start_at IS NULL AND EXCLUDED.end_at IS NULL AND EXCLUDED.start_date IS NULL AND EXCLUDED.end_date IS NULL) OR
+        (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN calendar_occurrences.end_at ELSE EXCLUDED.end_at END,
+    start_date = CASE WHEN EXCLUDED.lookup_state = 'unknown' OR (EXCLUDED.provider_status = 'cancelled' AND EXCLUDED.start_at IS NULL AND EXCLUDED.end_at IS NULL AND EXCLUDED.start_date IS NULL AND EXCLUDED.end_date IS NULL) OR
+        (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN calendar_occurrences.start_date ELSE EXCLUDED.start_date END,
+    end_date = CASE WHEN EXCLUDED.lookup_state = 'unknown' OR (EXCLUDED.provider_status = 'cancelled' AND EXCLUDED.start_at IS NULL AND EXCLUDED.end_at IS NULL AND EXCLUDED.start_date IS NULL AND EXCLUDED.end_date IS NULL) OR
+        (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN calendar_occurrences.end_date ELSE EXCLUDED.end_date END,
+    original_start_at = CASE WHEN EXCLUDED.lookup_state = 'unknown' OR (EXCLUDED.provider_status = 'cancelled' AND EXCLUDED.start_at IS NULL AND EXCLUDED.end_at IS NULL AND EXCLUDED.start_date IS NULL AND EXCLUDED.end_date IS NULL) OR
+        (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN calendar_occurrences.original_start_at ELSE EXCLUDED.original_start_at END,
+    original_start_date = CASE WHEN EXCLUDED.lookup_state = 'unknown' OR (EXCLUDED.provider_status = 'cancelled' AND EXCLUDED.start_at IS NULL AND EXCLUDED.end_at IS NULL AND EXCLUDED.start_date IS NULL AND EXCLUDED.end_date IS NULL) OR
+        (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN calendar_occurrences.original_start_date ELSE EXCLUDED.original_start_date END,
+    provider_status = CASE WHEN EXCLUDED.lookup_state = 'unknown' OR (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN calendar_occurrences.provider_status ELSE EXCLUDED.provider_status END,
+    provider_updated_at = CASE WHEN EXCLUDED.lookup_state = 'unknown' OR (EXCLUDED.provider_status = 'cancelled' AND EXCLUDED.start_at IS NULL AND EXCLUDED.end_at IS NULL AND EXCLUDED.start_date IS NULL AND EXCLUDED.end_date IS NULL AND EXCLUDED.provider_updated_at IS NULL) OR
+        (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN calendar_occurrences.provider_updated_at ELSE EXCLUDED.provider_updated_at END,
+    end_time_unspecified = CASE WHEN EXCLUDED.lookup_state = 'unknown' OR (EXCLUDED.provider_status = 'cancelled' AND EXCLUDED.start_at IS NULL AND EXCLUDED.end_at IS NULL AND EXCLUDED.start_date IS NULL AND EXCLUDED.end_date IS NULL) OR
+        (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN calendar_occurrences.end_time_unspecified ELSE EXCLUDED.end_time_unspecified END,
+    recurrence = CASE WHEN EXCLUDED.lookup_state = 'unknown' OR (EXCLUDED.provider_status = 'cancelled' AND EXCLUDED.start_at IS NULL AND EXCLUDED.end_at IS NULL AND EXCLUDED.start_date IS NULL AND EXCLUDED.end_date IS NULL) OR
+        (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN calendar_occurrences.recurrence ELSE EXCLUDED.recurrence END,
+    attendees_omitted = CASE WHEN EXCLUDED.lookup_state = 'unknown' OR (EXCLUDED.provider_status = 'cancelled' AND EXCLUDED.start_at IS NULL AND EXCLUDED.end_at IS NULL AND EXCLUDED.start_date IS NULL AND EXCLUDED.end_date IS NULL) OR
+        (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN calendar_occurrences.attendees_omitted ELSE EXCLUDED.attendees_omitted END,
+    self_response = CASE WHEN EXCLUDED.lookup_state = 'unknown' OR (EXCLUDED.provider_status = 'cancelled' AND EXCLUDED.start_at IS NULL AND EXCLUDED.end_at IS NULL AND EXCLUDED.start_date IS NULL AND EXCLUDED.end_date IS NULL) OR
+        (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN calendar_occurrences.self_response ELSE EXCLUDED.self_response END,
+    confirmed_at = CASE WHEN EXCLUDED.lookup_state = 'found' AND NOT (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN COALESCE(calendar_occurrences.confirmed_at, EXCLUDED.confirmed_at) ELSE calendar_occurrences.confirmed_at END,
+    last_confirmed_at = CASE WHEN EXCLUDED.lookup_state = 'found' AND NOT (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN EXCLUDED.last_confirmed_at ELSE calendar_occurrences.last_confirmed_at END,
+    last_attempt_at = EXCLUDED.last_attempt_at,
+    last_confirmed_generation = CASE WHEN EXCLUDED.lookup_state = 'found' AND NOT (EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at) THEN EXCLUDED.last_confirmed_generation ELSE calendar_occurrences.last_confirmed_generation END,
+    last_generation = EXCLUDED.last_generation,
+    lookup_state = CASE WHEN EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at THEN 'unknown' ELSE EXCLUDED.lookup_state END,
+    error_code = CASE WHEN EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at THEN 'invalid' ELSE EXCLUDED.error_code END
+WHERE calendar_occurrences.last_generation <= EXCLUDED.last_generation`,
+		occurrence.SourceID, occurrence.CalendarID, occurrence.OccurrenceID, occurrence.RecurringEventID,
+		occurrence.Summary, occurrence.Location, occurrence.TimeZone, occurrence.StartAt, occurrence.EndAt,
+		occurrence.StartDate, occurrence.EndDate, occurrence.OriginalStartAt, occurrence.OriginalStartDate,
+		occurrence.ProviderStatus, occurrence.ProviderUpdatedAt, occurrence.EndTimeUnspecified, recurrence,
+		occurrence.AttendeesOmitted, occurrence.SelfResponse, occurrence.ConfirmedAt, occurrence.LastConfirmedAt,
+		occurrence.LastAttemptAt, occurrence.LastConfirmedGeneration, occurrence.LastGeneration,
+		occurrence.LookupState, occurrence.Error)
+	if err != nil {
+		return persistenceError(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return persistenceError(err)
+	}
+	return nil
+}
+
+func (r *Repository) GetOccurrence(ctx context.Context, sourceID uuid.UUID, calendarID, occurrenceID string) (calendardomain.Occurrence, error) {
+	occurrence, err := scanOccurrence(r.pool.QueryRow(ctx, `
+SELECT source_id::text, calendar_id, occurrence_id, recurring_event_id, summary, location, time_zone,
+       start_at, end_at, start_date::text, end_date::text, original_start_at, original_start_date::text,
+       provider_status, provider_updated_at, end_time_unspecified, recurrence, attendees_omitted,
+       self_response, confirmed_at, last_confirmed_at, last_attempt_at, last_confirmed_generation,
+       last_generation, lookup_state, error_code
+FROM public.calendar_occurrences
+WHERE source_id = $1 AND calendar_id = $2 AND occurrence_id = $3`, sourceID, calendarID, occurrenceID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return calendardomain.Occurrence{}, sourcedomain.ErrNotFound
+	}
+	if err != nil {
+		return calendardomain.Occurrence{}, persistenceError(err)
+	}
+	return occurrence, nil
+}
+
+func scanFetchStatus(row pgx.Row) (sourcedomain.FetchStatus, error) {
+	var sourceText, kind, calendarID, outcome string
+	var generation, revision, authEpoch int64
+	var startedAt, completedAt, lastSuccessAt *time.Time
+	var errorText, cursor *string
+	var candidatesTruncated, recheckTruncated bool
+	if err := row.Scan(&sourceText, &kind, &calendarID, &generation, &startedAt, &completedAt,
+		&lastSuccessAt, &outcome, &errorText, &candidatesTruncated, &recheckTruncated,
+		&cursor, &revision, &authEpoch); err != nil {
+		return sourcedomain.FetchStatus{}, err
+	}
+	sourceID, err := uuid.Parse(sourceText)
+	if err != nil {
+		return sourcedomain.FetchStatus{}, ErrCorruptData
+	}
+	var fetchError *sourcedomain.FetchError
+	if errorText != nil {
+		value := sourcedomain.FetchError(*errorText)
+		fetchError = &value
+	}
+	status, err := sourcedomain.RestoreFetchStatus(sourcedomain.FetchStatus{
+		SourceID: sourcedomain.ID(sourceID), Kind: sourcedomain.FetchKind(kind), CalendarID: calendarID,
+		Generation: generation, StartedAt: startedAt, CompletedAt: completedAt, LastSuccessAt: lastSuccessAt,
+		Outcome: sourcedomain.FetchOutcome(outcome), Error: fetchError, CandidatesTruncated: candidatesTruncated,
+		RecheckTruncated: recheckTruncated, RecheckCursor: cursor, Revision: revision, AuthEpoch: authEpoch,
+	})
+	if err != nil {
+		return sourcedomain.FetchStatus{}, ErrCorruptData
+	}
+	return status, nil
+}
+
+func scanOccurrence(row pgx.Row) (calendardomain.Occurrence, error) {
+	var sourceText, calendarID, occurrenceID, providerStatus, selfResponse, lookupState string
+	var recurringEventID, summary, location, timezone *string
+	var startAt, endAt, originalStartAt, providerUpdatedAt *time.Time
+	var startDate, endDate, originalStartDate *string
+	var endTimeUnspecified, attendeesOmitted bool
+	var recurrence []string
+	var confirmedAt, lastConfirmedAt, lastAttemptAt *time.Time
+	var lastConfirmedGeneration *int64
+	var lastGeneration int64
+	var errorText *string
+	if err := row.Scan(&sourceText, &calendarID, &occurrenceID, &recurringEventID, &summary, &location, &timezone,
+		&startAt, &endAt, &startDate, &endDate, &originalStartAt, &originalStartDate, &providerStatus,
+		&providerUpdatedAt, &endTimeUnspecified, &recurrence, &attendeesOmitted, &selfResponse,
+		&confirmedAt, &lastConfirmedAt, &lastAttemptAt, &lastConfirmedGeneration, &lastGeneration,
+		&lookupState, &errorText); err != nil {
+		return calendardomain.Occurrence{}, err
+	}
+	sourceID, err := uuid.Parse(sourceText)
+	if err != nil {
+		return calendardomain.Occurrence{}, ErrCorruptData
+	}
+	var errorCode *calendardomain.ErrorCode
+	if errorText != nil {
+		value := calendardomain.ErrorCode(*errorText)
+		errorCode = &value
+	}
+	occurrence, err := calendardomain.RestoreOccurrence(calendardomain.Occurrence{
+		SourceID: sourceID, CalendarID: calendarID, OccurrenceID: occurrenceID,
+		RecurringEventID: recurringEventID, Summary: summary, Location: location, TimeZone: timezone,
+		StartAt: startAt, EndAt: endAt, StartDate: startDate, EndDate: endDate,
+		OriginalStartAt: originalStartAt, OriginalStartDate: originalStartDate,
+		ProviderStatus: calendardomain.ProviderStatus(providerStatus), ProviderUpdatedAt: providerUpdatedAt,
+		EndTimeUnspecified: endTimeUnspecified, Recurrence: recurrence, AttendeesOmitted: attendeesOmitted,
+		SelfResponse: calendardomain.SelfResponse(selfResponse), ConfirmedAt: confirmedAt,
+		LastConfirmedAt: lastConfirmedAt, LastAttemptAt: lastAttemptAt,
+		LastConfirmedGeneration: lastConfirmedGeneration, LastGeneration: lastGeneration,
+		LookupState: calendardomain.LookupState(lookupState), Error: errorCode,
+	})
+	if err != nil {
+		return calendardomain.Occurrence{}, ErrCorruptData
+	}
+	return occurrence, nil
+}
