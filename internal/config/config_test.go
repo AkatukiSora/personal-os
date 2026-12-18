@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -42,6 +43,8 @@ func configFixture(t *testing.T, csrfKey []byte) string {
 		"PERSONAL_OS_LISTEN_ADDR", "PERSONAL_OS_DATABASE_URL_FILE", "PERSONAL_OS_ISSUER",
 		"PERSONAL_OS_CLIENT_ID", "PERSONAL_OS_REDIRECT_URL", "PERSONAL_OS_OWNER_SUBJECT",
 		"PERSONAL_OS_CLIENT_SECRET_FILE", "PERSONAL_OS_CSRF_KEY_FILE",
+		"PERSONAL_OS_GOOGLE_CALENDAR_ENABLED", "PERSONAL_OS_GOOGLE_OAUTH_CLIENT_FILE",
+		"PERSONAL_OS_GOOGLE_TOKEN_KEYRING_FILE", "PERSONAL_OS_GOOGLE_REDIRECT_URL",
 	} {
 		t.Setenv(name, "")
 	}
@@ -64,8 +67,8 @@ func TestLoadResolvesPrivateFilesAndEnvironmentOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.ListenAddr != "127.0.0.1:9090" || got.DatabaseURL != "postgresql://runtime@localhost/personal_os?sslmode=disable" ||
-		got.ClientSecret != "test-client-secret" || got.CSRFKey != [32]byte(key) {
-		t.Fatal("loaded configuration did not resolve private files and override values")
+		got.ClientSecret != "test-client-secret" || got.CSRFKey != [32]byte(key) || got.GoogleCalendarEnabled || got.GoogleTokenKeyring != nil {
+		t.Fatal("loaded configuration did not preserve stage-one defaults and private-file resolution")
 	}
 }
 
@@ -93,5 +96,46 @@ func TestLoadRejectsShortCSRFKey(t *testing.T) {
 	configFixture(t, make([]byte, 31))
 	if _, err := Load(); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("Load error = %v, want invalid configuration", err)
+	}
+}
+
+// Contract: Google credentials are loaded only from the configured private files.
+// Why: The optional integration must not expose secrets through configuration values or environment variables.
+// Risk: An unsafe or malformed client/key file could expose credentials or make tokens unrecoverable.
+func TestLoadGoogleCalendarReadsOnlyConfiguredPrivateSecrets(t *testing.T) {
+	secretsDir := configFixture(t, make([]byte, 32))
+	configPath := os.Getenv("PERSONAL_OS_CONFIG_FILE")
+	secretFiles := map[string]string{
+		"google-client.json": `{"web":{"client_id":"synthetic-google-client","client_secret":"synthetic-google-secret"}}`,
+		"google-keyring.json": `{"active_key_id":"calendar-test","keys":{"calendar-test":"` + strings.Repeat("01", 32) + `"}}`,
+	}
+	for name, content := range secretFiles {
+		if err := os.WriteFile(filepath.Join(secretsDir, name), []byte(content), 0o600); err != nil {
+			t.Fatal("write synthetic Google secret fixture")
+		}
+	}
+	file := fileConfig{
+		ListenAddr: "127.0.0.1:8080", DatabaseURLFile: "secrets/database-url",
+		Issuer: "https://idp.example.test/", ClientID: "personal-os-web",
+		RedirectURL: "https://personal-os.example.test/auth/callback", OwnerSubject: "owner-subject",
+		ClientSecretFile: "secrets/client-secret", CSRFKeyFile: "secrets/csrf-key",
+		GoogleCalendarEnabled: true, GoogleOAuthClientFile: "secrets/google-client.json",
+		GoogleTokenKeyringFile: "secrets/google-keyring.json", GoogleRedirectURL: GoogleCalendarRedirectURL,
+	}
+	data, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal("encode synthetic Google configuration")
+	}
+	if err := os.WriteFile(configPath, data, 0o600); err != nil {
+		t.Fatal("write synthetic Google configuration")
+	}
+
+	got, err := Load()
+	if err != nil {
+		t.Fatal("load configured Google secrets")
+	}
+	if !got.GoogleCalendarEnabled || got.GoogleOAuthClientID != "synthetic-google-client" ||
+		got.GoogleOAuthClientSecret != "synthetic-google-secret" || got.GoogleRedirectURL != GoogleCalendarRedirectURL || got.GoogleTokenKeyring == nil {
+		t.Fatal("Google OAuth configuration was not loaded from its private files")
 	}
 }

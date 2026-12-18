@@ -63,6 +63,44 @@ RETURNING id::text, kind, label, account_key, connection_state, enabled, revisio
 	return saved, nil
 }
 
+func (r *Repository) ListSources(ctx context.Context, after *sourcedomain.ID, limit int) ([]sourcedomain.Source, bool, error) {
+	if limit < 1 || limit > 20 || after != nil && *after == (sourcedomain.ID{}) {
+		return nil, false, sourcedomain.ErrInvalidSource
+	}
+	var afterID any
+	if after != nil {
+		afterID = uuid.UUID(*after)
+	}
+	rows, err := r.pool.Query(ctx, `
+SELECT id::text, kind, label, account_key, connection_state, enabled, revision, auth_epoch,
+       catalog_page_token, catalog_sweep_started_at, catalog_sweep_ended_at, calendar_cursor,
+       created_at, updated_at
+FROM public.external_sources
+WHERE $1::uuid IS NULL OR id > $1
+ORDER BY id
+LIMIT $2`, afterID, limit+1)
+	if err != nil {
+		return nil, false, persistenceError(err)
+	}
+	defer rows.Close()
+	sources := make([]sourcedomain.Source, 0, limit+1)
+	for rows.Next() {
+		source, err := scanSource(rows)
+		if err != nil {
+			return nil, false, ErrCorruptData
+		}
+		sources = append(sources, source)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, persistenceError(err)
+	}
+	hasMore := len(sources) > limit
+	if hasMore {
+		sources = sources[:limit]
+	}
+	return sources, hasMore, nil
+}
+
 func (r *Repository) GetSource(ctx context.Context, id sourcedomain.ID) (sourcedomain.Source, error) {
 	source, err := scanSource(r.pool.QueryRow(ctx, `
 SELECT id::text, kind, label, account_key, connection_state, enabled, revision, auth_epoch,
@@ -115,6 +153,58 @@ SET key_id = EXCLUDED.key_id, ciphertext = EXCLUDED.ciphertext,
     auth_epoch = EXCLUDED.auth_epoch, updated_at = EXCLUDED.updated_at`,
 		uuid.UUID(id), credential.KeyID, credential.Ciphertext, credential.AuthEpoch, credential.UpdatedAt)
 	if err != nil {
+		return sourcedomain.Source{}, persistenceError(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return sourcedomain.Source{}, persistenceError(err)
+	}
+	return source, nil
+}
+
+func (r *Repository) PauseSource(ctx context.Context, id sourcedomain.ID, expectedRevision int64) (sourcedomain.Source, error) {
+	if id == (sourcedomain.ID{}) || expectedRevision < 1 || expectedRevision == math.MaxInt64 {
+		return sourcedomain.Source{}, sourcedomain.ErrInvalidSource
+	}
+	source, err := scanSource(r.pool.QueryRow(ctx, `
+UPDATE public.external_sources
+SET enabled = false, revision = revision + 1, updated_at = now()
+WHERE id = $1 AND revision = $2 AND connection_state IN ('connected', 'reauth_required')
+RETURNING id::text, kind, label, account_key, connection_state, enabled, revision, auth_epoch,
+          catalog_page_token, catalog_sweep_started_at, catalog_sweep_ended_at, calendar_cursor,
+          created_at, updated_at`, uuid.UUID(id), expectedRevision))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sourcedomain.Source{}, classifySourceRevision(ctx, r, id)
+	}
+	if err != nil {
+		return sourcedomain.Source{}, persistenceError(err)
+	}
+	return source, nil
+}
+
+func (r *Repository) DisconnectSource(ctx context.Context, id sourcedomain.ID, expectedRevision int64) (sourcedomain.Source, error) {
+	if id == (sourcedomain.ID{}) || expectedRevision < 1 || expectedRevision == math.MaxInt64 {
+		return sourcedomain.Source{}, sourcedomain.ErrInvalidSource
+	}
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return sourcedomain.Source{}, persistenceError(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	source, err := scanSource(tx.QueryRow(ctx, `
+UPDATE public.external_sources
+SET enabled = false, connection_state = 'disconnected', auth_epoch = auth_epoch + 1,
+    revision = revision + 1, updated_at = now()
+WHERE id = $1 AND revision = $2 AND connection_state <> 'disconnected'
+RETURNING id::text, kind, label, account_key, connection_state, enabled, revision, auth_epoch,
+          catalog_page_token, catalog_sweep_started_at, catalog_sweep_ended_at, calendar_cursor,
+          created_at, updated_at`, uuid.UUID(id), expectedRevision))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sourcedomain.Source{}, classifySourceRevision(ctx, r, id)
+	}
+	if err != nil {
+		return sourcedomain.Source{}, persistenceError(err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM public.source_credentials WHERE source_id = $1`, uuid.UUID(id)); err != nil {
 		return sourcedomain.Source{}, persistenceError(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -344,6 +434,25 @@ func (r *Repository) DeleteSource(ctx context.Context, id sourcedomain.ID) error
 	return nil
 }
 
+func (r *Repository) DeleteSourceAtRevision(ctx context.Context, id sourcedomain.ID, expectedRevision int64) error {
+	if id == (sourcedomain.ID{}) || expectedRevision < 1 {
+		return sourcedomain.ErrInvalidSource
+	}
+	tag, err := r.pool.Exec(ctx, `DELETE FROM public.external_sources WHERE id = $1 AND revision = $2`, uuid.UUID(id), expectedRevision)
+	if err != nil {
+		return persistenceError(err)
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	if _, err := r.GetSource(ctx, id); errors.Is(err, sourcedomain.ErrNotFound) {
+		return sourcedomain.ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	return sourcedomain.ErrConflict
+}
+
 func (r *Repository) CleanupExpiredOccurrences(ctx context.Context, now time.Time) (int64, error) {
 	if now.IsZero() {
 		return 0, calendardomain.ErrCorruptCalendar
@@ -441,6 +550,15 @@ func validTimezone(name string) bool {
 	}
 	_, err := time.LoadLocation(name)
 	return err == nil
+}
+
+func classifySourceRevision(ctx context.Context, repository *Repository, id sourcedomain.ID) error {
+	if _, err := repository.GetSource(ctx, id); errors.Is(err, sourcedomain.ErrNotFound) {
+		return sourcedomain.ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	return sourcedomain.ErrConflict
 }
 
 func persistenceError(err error) error {

@@ -101,6 +101,30 @@ func TestRepositoryProtectsCredentialsAndRuntimePrivileges(t *testing.T) {
 	if _, err := repository.GetCredential(ctx, duplicate.ID); !errors.Is(err, sourcedomain.ErrNotFound) {
 		t.Fatal("failed account uniqueness check left a credential row")
 	}
+
+	if _, err := repository.pool.Exec(ctx, `UPDATE public.external_sources SET enabled = true WHERE id = $1`, uuid.UUID(connected.ID)); err != nil {
+		t.Fatal("enable synthetic source for pause test")
+	}
+	paused, err := repository.PauseSource(ctx, connected.ID, connected.Revision)
+	if err != nil || paused.Enabled || paused.AuthEpoch != connected.AuthEpoch {
+		t.Fatal("pausing changed the credential epoch or left the source enabled")
+	}
+	if _, err := repository.GetCredential(ctx, connected.ID); err != nil {
+		t.Fatal("pausing removed the saved credential")
+	}
+	disconnected, err := repository.DisconnectSource(ctx, connected.ID, paused.Revision)
+	if err != nil || disconnected.Connection != sourcedomain.ConnectionDisconnected || disconnected.AuthEpoch != paused.AuthEpoch+1 {
+		t.Fatal("disconnect did not advance the authentication epoch")
+	}
+	if _, err := repository.GetCredential(ctx, connected.ID); !errors.Is(err, sourcedomain.ErrNotFound) {
+		t.Fatal("disconnect retained the active credential")
+	}
+	if err := repository.SaveCredential(ctx, updatedCredential); !errors.Is(err, sourcedomain.ErrConflict) {
+		t.Fatal("disconnect allowed a stale token refresh to restore credentials")
+	}
+	if _, err := repository.CompleteConnection(ctx, connected.ID, paused.Revision, paused.AuthEpoch, accountKey, updatedCredential); !errors.Is(err, sourcedomain.ErrConflict) {
+		t.Fatal("disconnect allowed a stale OAuth callback to restore credentials")
+	}
 }
 
 // Contract: ADR-0095 / generation-guarded-additive-calendar-cache.
