@@ -350,10 +350,10 @@ func (r *Repository) CleanupExpiredOccurrences(ctx context.Context, now time.Tim
 	}
 	tag, err := r.pool.Exec(ctx, `
 DELETE FROM public.calendar_occurrences
-WHERE (end_at IS NOT NULL AND end_at < $1 - interval '30 days')
+WHERE (end_at IS NOT NULL AND end_at < $1::timestamptz - interval '30 days')
    OR (end_date IS NOT NULL AND end_date < ($1::date - 30))
    OR (provider_status = 'cancelled' AND end_at IS NULL AND end_date IS NULL
-       AND last_confirmed_at < $1 - interval '30 days')`, now.UTC())
+       AND last_confirmed_at < $1::timestamptz - interval '30 days')`, now.UTC())
 	if err != nil {
 		return 0, persistenceError(err)
 	}
