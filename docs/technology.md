@@ -33,7 +33,8 @@ IdP の稼働版、metadata、introspection と UserInfo の挙動は各接続�
 
 ## 連携と保存
 
-- Calendar は既存 OAuth broker を通す read-only exporter から取得する。exporter は OAuth token を保管・中継しない。
+- Calendar は Personal OS 自身の Google OAuth client で接続し、Go 内の定期処理が Google Calendar API から read-only で取得する。初回 provider は Google Calendar とし、本人は Web 画面から source を追加、停止、削除する。
+- OAuth client secret と refresh token 暗号化鍵は 1Password から Kubernetes Secret として Web Pod に渡す。Refresh token は Go 標準の AEAD で暗号化して PostgreSQL に保存する。Web Pod の侵害では Calendar 読取権限が漏れ得る。
 - タスク管理サービスは本人が実行すると決めたタスクを所有する。Capture からの自動登録はしない。
 - 外部送信には固定 webhook を使う。予定名は本人が許可した場合だけ含め、場所と Capture 本文を送らない。
 - Go は1 replica とし、DB backup を日次・7世代の設計目標にする。restore は使い捨て DB で初回リリース前に検証する。
