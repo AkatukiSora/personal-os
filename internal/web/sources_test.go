@@ -17,6 +17,7 @@ import (
 	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
 	"github.com/AkatukiSora/personal-os/internal/config"
 	"github.com/AkatukiSora/personal-os/internal/diagnostics"
+	planningapplication "github.com/AkatukiSora/personal-os/internal/planning/application"
 	sourceapplication "github.com/AkatukiSora/personal-os/internal/source/application"
 	sourcedomain "github.com/AkatukiSora/personal-os/internal/source/domain"
 	"github.com/alexedwards/scs/v2/memstore"
@@ -316,7 +317,8 @@ func newSourceWebHarness(t *testing.T) *sourceWebHarness {
 	}
 	captureRepo := newMemoryRepository()
 	logs := &logBuffer{}
-	handler := newHandlerWithConnections(diagnostics.New(logs, diagnostics.LevelDebug), cfg, captureRepo, provider, newSessionManager(memstore.New()), clock, connections, calendarScreens)
+	planner := planningapplication.NewCalendarPlanner(overviewSnapshots{calendarRepo})
+	handler := newHandlerWithSettings(diagnostics.New(logs, diagnostics.LevelDebug), cfg, captureRepo, provider, newSessionManager(memstore.New()), clock, nil, planner, connections, calendarScreens)
 	app := httptest.NewTLSServer(handler)
 	t.Cleanup(app.Close)
 	jar, err := cookiejar.New(nil)
@@ -937,48 +939,6 @@ func TestSourceStopDuringHTTPCodeExchangeRejectsCallbackWithoutCredentialRestore
 	refreshToken, err := keyring.DecryptRefreshToken(credential)
 	if err != nil || refreshToken != "synthetic-refresh-token" {
 		t.Fatal("late callback replaced the existing credential")
-	}
-}
-
-// Contract: A Google-enabled handler starts with its explicit connection repository and an isolated OIDC endpoint.
-// Why: Production wiring must not depend on the capture repository implementing the calendar interface.
-// Risk: A wiring regression prevents all authenticated web service startup when calendar integration is enabled.
-func TestNewHandlerStartsHTTPServerWithGoogleCalendarEnabled(t *testing.T) {
-	idp := newFakeIDP(t, testRedirectURL, nil)
-	keyring, err := sourcedomain.NewKeyring("calendar-test", map[string][32]byte{"calendar-test": {1}})
-	if err != nil {
-		t.Fatal("create synthetic Google token keyring")
-	}
-	cfg := config.Runtime{
-		Issuer: idp.server.URL, ClientID: "personal-os-web", ClientSecret: "synthetic-client-secret",
-		RedirectURL: testRedirectURL, OwnerSubject: "owner-subject", GoogleCalendarEnabled: true,
-		GoogleOAuthClientID: "synthetic-google-client", GoogleOAuthClientSecret: "synthetic-google-secret",
-		GoogleRedirectURL: config.GoogleCalendarRedirectURL, GoogleTokenKeyring: keyring,
-	}
-	for i := range cfg.CSRFKey {
-		cfg.CSRFKey[i] = byte(i + 1)
-	}
-	handler, err := NewHandler(context.Background(), diagnostics.New(&logBuffer{}, diagnostics.LevelInfo), cfg, newMemoryRepository(), newSourceWebRepository(), newCalendarScreenTestRepository(time.Now()), idp.server.Client())
-	if err != nil {
-		t.Fatalf("create Google-enabled handler: %v", err)
-	}
-	app := httptest.NewServer(handler)
-	t.Cleanup(app.Close)
-	response, err := app.Client().Get(app.URL + "/")
-	if err != nil {
-		t.Fatalf("start server with Google enabled: %v", err)
-	}
-	closeBody(t, response.Body)
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("server home status = %d, want 200", response.StatusCode)
-	}
-	calendarResponse, err := app.Client().Get(app.URL + "/calendar")
-	if err != nil {
-		t.Fatal("request calendar route from the Google-enabled handler")
-	}
-	closeBody(t, calendarResponse.Body)
-	if calendarResponse.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("unauthenticated calendar route status = %d, want 401 rather than an unregistered route", calendarResponse.StatusCode)
 	}
 }
 

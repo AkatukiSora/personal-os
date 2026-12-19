@@ -14,7 +14,6 @@ import (
 	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
 	planningapplication "github.com/AkatukiSora/personal-os/internal/planning/application"
 	planningdomain "github.com/AkatukiSora/personal-os/internal/planning/domain"
-	sourceapplication "github.com/AkatukiSora/personal-os/internal/source/application"
 	"github.com/google/uuid"
 )
 
@@ -362,9 +361,6 @@ func (h *planningSettingsHarness) seedOccurrence(location string) planningdomain
 	h.repository.mu.Lock()
 	h.repository.occurrences[key] = occurrence
 	h.repository.mu.Unlock()
-	h.calendar.mu.Lock()
-	h.calendar.overview.Occurrences = append(h.calendar.overview.Occurrences, sourceapplication.CalendarOccurrence{Occurrence: occurrence, SourceLabel: "Synthetic source"})
-	h.calendar.mu.Unlock()
 	return key
 }
 

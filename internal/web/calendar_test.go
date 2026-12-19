@@ -14,6 +14,8 @@ import (
 	"time"
 
 	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
+	planningapplication "github.com/AkatukiSora/personal-os/internal/planning/application"
+	planningdomain "github.com/AkatukiSora/personal-os/internal/planning/domain"
 	sourceapplication "github.com/AkatukiSora/personal-os/internal/source/application"
 	sourcedomain "github.com/AkatukiSora/personal-os/internal/source/domain"
 	"github.com/google/uuid"
@@ -30,6 +32,25 @@ type calendarScreenTestRepository struct {
 	catalogSweepStartedAt map[uuid.UUID]*time.Time
 	catalogSweepEndedAt   map[uuid.UUID]*time.Time
 	failure               error
+}
+
+// overviewSnapshots serves the planner the candidates and fetch states a Calendar screen test
+// describes through its overview, so those tests exercise the same page as production.
+type overviewSnapshots struct{ overview *calendarScreenTestRepository }
+
+func (o overviewSnapshots) ReadCalendarSnapshot(ctx context.Context, now time.Time, _ *planningdomain.OccurrenceKey) (planningapplication.CalendarSnapshot, error) {
+	overview, err := o.overview.GetCalendarOverview(ctx, now)
+	if err != nil {
+		return planningapplication.CalendarSnapshot{}, err
+	}
+	snapshot := planningapplication.CalendarSnapshot{
+		Calendar: overview.Preferences, Statuses: overview.Statuses, Upcoming: overview.Occurrences,
+		Planning: planningdomain.Preferences{Revision: 1, UpdatedAt: now.UTC()},
+	}
+	if len(snapshot.Upcoming) > 20 {
+		snapshot.Upcoming, snapshot.MoreUpcoming = snapshot.Upcoming[:20], true
+	}
+	return snapshot, nil
 }
 
 func newCalendarScreenTestRepository(now time.Time) *calendarScreenTestRepository {
@@ -361,7 +382,7 @@ func TestCalendarPageRendersCachedEvidenceWithLimitsAndEscaping(t *testing.T) {
 	if staleSource.StatusCode != http.StatusConflict {
 		t.Fatalf("timezone save with a stale source revision status = %d, want 409", staleSource.StatusCode)
 	}
-	if got := strings.Count(body, "<li>"); got != 20 {
+	if got := strings.Count(body, `class="calendar-event"`); got != 20 {
 		t.Fatalf("rendered events = %d, want 20", got)
 	}
 	for _, expected := range []string{
