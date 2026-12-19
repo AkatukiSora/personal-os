@@ -44,9 +44,6 @@ var outputExceptions = map[outputScope]outputException{
 	{"internal/diagnostics/stdlog.go", "ServerErrorLog"}: {1, "creates that logger; its sink never reads what it is given"},
 	// serve and everything it calls are deliberately not covered here.
 	{"cmd/personal-os/main.go", "main"}: {2, "the -version output and the migrations export usage and error text"},
-	// The two entries below go away with the fetcher diagnostics change.
-	{"internal/source/application/fetcher.go", ""}:    {1, "legacy log import"},
-	{"internal/source/application/fetcher.go", "run"}: {5, "legacy log.Print calls"},
 }
 
 // outputMismatches compares the direct writes found in each scope with the

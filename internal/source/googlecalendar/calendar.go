@@ -207,10 +207,13 @@ func (c *CalendarClient) getJSON(ctx context.Context, path string, query url.Val
 }
 
 func responseError(response *http.Response) error {
+	failure := func(code sourcedomain.FetchError) error {
+		return application.ProviderError{Code: code, Status: response.StatusCode}
+	}
 	data, readErr := io.ReadAll(io.LimitReader(response.Body, 64*1024))
 	closeErr := response.Body.Close()
 	if readErr != nil || closeErr != nil {
-		return providerError(sourcedomain.ErrorUpstream)
+		return failure(sourcedomain.ErrorUpstream)
 	}
 	var body struct {
 		Error struct {
@@ -223,9 +226,9 @@ func responseError(response *http.Response) error {
 	for _, item := range body.Error.Errors {
 		switch item.Reason {
 		case "invalidPageToken":
-			return application.ProviderError{Code: sourcedomain.ErrorInvalid, InvalidPageToken: true}
+			return application.ProviderError{Code: sourcedomain.ErrorInvalid, InvalidPageToken: true, Status: response.StatusCode}
 		case "quotaExceeded", "rateLimitExceeded", "userRateLimitExceeded":
-			return providerError(sourcedomain.ErrorRateLimited)
+			return failure(sourcedomain.ErrorRateLimited)
 		}
 	}
 	code := sourcedomain.ErrorUpstream
@@ -239,7 +242,7 @@ func responseError(response *http.Response) error {
 	case http.StatusTooManyRequests:
 		code = sourcedomain.ErrorRateLimited
 	}
-	return providerError(code)
+	return failure(code)
 }
 
 type eventPage struct {

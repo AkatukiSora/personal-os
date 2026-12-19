@@ -37,6 +37,11 @@ var documentedKeys = map[string]bool{
 	"google_enabled": true, "build_revision": true, "go_version": true, "image_digest_state": true,
 	"request_id": true, "method": true, "route": true, "status": true, "authenticated": true,
 	"phase": true, "outcome": true, "oauth_error": true, "upstream_status": true,
+	"cycle_id": true, "slow": true, "source_count": true, "calendar_count": true, "page_count": true,
+	"received_count": true, "saved_count": true, "cancelled_count": true, "unknown_count": true,
+	"partial_count": true, "failed_count": true, "deleted_count": true, "source_slot": true,
+	"calendar_slot": true, "generation": true, "cursor_kind": true, "cursor_action": true, "has_more": true,
+	"budget_scope": true, "budget_ms": true, "remaining_ms": true,
 }
 
 // Contract: docs/security.md / no-secret-in-logs.

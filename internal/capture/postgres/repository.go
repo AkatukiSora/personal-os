@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/AkatukiSora/personal-os/internal/capture/domain"
+	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	"github.com/AkatukiSora/personal-os/internal/schemacheck"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,13 +15,23 @@ import (
 )
 
 type Repository struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	observer *diagnostics.Database
 }
 
 func Open(ctx context.Context, databaseURL string) (*Repository, error) {
+	return OpenObserved(ctx, databaseURL, nil)
+}
+
+// OpenObserved opens the pool with observer as its pgx tracer and as the
+// recorder of the repository's own conflicts. A nil observer records nothing.
+func OpenObserved(ctx context.Context, databaseURL string, observer *diagnostics.Database) (*Repository, error) {
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse PostgreSQL configuration: %w", err)
+	}
+	if observer != nil {
+		config.ConnConfig.Tracer = observer
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
@@ -30,7 +41,7 @@ func Open(ctx context.Context, databaseURL string) (*Repository, error) {
 		pool.Close()
 		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
 	}
-	return &Repository{pool: pool}, nil
+	return &Repository{pool: pool, observer: observer}, nil
 }
 
 func (r *Repository) Close() {
@@ -46,6 +57,7 @@ func (r *Repository) CheckSchema(ctx context.Context) error {
 }
 
 func (r *Repository) Save(ctx context.Context, capture domain.Capture) (domain.Capture, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationCaptureSave)
 	id := uuid.UUID(capture.ID).String()
 	query := `INSERT INTO public.captures (id, body)
 VALUES ($1::uuid, $2)
@@ -65,12 +77,14 @@ RETURNING id::text, body, created_at`
 		return domain.Capture{}, err
 	}
 	if existing.Body != capture.Body {
+		r.observer.Conflict(ctx, diagnostics.ReasonIdempotencyConflict)
 		return domain.Capture{}, domain.ErrConflict
 	}
 	return existing, nil
 }
 
 func (r *Repository) List(ctx context.Context) ([]domain.Capture, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationCaptureList)
 	rows, err := r.pool.Query(ctx,
 		`SELECT id::text, body, created_at FROM public.captures ORDER BY created_at DESC, id DESC`)
 	if err != nil {

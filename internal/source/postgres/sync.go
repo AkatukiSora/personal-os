@@ -8,12 +8,14 @@ import (
 	"unicode/utf8"
 
 	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
+	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	sourcedomain "github.com/AkatukiSora/personal-os/internal/source/domain"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
 func (r *Repository) BeginFetch(ctx context.Context, sourceID sourcedomain.ID, kind sourcedomain.FetchKind, calendarID string, revision, authEpoch int64, startedAt time.Time) (sourcedomain.FetchStatus, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceBeginFetch)
 	if sourceID == (sourcedomain.ID{}) || revision < 1 || authEpoch < 0 || startedAt.IsZero() ||
 		(kind == sourcedomain.FetchCatalog && calendarID != "") || (kind == sourcedomain.FetchEvents && calendarID == "") ||
 		(kind != sourcedomain.FetchCatalog && kind != sourcedomain.FetchEvents) {
@@ -36,7 +38,7 @@ FROM public.external_sources WHERE id = $1 FOR UPDATE`, uuid.UUID(sourceID)).Sca
 		return sourcedomain.FetchStatus{}, persistenceError(err)
 	}
 	if connection != string(sourcedomain.ConnectionConnected) || currentRevision != revision || currentEpoch != authEpoch {
-		return sourcedomain.FetchStatus{}, sourcedomain.ErrConflict
+		return sourcedomain.FetchStatus{}, r.conflict(ctx, staleReason(currentRevision, currentEpoch, revision, authEpoch))
 	}
 	if kind == sourcedomain.FetchEvents {
 		var selected bool
@@ -49,7 +51,7 @@ FROM public.source_calendars WHERE source_id = $1 AND calendar_id = $2`, uuid.UU
 			return sourcedomain.FetchStatus{}, persistenceError(err)
 		}
 		if !enabled || !selected {
-			return sourcedomain.FetchStatus{}, sourcedomain.ErrConflict
+			return sourcedomain.FetchStatus{}, r.conflict(ctx, diagnostics.ReasonRevisionConflict)
 		}
 	}
 	status, err := scanFetchStatus(tx.QueryRow(ctx, `
@@ -74,6 +76,7 @@ RETURNING source_id::text, kind, calendar_id, generation, started_at, completed_
 }
 
 func (r *Repository) SaveFetchStatus(ctx context.Context, status sourcedomain.FetchStatus) error {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceSaveFetchStatus)
 	status, err := sourcedomain.RestoreFetchStatus(status)
 	if err != nil {
 		return err
@@ -98,7 +101,7 @@ FROM public.external_sources WHERE id = $1 FOR UPDATE`, uuid.UUID(status.SourceI
 		return persistenceError(err)
 	}
 	if connection != string(sourcedomain.ConnectionConnected) || currentRevision != status.Revision || currentEpoch != status.AuthEpoch {
-		return sourcedomain.ErrConflict
+		return r.conflict(ctx, staleReason(currentRevision, currentEpoch, status.Revision, status.AuthEpoch))
 	}
 	if status.Kind == sourcedomain.FetchEvents {
 		var selected bool
@@ -106,12 +109,12 @@ FROM public.external_sources WHERE id = $1 FOR UPDATE`, uuid.UUID(status.SourceI
 SELECT selected AND access_role <> 'freeBusyReader'
 FROM public.source_calendars WHERE source_id = $1 AND calendar_id = $2`, uuid.UUID(status.SourceID), status.CalendarID).Scan(&selected); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return sourcedomain.ErrConflict
+				return r.conflict(ctx, diagnostics.ReasonRevisionConflict)
 			}
 			return persistenceError(err)
 		}
 		if !enabled || !selected {
-			return sourcedomain.ErrConflict
+			return r.conflict(ctx, diagnostics.ReasonRevisionConflict)
 		}
 	}
 	tag, err := tx.Exec(ctx, `
@@ -130,7 +133,7 @@ AND status.revision = $13 AND status.auth_epoch = $14`,
 		return persistenceError(err)
 	}
 	if tag.RowsAffected() != 1 {
-		return sourcedomain.ErrConflict
+		return r.conflict(ctx, diagnostics.ReasonGenerationConflict)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return persistenceError(err)
@@ -139,6 +142,7 @@ AND status.revision = $13 AND status.auth_epoch = $14`,
 }
 
 func (r *Repository) SaveOccurrence(ctx context.Context, occurrence calendardomain.Occurrence, revision, authEpoch, generation int64) error {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceSaveOccurrence)
 	occurrence, err := calendardomain.RestoreOccurrence(occurrence)
 	if err != nil {
 		return err
@@ -163,7 +167,7 @@ FROM public.external_sources WHERE id = $1 FOR UPDATE`, occurrence.SourceID).Sca
 		return persistenceError(err)
 	}
 	if connection != string(sourcedomain.ConnectionConnected) || !enabled || currentRevision != revision || currentEpoch != authEpoch {
-		return sourcedomain.ErrConflict
+		return r.conflict(ctx, staleReason(currentRevision, currentEpoch, revision, authEpoch))
 	}
 	var selected bool
 	if err := tx.QueryRow(ctx, `
@@ -175,7 +179,7 @@ FROM public.source_calendars WHERE source_id = $1 AND calendar_id = $2`, occurre
 		return persistenceError(err)
 	}
 	if !selected {
-		return sourcedomain.ErrConflict
+		return r.conflict(ctx, diagnostics.ReasonRevisionConflict)
 	}
 	var currentGeneration int64
 	if err := tx.QueryRow(ctx, `
@@ -183,12 +187,12 @@ SELECT generation FROM public.source_status
 WHERE source_id = $1 AND kind = 'events' AND calendar_id = $2
   AND revision = $3 AND auth_epoch = $4`, occurrence.SourceID, occurrence.CalendarID, revision, authEpoch).Scan(&currentGeneration); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return sourcedomain.ErrConflict
+			return r.conflict(ctx, diagnostics.ReasonGenerationConflict)
 		}
 		return persistenceError(err)
 	}
 	if currentGeneration != generation {
-		return sourcedomain.ErrConflict
+		return r.conflict(ctx, diagnostics.ReasonGenerationConflict)
 	}
 	// Lock the stored occurrence before the upsert so the before/after
 	// comparison and the notice write see one consistent row.
@@ -349,6 +353,7 @@ WHERE source_id = $1 AND calendar_id = $2 AND occurrence_id = $3`, sourceID, cal
 }
 
 func (r *Repository) CheckFetch(ctx context.Context, sourceID sourcedomain.ID, kind sourcedomain.FetchKind, calendarID string, revision, authEpoch, generation int64) error {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceCheckFetch)
 	if sourceID == (sourcedomain.ID{}) || revision < 1 || authEpoch < 0 || generation < 1 ||
 		(kind == sourcedomain.FetchCatalog && calendarID != "") || (kind == sourcedomain.FetchEvents && calendarID == "") ||
 		(kind != sourcedomain.FetchCatalog && kind != sourcedomain.FetchEvents) {
@@ -369,21 +374,25 @@ LEFT JOIN public.source_calendars AS calendar
 WHERE source.id = $1`, uuid.UUID(sourceID), kind, calendarID).Scan(
 		&connection, &enabled, &currentRevision, &currentEpoch, &currentGeneration, &selected)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return sourcedomain.ErrConflict
+		return r.conflict(ctx, diagnostics.ReasonGenerationConflict)
 	}
 	if err != nil {
 		return persistenceError(err)
 	}
-	if connection != string(sourcedomain.ConnectionConnected) || currentRevision != revision || currentEpoch != authEpoch || currentGeneration != generation {
-		return sourcedomain.ErrConflict
+	if connection != string(sourcedomain.ConnectionConnected) || currentRevision != revision || currentEpoch != authEpoch {
+		return r.conflict(ctx, staleReason(currentRevision, currentEpoch, revision, authEpoch))
+	}
+	if currentGeneration != generation {
+		return r.conflict(ctx, diagnostics.ReasonGenerationConflict)
 	}
 	if kind == sourcedomain.FetchEvents && (!enabled || !selected) {
-		return sourcedomain.ErrConflict
+		return r.conflict(ctx, diagnostics.ReasonRevisionConflict)
 	}
 	return nil
 }
 
 func (r *Repository) SaveCatalogProgress(ctx context.Context, sourceID sourcedomain.ID, revision, authEpoch, generation int64, pageToken *string, sweepStartedAt, sweepEndedAt *time.Time) error {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceSaveCatalogProgress)
 	if sourceID == (sourcedomain.ID{}) || revision < 1 || authEpoch < 0 || generation < 1 ||
 		pageToken != nil && (len(*pageToken) == 0 || len(*pageToken) > 8192) ||
 		sweepStartedAt != nil && sweepStartedAt.IsZero() || sweepEndedAt != nil && sweepEndedAt.IsZero() ||
@@ -406,7 +415,7 @@ SELECT connection_state, revision, auth_epoch FROM public.external_sources WHERE
 		return persistenceError(err)
 	}
 	if connection != string(sourcedomain.ConnectionConnected) || currentRevision != revision || currentEpoch != authEpoch {
-		return sourcedomain.ErrConflict
+		return r.conflict(ctx, staleReason(currentRevision, currentEpoch, revision, authEpoch))
 	}
 	var currentGeneration int64
 	if err := tx.QueryRow(ctx, `
@@ -414,12 +423,12 @@ SELECT generation FROM public.source_status
 WHERE source_id = $1 AND kind = 'catalog' AND calendar_id = '' AND revision = $2 AND auth_epoch = $3`,
 		uuid.UUID(sourceID), revision, authEpoch).Scan(&currentGeneration); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return sourcedomain.ErrConflict
+			return r.conflict(ctx, diagnostics.ReasonGenerationConflict)
 		}
 		return persistenceError(err)
 	}
 	if currentGeneration != generation {
-		return sourcedomain.ErrConflict
+		return r.conflict(ctx, diagnostics.ReasonGenerationConflict)
 	}
 	_, err = tx.Exec(ctx, `
 UPDATE public.external_sources
@@ -446,6 +455,7 @@ WHERE source_id = $1 AND catalog_seen_at >= $2`, uuid.UUID(sourceID), sweepStart
 }
 
 func (r *Repository) ListCalendars(ctx context.Context, sourceID uuid.UUID, after *string, limit int, selectedOnly bool) ([]calendardomain.Calendar, bool, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceListCalendars)
 	if sourceID == uuid.Nil || limit < 1 || limit > 20 || after != nil && (*after == "" || len(*after) > 2048 || !utf8.ValidString(*after)) {
 		return nil, false, calendardomain.ErrCorruptCalendar
 	}
@@ -485,6 +495,7 @@ LIMIT $4`, sourceID, after, selectedOnly, limit+1)
 }
 
 func (r *Repository) SetCalendarCursor(ctx context.Context, sourceID sourcedomain.ID, revision, authEpoch int64, cursor *string) error {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceSetCalendarCursor)
 	if sourceID == (sourcedomain.ID{}) || revision < 1 || authEpoch < 0 || cursor != nil && (*cursor == "" || len(*cursor) > 2048 || !utf8.ValidString(*cursor)) {
 		return sourcedomain.ErrInvalidSource
 	}
@@ -503,6 +514,7 @@ WHERE id = $1 AND connection_state = 'connected' AND revision = $2 AND auth_epoc
 }
 
 func (r *Repository) ListOccurrenceIDs(ctx context.Context, sourceID uuid.UUID, calendarID string, after *string, limit int, now time.Time) ([]string, bool, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceListOccurrenceIDs)
 	if sourceID == uuid.Nil || calendarID == "" || len(calendarID) > 2048 || !utf8.ValidString(calendarID) ||
 		limit < 1 || limit > 21 || after != nil && (*after == "" || len(*after) > 1024 || !utf8.ValidString(*after)) || now.IsZero() {
 		return nil, false, calendardomain.ErrCorruptCalendar

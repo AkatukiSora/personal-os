@@ -97,6 +97,39 @@ const (
 	OperationHTTPShutdown
 	OperationConnect
 	OperationReauthorize
+
+	// Repository operations. A repository tags its context with one of these so
+	// a database event names the step, never the SQL.
+	OperationCaptureSave
+	OperationCaptureList
+	OperationSourceCreate
+	OperationSourceList
+	OperationSourceGet
+	OperationSourceCompleteConnection
+	OperationSourcePause
+	OperationSourceResume
+	OperationSourceDisconnect
+	OperationSourceMarkReauthRequired
+	OperationSourceSaveCredential
+	OperationSourceGetCredential
+	OperationSourceDeleteAtRevision
+	OperationSourceGetPreferences
+	OperationSourceAdvanceSchedulerCursor
+	OperationSourceCleanupExpired
+	OperationSourceBeginFetch
+	OperationSourceCheckFetch
+	OperationSourceSaveFetchStatus
+	OperationSourceSaveCalendar
+	OperationSourceSaveCatalogProgress
+	OperationSourceListCalendars
+	OperationSourceSetCalendarCursor
+	OperationSourceListOccurrenceIDs
+	OperationSourceSaveOccurrence
+	OperationSourceUpdatePreferences
+	OperationSourceUpdateDisplayTimezone
+
+	// operationCount ends the list; it is not an operation.
+	operationCount
 )
 
 var operationNames = [...]string{
@@ -114,6 +147,34 @@ var operationNames = [...]string{
 	OperationHTTPShutdown:      "http_shutdown",
 	OperationConnect:           "connect",
 	OperationReauthorize:       "reauthorize",
+
+	OperationCaptureSave:                  "capture_save",
+	OperationCaptureList:                  "capture_list",
+	OperationSourceCreate:                 "source_create",
+	OperationSourceList:                   "source_list",
+	OperationSourceGet:                    "source_get",
+	OperationSourceCompleteConnection:     "source_complete_connection",
+	OperationSourcePause:                  "source_pause",
+	OperationSourceResume:                 "source_resume",
+	OperationSourceDisconnect:             "source_disconnect",
+	OperationSourceMarkReauthRequired:     "source_mark_reauth_required",
+	OperationSourceSaveCredential:         "source_save_credential",
+	OperationSourceGetCredential:          "source_get_credential",
+	OperationSourceDeleteAtRevision:       "source_delete_at_revision",
+	OperationSourceGetPreferences:         "source_get_preferences",
+	OperationSourceAdvanceSchedulerCursor: "source_advance_scheduler_cursor",
+	OperationSourceCleanupExpired:         "source_cleanup_expired",
+	OperationSourceBeginFetch:             "source_begin_fetch",
+	OperationSourceCheckFetch:             "source_check_fetch",
+	OperationSourceSaveFetchStatus:        "source_save_fetch_status",
+	OperationSourceSaveCalendar:           "source_save_calendar",
+	OperationSourceSaveCatalogProgress:    "source_save_catalog_progress",
+	OperationSourceListCalendars:          "source_list_calendars",
+	OperationSourceSetCalendarCursor:      "source_set_calendar_cursor",
+	OperationSourceListOccurrenceIDs:      "source_list_occurrence_ids",
+	OperationSourceSaveOccurrence:         "source_save_occurrence",
+	OperationSourceUpdatePreferences:      "source_update_preferences",
+	OperationSourceUpdateDisplayTimezone:  "source_update_display_timezone",
 }
 
 // Reason is the classified cause of a failure. Callers choose a value at the
@@ -205,6 +266,34 @@ const (
 	ReasonSourceNotFound
 	ReasonSourceUnavailable
 	ReasonUpstreamUnavailable
+
+	// Fetch cycle and phase results.
+	ReasonComplete
+	ReasonNoSources
+	ReasonNoSelectedCalendars
+	ReasonBudgetInsufficient
+	ReasonDeadlineExceeded
+	ReasonCredentialFailed
+	ReasonUpstreamFailed
+	ReasonDBFailed
+	ReasonCancelled
+	ReasonTruncated
+
+	// Access token refresh and reauthorization.
+	ReasonInvalidGrant
+	ReasonRefreshFailed
+	ReasonCredentialUnavailable
+	ReasonCredentialUpdateFailed
+	ReasonAccessTokenRejected
+
+	// Database runtime failures and conflicts.
+	ReasonSerializationFailure
+	ReasonDeadlock
+	ReasonCorruptData
+	ReasonGenerationConflict
+	ReasonAuthEpochConflict
+	ReasonIdempotencyConflict
+	ReasonUniqueConflict
 )
 
 var reasonNames = [...]string{
@@ -284,6 +373,29 @@ var reasonNames = [...]string{
 	ReasonSourceNotFound:             "source_not_found",
 	ReasonSourceUnavailable:          "source_unavailable",
 	ReasonUpstreamUnavailable:        "upstream_unavailable",
+
+	ReasonComplete:               "complete",
+	ReasonNoSources:              "no_sources",
+	ReasonNoSelectedCalendars:    "no_selected_calendars",
+	ReasonBudgetInsufficient:     "budget_insufficient",
+	ReasonDeadlineExceeded:       "deadline_exceeded",
+	ReasonCredentialFailed:       "credential_failed",
+	ReasonUpstreamFailed:         "upstream_failed",
+	ReasonDBFailed:               "db_failed",
+	ReasonCancelled:              "cancelled",
+	ReasonTruncated:              "truncated",
+	ReasonInvalidGrant:           "invalid_grant",
+	ReasonRefreshFailed:          "refresh_failed",
+	ReasonCredentialUnavailable:  "credential_unavailable",
+	ReasonCredentialUpdateFailed: "credential_update_failed",
+	ReasonAccessTokenRejected:    "access_token_rejected",
+	ReasonSerializationFailure:   "serialization_failure",
+	ReasonDeadlock:               "deadlock",
+	ReasonCorruptData:            "corrupt_data",
+	ReasonGenerationConflict:     "generation_conflict",
+	ReasonAuthEpochConflict:      "auth_epoch_conflict",
+	ReasonIdempotencyConflict:    "idempotency_conflict",
+	ReasonUniqueConflict:         "unique_conflict",
 }
 
 // name returns the fixed string for an enum value; an unset or out-of-range
