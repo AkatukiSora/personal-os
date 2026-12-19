@@ -38,8 +38,8 @@
 
 | ADR | 判断 | 現在の状態 | 文書 |
 |---|---|---|---|
-| 096 | 読取時に逆算し、各予定行に計算根拠と取得鮮度を示す | 設計決定。「未決事項」の2件と決定4の出発地の順序は ADR-0097 が置換。実装は未完了 | [0096-read-time-planning-calculation.md](0096-read-time-planning-calculation.md) |
-| 097 | 普段の出発地を仮定として持ち、予定変更を画面で通知して自動再計算し、設定を以前の版へ戻せるようにする | 設計決定。ADR-0096 の未決事項と出発地の順序を置換。実装は未完了 | [0097-departure-origin-and-schedule-change-handling.md](0097-departure-origin-and-schedule-change-handling.md) |
+| 096 | 読取時に逆算し、各予定行に計算根拠と取得鮮度を示す | 設計決定。「未決事項」の2件、決定3の上書き項目（出発地の不明指定を追加）、決定4の出発地の順序は ADR-0097 が置換。実装は未完了 | [0096-read-time-planning-calculation.md](0096-read-time-planning-calculation.md) |
+| 097 | 普段の出発地を仮定として持ち、予定変更を画面で通知して自動再計算し、設定を以前の版へ戻せるようにする | 設計決定。ADR-0096 の未決事項、決定3の上書き項目（出発地の不明指定を追加）、決定4の出発地の順序を置換。実装は未完了 | [0097-departure-origin-and-schedule-change-handling.md](0097-departure-origin-and-schedule-change-handling.md) |
 
 ## Calendar ソース接続
 
