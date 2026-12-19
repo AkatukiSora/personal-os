@@ -90,6 +90,14 @@ var routePatterns = [...]string{
 	"POST /settings/planning/routes",
 	"POST /settings/planning/routes/{id}",
 	"POST /settings/planning/routes/{id}/delete",
+	"GET /calendar/override",
+	"POST /calendar/override",
+	"POST /calendar/override/reset",
+	"GET /calendar/override/history",
+	"POST /calendar/override/restore",
+	"POST /calendar/changes/ack",
+	"GET /settings/planning/routes/{id}",
+	"POST /settings/planning/routes/{id}/restore",
 }
 
 // RouteUnmatched is the zero value.

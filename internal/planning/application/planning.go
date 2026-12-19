@@ -19,6 +19,12 @@ type Repository interface {
 	GetOverride(context.Context, domain.OccurrenceKey) (domain.Override, error)
 	SaveOverride(context.Context, domain.OccurrenceKey, int64, domain.OccurrenceSnapshot, domain.OverrideValues) (domain.Override, error)
 	DeleteOverride(context.Context, domain.OccurrenceKey, int64) error
+	GetOverrideTarget(context.Context, domain.OccurrenceKey) (OverrideTarget, error)
+	GetOverrideHistory(context.Context, domain.OccurrenceKey) (OverrideHistory, error)
+	RestoreOverride(ctx context.Context, key domain.OccurrenceKey, expectedRevision, targetRevision int64, expected domain.OccurrenceSnapshot) (domain.Override, error)
+	GetRouteHistory(context.Context, uuid.UUID) (RouteHistory, error)
+	RestoreRoute(ctx context.Context, id uuid.UUID, expectedRevision, targetRevision int64) (domain.Route, error)
+	AcknowledgeChange(ctx context.Context, key domain.OccurrenceKey, noticeRevision int64) error
 }
 
 type Planning struct {

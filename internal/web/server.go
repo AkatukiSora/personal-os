@@ -221,12 +221,20 @@ func newHandlerWithSettings(logger *diagnostics.Logger, cfg config.Runtime, repo
 	handle("POST /settings/sources/{id}/calendars", s.saveCalendarSelection)
 	handle("GET /calendar", s.calendar)
 	handle("POST /calendar/preferences", s.saveCalendarPreferences)
+	handle("GET /calendar/override", s.overrideEdit)
+	handle("POST /calendar/override", s.saveOverride)
+	handle("POST /calendar/override/reset", s.resetOverride)
+	handle("GET /calendar/override/history", s.overrideHistory)
+	handle("POST /calendar/override/restore", s.restoreOverride)
+	handle("POST /calendar/changes/ack", s.acknowledgeChange)
 	handle("GET /settings/planning", s.planningSettings)
 	handle("POST /settings/planning/preferences", s.savePlanningPreferences)
 	handle("POST /settings/planning/timezone", s.savePlanningTimezone)
 	handle("POST /settings/planning/routes", s.createPlanningRoute)
+	handle("GET /settings/planning/routes/{id}", s.planningRouteHistory)
 	handle("POST /settings/planning/routes/{id}", s.updatePlanningRoute)
 	handle("POST /settings/planning/routes/{id}/delete", s.deletePlanningRoute)
+	handle("POST /settings/planning/routes/{id}/restore", s.restorePlanningRoute)
 
 	csrfHandler := csrf.Protect(cfg.CSRFKey[:],
 		csrf.Secure(true),
