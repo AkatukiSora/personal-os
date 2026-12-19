@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -19,12 +20,18 @@ import (
 )
 
 // TestMain lets the tests run the real main() as a child process: the child is
-// this test binary re-executed with PERSONAL_OS_TEST_RUN_SERVE set.
+// this test binary re-executed with PERSONAL_OS_TEST_RUN_SERVE set (serve) or
+// PERSONAL_OS_TEST_RUN_ARGS set (the other commands, one argument per line).
 // Why: Only a real process shows the exit status, the stdout events, and the stderr silence that operators depend on.
 // Risk: Testing serve in-process would miss the os.Exit path and any direct write that bypasses the logger.
 func TestMain(m *testing.M) {
 	if os.Getenv("PERSONAL_OS_TEST_RUN_SERVE") == "1" {
 		os.Args = []string{"personal-os", "serve"}
+		main()
+		os.Exit(0)
+	}
+	if args := os.Getenv("PERSONAL_OS_TEST_RUN_ARGS"); args != "" {
+		os.Args = append([]string{"personal-os"}, strings.Split(args, "\n")...)
 		main()
 		os.Exit(0)
 	}
@@ -134,6 +141,7 @@ type serveConfig struct {
 	issuer      string
 	google      bool
 	keyring     string
+	listenAddr  string // empty: any free loopback port
 }
 
 const (
@@ -166,7 +174,7 @@ func writeServeConfig(t *testing.T, cfg serveConfig) (string, string) {
 		}
 	}
 	file := map[string]any{
-		"listen_addr": "127.0.0.1:0", "database_url_file": "secrets/database-url", "issuer": cfg.issuer,
+		"listen_addr": cmp.Or(cfg.listenAddr, "127.0.0.1:0"), "database_url_file": "secrets/database-url", "issuer": cfg.issuer,
 		"client_id": "personal-os-web", "redirect_url": "https://personal-os.example.test/auth/callback",
 		"owner_subject": "owner-subject", "client_secret_file": "secrets/client-secret", "csrf_key_file": "secrets/csrf-key",
 	}

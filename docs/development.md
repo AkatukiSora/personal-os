@@ -91,6 +91,10 @@ go run ./cmd/personal-os serve
 
 `serve` は設定済みの address で HTTP を待ち受ける。ブラウザから使う場合は HTTPS reverse proxy の内側に置き、OIDC redirect URL と外部公開 URL を一致させる。session/CSRF cookie は Secure 属性付きであり、平文 HTTP ではブラウザが送信しない。配備設定や実環境での IdP client 作成はこのリポジトリには含まれない。
 
+## ログ
+
+`serve` は JSON のログを1行1 event で標準出力に書く。level は環境変数 `PERSONAL_OS_LOG_LEVEL`（`debug`、`info`、`warn`、`error`。未設定は `info`）で選び、起動時に1度だけ読む。起動の失敗、Google 接続の失敗、取込の停止の調べ方と、ログの限界は [運用ログ](logging.md) を参照する。
+
 ## Container image と migration export
 
 Web image は amd64 向けの distroless image で、UID/GID `65532` で起動する。image には Web binary、CA certificates、Go module 依存の third-party notices を含める。Atlas は同梱しない。
@@ -112,3 +116,5 @@ go build ./cmd/personal-os
 ```
 
 PostgreSQL integration test は `PERSONAL_OS_TEST_DSN` を必須とし、接続できない場合に skip しない。CI は一時 PostgreSQL を作成し、migration role/runtime role を分けて migration と runtime 権限を検証する。
+
+起動時の schema 検査と、実際の `serve` process に request を送るログの試験は、DB を作る権限が要るため、環境変数 `PERSONAL_OS_LOGGING_DB_TEST=1` と管理 role の接続先 `PERSONAL_OS_TEST_ADMIN_DSN` を設定したときだけ実行する。設定がない通常の `go test` では SKIP になり、SKIP は合格ではない。CI は専用の step で実行し、対象の試験の PASS と SKIP がないことを確認する（[運用ログ](logging.md#検証)）。

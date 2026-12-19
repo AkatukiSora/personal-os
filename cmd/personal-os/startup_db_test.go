@@ -2,10 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"encoding/pem"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -94,25 +90,7 @@ func TestStartupSchemaDiagnostics(t *testing.T) {
 
 	// The OIDC provider must be reachable over HTTPS during startup; this fake
 	// serves only its discovery document and is trusted through SSL_CERT_FILE.
-	var provider *httptest.Server
-	provider = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/.well-known/openid-configuration" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"issuer": provider.URL, "authorization_endpoint": provider.URL + "/authorize",
-			"token_endpoint": provider.URL + "/token", "jwks_uri": provider.URL + "/jwks",
-			"id_token_signing_alg_values_supported": []string{"RS256"},
-		})
-	}))
-	defer provider.Close()
-	certFile := filepath.Join(t.TempDir(), "provider.pem")
-	if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: provider.Certificate().Raw}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
+	provider, certFile := tlsDiscoveryProvider(t)
 	// Events are written as event/operation. A server that starts reports every
 	// step in order; a failing one stops at the failing step, which is
 	// connected but never schema_checked.

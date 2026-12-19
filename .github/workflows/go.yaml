@@ -80,16 +80,21 @@ jobs:
             exit 1
           fi
 
-      - name: Test startup diagnostics against PostgreSQL
+      - name: Test startup and serve diagnostics against PostgreSQL
         shell: bash
         env:
           PERSONAL_OS_LOGGING_DB_TEST: "1"
         run: |
           log="$RUNNER_TEMP/startup-diagnostics.log"
-          go test -race -count=1 -v ./cmd/personal-os -run '^TestStartupSchemaDiagnostics$' | tee "$log"
-          grep -q -- '^--- PASS: TestStartupSchemaDiagnostics ' "$log"
+          go test -race -count=1 -v ./cmd/personal-os -run '^(TestStartupSchemaDiagnostics|TestServeLogsHostileRequestsWithoutLeakingThem)$' | tee "$log"
+          for name in TestStartupSchemaDiagnostics TestServeLogsHostileRequestsWithoutLeakingThem; do
+            if ! grep -q -- "^--- PASS: $name " "$log"; then
+              printf '%s did not run and pass\n' "$name" >&2
+              exit 1
+            fi
+          done
           if grep -q -- '--- SKIP' "$log"; then
-            printf 'startup diagnostics test was skipped\n' >&2
+            printf 'a startup or serve diagnostics test was skipped\n' >&2
             exit 1
           fi
 
