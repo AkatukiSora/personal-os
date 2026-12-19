@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/AkatukiSora/personal-os/internal/capture/domain"
+	"github.com/AkatukiSora/personal-os/internal/schemacheck"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -34,6 +35,14 @@ func Open(ctx context.Context, databaseURL string) (*Repository, error) {
 
 func (r *Repository) Close() {
 	r.pool.Close()
+}
+
+// CheckSchema verifies that the tables and columns this repository uses are
+// readable by the runtime role. It does not run migrations.
+func (r *Repository) CheckSchema(ctx context.Context) error {
+	return schemacheck.Check(ctx, r.pool, []string{
+		`SELECT id, body, created_at FROM public.captures LIMIT 0`,
+	}, nil)
 }
 
 func (r *Repository) Save(ctx context.Context, capture domain.Capture) (domain.Capture, error) {

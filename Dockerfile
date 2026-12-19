@@ -7,8 +7,11 @@ RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 COPY migrations/*.go migrations/*.sql migrations/atlas.sum ./migrations/
+# The commit ID is linked into the binary so startup logs identify the build.
+# The image digest cannot be known inside the image, so it is not embedded.
+ARG OCI_REVISION=dev
 RUN mkdir -p /out/etc/personal-os /out/run/secrets/runtime /out/migrations \
-    && go build -trimpath -ldflags='-s -w' -o /out/personal-os ./cmd/personal-os
+    && go build -trimpath -ldflags="-s -w -X github.com/AkatukiSora/personal-os/internal/version.revision=${OCI_REVISION}" -o /out/personal-os ./cmd/personal-os
 
 FROM gcr.io/distroless/base-debian12:nonroot@sha256:5883c320d81f76c764e114c9ab14054f037bb040907816fc9028d80d9602a7c3
 ARG OCI_SOURCE=https://github.com/AkatukiSora/personal-os

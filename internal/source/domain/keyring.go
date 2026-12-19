@@ -4,15 +4,21 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 )
 
 var (
-	ErrInvalidKeyring    = errors.New("invalid calendar token keyring")
-	ErrInvalidToken      = errors.New("invalid calendar refresh token")
-	ErrInvalidCredential = errors.New("invalid encrypted calendar credential")
+	ErrInvalidKeyring = errors.New("invalid calendar token keyring")
+	// The keyring-specific errors wrap ErrInvalidKeyring, so existing checks
+	// keep working while callers can tell which rule rejected the keyring.
+	ErrKeyringKeyCount         = fmt.Errorf("%w: key count", ErrInvalidKeyring)
+	ErrKeyringKeyID            = fmt.Errorf("%w: key ID", ErrInvalidKeyring)
+	ErrKeyringActiveKeyMissing = fmt.Errorf("%w: active key", ErrInvalidKeyring)
+	ErrInvalidToken            = errors.New("invalid calendar refresh token")
+	ErrInvalidCredential       = errors.New("invalid encrypted calendar credential")
 )
 
 type ID [16]byte
@@ -32,20 +38,20 @@ type Keyring struct {
 
 func NewKeyring(activeKeyID string, keys map[string][32]byte) (*Keyring, error) {
 	if len(keys) == 0 || len(keys) > 4 {
-		return nil, ErrInvalidKeyring
+		return nil, ErrKeyringKeyCount
 	}
 	if !validKeyID(activeKeyID) {
-		return nil, ErrInvalidKeyring
+		return nil, ErrKeyringKeyID
 	}
 	copied := make(map[string][32]byte, len(keys))
 	for id, key := range keys {
 		if !validKeyID(id) {
-			return nil, ErrInvalidKeyring
+			return nil, ErrKeyringKeyID
 		}
 		copied[id] = key
 	}
 	if _, ok := copied[activeKeyID]; !ok {
-		return nil, ErrInvalidKeyring
+		return nil, ErrKeyringActiveKeyMissing
 	}
 	return &Keyring{activeKeyID: activeKeyID, keys: copied}, nil
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/AkatukiSora/personal-os/internal/capture/postgres"
 	"github.com/AkatukiSora/personal-os/internal/config"
+	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	planningapplication "github.com/AkatukiSora/personal-os/internal/planning/application"
 	planningpostgres "github.com/AkatukiSora/personal-os/internal/planning/postgres"
 	"github.com/AkatukiSora/personal-os/internal/source/application"
@@ -27,8 +29,7 @@ func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "serve":
-			if err := serve(); err != nil {
-				fmt.Fprintln(os.Stderr, err)
+			if !serve() {
 				os.Exit(1)
 			}
 			return
@@ -54,34 +55,96 @@ func exportMigrations(args []string) error {
 	return migrationfiles.Export(args[1])
 }
 
-func serve() error {
+type checkedRepository interface {
+	Close()
+	CheckSchema(context.Context) error
+}
+
+// openDatabase opens one PostgreSQL pool and probes its schema. On failure it
+// has already logged the reason and the caller only stops.
+func openDatabase[R checkedRepository](ctx context.Context, logger *diagnostics.Logger, operation diagnostics.Operation, open func(context.Context, string) (R, error), databaseURL string) (R, bool) {
+	var none R
+	repository, err := open(ctx, databaseURL)
+	if err != nil {
+		logger.StartupDatabaseFailed(operation, diagnostics.ClassifyDatabase(err))
+		return none, false
+	}
+	logger.DBConnected(operation)
+	if err := repository.CheckSchema(ctx); err != nil {
+		repository.Close()
+		logger.StartupDatabaseFailed(operation, diagnostics.ClassifyDatabase(err))
+		return none, false
+	}
+	logger.DBSchemaChecked(operation)
+	return repository, true
+}
+
+// serve runs the web server until a signal arrives. Every failure is logged
+// once through diagnostics before it returns false; the caller must not print
+// anything more.
+func serve() (ok bool) {
+	level, validLevel := diagnostics.ParseLevel(os.Getenv("PERSONAL_OS_LOG_LEVEL"))
+	if !validLevel {
+		diagnostics.NewStdout(diagnostics.LevelInfo).StartupConfigFailed(
+			diagnostics.ConfigItemLogLevel, diagnostics.ValidationEnum, diagnostics.ReasonInvalidEnum)
+		return false
+	}
+	logger := diagnostics.NewStdout(level)
+	logger.StartupStarted(version.Current())
+
 	cfg, err := config.Load()
 	if err != nil {
-		return errors.New("configuration invalid")
+		// Load returns config.Error for every failure; the zero value reports
+		// fixed "unknown" fields if that ever stops being true.
+		var diagnosis config.Error
+		errors.As(err, &diagnosis)
+		logger.StartupConfigFailed(diagnosis.Item, diagnosis.Validation, diagnosis.Reason)
+		return false
 	}
+	validated := []diagnostics.ConfigItem{
+		diagnostics.ConfigItemDatabaseURL, diagnostics.ConfigItemOIDCClientSecret, diagnostics.ConfigItemCSRFKey,
+	}
+	if cfg.GoogleCalendarEnabled {
+		validated = append(validated, diagnostics.ConfigItemGoogleOAuthClient, diagnostics.ConfigItemGoogleTokenKeyring)
+	}
+	for _, item := range validated {
+		logger.ConfigItemValidated(item)
+	}
+	logger.ConfigValidated(cfg.GoogleCalendarEnabled)
+
+	// Registered first, so it runs last: after the HTTP server, the fetch loop,
+	// and the database pools have stopped.
+	var shutdownStarted time.Time
+	defer func() {
+		if ok && !shutdownStarted.IsZero() {
+			logger.ShutdownCompleted(time.Since(shutdownStarted))
+		}
+	}()
+
 	signalCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	ctx, cancel := context.WithCancel(signalCtx)
 	defer cancel()
 
-	repository, err := postgres.Open(ctx, cfg.DatabaseURL)
-	if err != nil {
-		return errors.New("database unavailable")
+	repository, opened := openDatabase(ctx, logger, diagnostics.OperationCaptureDB, postgres.Open, cfg.DatabaseURL)
+	if !opened {
+		return false
 	}
 	defer repository.Close()
 
-	sourceRepository, err := sourcepostgres.Open(ctx, cfg.DatabaseURL)
-	if err != nil {
-		return errors.New("calendar source database unavailable")
+	sourceRepository, opened := openDatabase(ctx, logger, diagnostics.OperationSourceDB, sourcepostgres.Open, cfg.DatabaseURL)
+	if !opened {
+		return false
 	}
 	defer sourceRepository.Close()
 	calendarScreens, err := application.NewCalendarScreens(sourceRepository)
 	if err != nil {
-		return errors.New("calendar screen service unavailable")
+		logger.StartupFailed(diagnostics.OperationCalendarScreens, diagnostics.ReasonInitializationFailed)
+		return false
 	}
-	planningRepository, err := planningpostgres.Open(ctx, cfg.DatabaseURL)
-	if err != nil {
-		return errors.New("planning settings database unavailable")
+	planningRepository, opened := openDatabase(ctx, logger, diagnostics.OperationPlanningDB, planningpostgres.Open, cfg.DatabaseURL)
+	if !opened {
+		return false
 	}
 	defer planningRepository.Close()
 	planning := planningapplication.NewPlanning(planningRepository)
@@ -91,23 +154,26 @@ func serve() error {
 	if cfg.GoogleCalendarEnabled {
 		oauth, err := googlecalendar.NewOAuth(cfg.GoogleOAuthClientID, cfg.GoogleOAuthClientSecret, cfg.GoogleRedirectURL, nil)
 		if err != nil {
-			return errors.New("calendar OAuth unavailable")
+			logger.StartupFailed(diagnostics.OperationGoogleOAuth, diagnostics.ReasonInitializationFailed)
+			return false
 		}
 		sourceConnections, err = application.NewConnections(sourceRepository, oauth, cfg.GoogleTokenKeyring)
 		if err != nil {
-			return errors.New("calendar connection service unavailable")
+			logger.StartupFailed(diagnostics.OperationGoogleConnections, diagnostics.ReasonInitializationFailed)
+			return false
 		}
 		fetcher, err = application.NewFetcher(sourceRepository, sourceConnections, googlecalendar.NewCalendarClient(nil))
 		if err != nil {
-			return errors.New("calendar fetch service unavailable")
+			logger.StartupFailed(diagnostics.OperationGoogleFetcher, diagnostics.ReasonInitializationFailed)
+			return false
 		}
 	}
 	handler, err := web.NewHandlerWithSettings(ctx, cfg, repository, planning, sourceConnections, calendarScreens, nil)
 	if err != nil {
-		return errors.New("OIDC provider unavailable")
+		logger.StartupFailed(diagnostics.OperationOIDCProvider, diagnostics.ReasonInitializationFailed)
+		return false
 	}
 	server := &http.Server{
-		Addr:              cfg.ListenAddr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
@@ -118,7 +184,7 @@ func serve() error {
 		go func() {
 			defer close(fetchDone)
 			if err := fetcher.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-				fmt.Fprintln(os.Stderr, "calendar fetch stopped")
+				logger.FetchLoopStopped()
 			}
 		}()
 		defer func() {
@@ -127,20 +193,34 @@ func serve() error {
 		}()
 	}
 
+	listener, err := net.Listen("tcp", cfg.ListenAddr)
+	if err != nil {
+		logger.StartupFailed(diagnostics.OperationHTTPListen, diagnostics.ReasonListenFailed)
+		return false
+	}
+	logger.HTTPListening()
 	serveErrors := make(chan error, 1)
-	go func() { serveErrors <- server.ListenAndServe() }()
+	go func() { serveErrors <- server.Serve(listener) }()
 	select {
 	case err := <-serveErrors:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return errors.New("HTTP server failed")
+			logger.StartupFailed(diagnostics.OperationHTTPServe, diagnostics.ReasonServeFailed)
+			return false
 		}
-		return nil
+		return true
 	case <-ctx.Done():
+		shutdownStarted = time.Now()
+		logger.ShutdownStarted()
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer shutdownCancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
-			return errors.New("HTTP server shutdown failed")
+			reason := diagnostics.ReasonInternalError
+			if errors.Is(err, context.DeadlineExceeded) {
+				reason = diagnostics.ReasonTimeout
+			}
+			logger.ShutdownFailed(diagnostics.OperationHTTPShutdown, reason, time.Since(shutdownStarted))
+			return false
 		}
-		return nil
+		return true
 	}
 }
