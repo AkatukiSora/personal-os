@@ -182,41 +182,46 @@ func overrideFormOf(values planningdomain.OverrideValues) overrideForm {
 	return form
 }
 
-type valueRow struct{ Label, Text string }
+// valueRow is one labelled value. Set is true when the person gave the value
+// themselves, as opposed to leaving it to inherit.
+type valueRow struct {
+	Label, Text string
+	Set         bool
+}
 
 // overrideValueRows lists every override value in a fixed order, with the
 // inherited ones named as such, so two versions can be compared row by row.
 func overrideValueRows(values planningdomain.OverrideValues) []valueRow {
-	minutes := func(value *planningdomain.Minutes) string {
+	minutes := func(label string, value *planningdomain.Minutes) valueRow {
 		if value == nil {
-			return "継承"
+			return valueRow{Label: label, Text: "継承"}
 		}
-		return strconv.Itoa(int(*value)) + " 分"
+		return valueRow{Label: label, Text: strconv.Itoa(int(*value)) + " 分", Set: true}
 	}
-	origin := "継承（普段の場所）"
+	origin := valueRow{Label: "出発地", Text: "継承（普段の場所）"}
 	switch {
 	case values.OriginUnknown:
-		origin = "不明に固定"
+		origin.Text, origin.Set = "不明に固定", true
 	case values.OriginAlias != nil:
-		origin = *values.OriginAlias
+		origin.Text, origin.Set = *values.OriginAlias, true
 	}
-	transport, destination, travelRequired := "継承", "継承（予定の場所）", "継承（移動あり扱い）"
+	transport, destination, travelRequired := valueRow{Label: "移動手段", Text: "継承"}, valueRow{Label: "目的地", Text: "継承（予定の場所）"}, valueRow{Label: "移動の要否", Text: "継承（移動あり扱い）"}
 	if values.Transport != nil {
-		transport = string(*values.Transport)
+		transport.Text, transport.Set = string(*values.Transport), true
 	}
 	if values.DestinationAlias != nil {
-		destination = *values.DestinationAlias
+		destination.Text, destination.Set = *values.DestinationAlias, true
 	}
 	if values.TravelRequired != nil {
-		travelRequired = "移動不要"
+		travelRequired.Text, travelRequired.Set = "移動不要", true
 		if *values.TravelRequired {
-			travelRequired = "移動あり"
+			travelRequired.Text = "移動あり"
 		}
 	}
 	return []valueRow{
-		{"準備時間", minutes(values.PreparationMinutes)}, {"余裕時間", minutes(values.MarginMinutes)},
-		{"移動時間", minutes(values.TravelMinutes)}, {"到着の前倒し", minutes(values.ArrivalAdvanceMinutes)},
-		{"移動手段", transport}, {"出発地", origin}, {"目的地", destination}, {"移動の要否", travelRequired},
+		minutes("準備時間", values.PreparationMinutes), minutes("余裕時間", values.MarginMinutes),
+		minutes("移動時間", values.TravelMinutes), minutes("到着の前倒し", values.ArrivalAdvanceMinutes),
+		transport, origin, destination, travelRequired,
 	}
 }
 
@@ -310,8 +315,10 @@ type overrideHistoryPage struct {
 	Versions                  []overrideVersionView
 }
 
-var overrideTemplates = template.Must(template.New("override").Parse(`
-{{define "key"}}<input type="hidden" name="source" value="{{.Source}}"><input type="hidden" name="calendar" value="{{.Calendar}}"><input type="hidden" name="occurrence" value="{{.Occurrence}}">{{end}}
+// occurrenceKeyTemplate renders the three fields that identify one occurrence.
+const occurrenceKeyTemplate = `{{define "key"}}<input type="hidden" name="source" value="{{.Source}}"><input type="hidden" name="calendar" value="{{.Calendar}}"><input type="hidden" name="occurrence" value="{{.Occurrence}}">{{end}}`
+
+var overrideTemplates = template.Must(template.New("override").Parse(occurrenceKeyTemplate + `
 {{define "edit"}}<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>予定別の設定</title></head><body><main>
 <h1>予定別の設定</h1>{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
@@ -637,7 +644,7 @@ func (s *server) acknowledgeChange(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "planning settings unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if !planningFormFields(w, r, "source", "calendar", "occurrence", "notice_revision") {
+	if !planningFormFields(w, r, "source", "calendar", "occurrence", "notice_revision", "return") {
 		return
 	}
 	key, ok := occurrenceKeyFromForm(w, r)
@@ -646,11 +653,15 @@ func (s *server) acknowledgeChange(w http.ResponseWriter, r *http.Request) {
 	}
 	revisionText, single := planningSingleField(r, "notice_revision", true)
 	revision, valid := revisionAtLeast(revisionText, 1)
-	if !single || !valid {
+	// The Calendar screen asks to come back to itself; any other value is refused rather than followed.
+	back, okBack := planningSingleField(r, "return", false)
+	if !single || !valid || !okBack || back != "" && back != "calendar" {
 		http.Error(w, "invalid notice revision", http.StatusBadRequest)
 		return
 	}
 	switch err := s.planning.AcknowledgeChange(r.Context(), key, revision); {
+	case err == nil && back == "calendar":
+		http.Redirect(w, r, "/calendar", http.StatusSeeOther)
 	case err == nil:
 		http.Redirect(w, r, overrideURL("/calendar/override", key), http.StatusSeeOther)
 	case errors.Is(err, planningdomain.ErrNotFound):

@@ -31,6 +31,7 @@ type planningSettingsPageData struct {
 	CreateTransport     string
 	CreateTravel        string
 	Message             string
+	OriginHasEdgeSpace  bool
 	CSRFField           template.HTML
 }
 
@@ -40,6 +41,7 @@ type planningPreferenceRow struct {
 	Margin      string
 	Travel      string
 	Transport   string
+	Origin      string
 }
 
 type planningRouteRow struct {
@@ -60,6 +62,9 @@ var planningSettingsTemplate = template.Must(template.New("planning-settings").P
 <label>余裕時間（分）<input name="margin" value="{{.Preferences.Margin}}" inputmode="numeric"></label>
 <label>移動時間（分）<input name="travel" value="{{.Preferences.Travel}}" inputmode="numeric"></label>
 <label>移動手段<select name="transport"><option value="">未設定</option><option value="walk" {{if eq .Preferences.Transport "walk"}}selected{{end}}>walk</option><option value="bicycle" {{if eq .Preferences.Transport "bicycle"}}selected{{end}}>bicycle</option><option value="transit" {{if eq .Preferences.Transport "transit"}}selected{{end}}>transit</option><option value="car" {{if eq .Preferences.Transport "car"}}selected{{end}}>car</option><option value="other" {{if eq .Preferences.Transport "other"}}selected{{end}}>other</option></select></label>
+<label>普段の出発地 alias<input name="origin" value="{{.Preferences.Origin}}"></label>
+<p>普段の出発地は「仮定」です。予定ごとの指定が常に優先され、現在地や直前の予定から推定はしません。空欄にすると、予定ごとに指定しない限り出発地は不明として扱います。alias は登録経路の出発地と完全に同じ文字列で照合します。</p>
+{{if .OriginHasEdgeSpace}}<p role="alert">普段の出発地の前後に空白があります。空白も含めて、そのまま保存・照合します。</p>{{end}}
 <button type="submit">時間設定を保存</button></form>{{end}}</section>
 <section><h2>表示 timezone</h2><p>Google Calendar 未接続でも設定できます。</p>
 {{if not .TimezoneReadable}}<p role="alert">表示 timezone を読み込めませんでした。</p>{{end}}
@@ -87,7 +92,7 @@ var planningSettingsTemplate = template.Must(template.New("planning-settings").P
 <label>出発地 alias<input name="origin" value="{{.SubmittedRoute.Origin}}" required></label><label>目的地 alias<input name="destination" value="{{.SubmittedRoute.Destination}}" required></label>
 <label>移動手段<select name="transport"><option value="walk" {{if eq .SubmittedRoute.Transport "walk"}}selected{{end}}>walk</option><option value="bicycle" {{if eq .SubmittedRoute.Transport "bicycle"}}selected{{end}}>bicycle</option><option value="transit" {{if eq .SubmittedRoute.Transport "transit"}}selected{{end}}>transit</option><option value="car" {{if eq .SubmittedRoute.Transport "car"}}selected{{end}}>car</option><option value="other" {{if eq .SubmittedRoute.Transport "other"}}selected{{end}}>other</option></select></label>
 <label>移動時間（分）<input name="travel" inputmode="numeric" value="{{.SubmittedRoute.Travel}}" required></label><button type="submit">更新</button></form>{{end}}</section>
-<p><a href="/captures">思考の退避へ戻る</a></p>
+<p><a href="/calendar">次の予定</a> / <a href="/captures">思考の退避へ戻る</a></p>
 </main></body></html>`))
 
 func (s *server) planningSettings(w http.ResponseWriter, r *http.Request) {
@@ -147,6 +152,9 @@ func (s *server) renderPlanningSettings(w http.ResponseWriter, r *http.Request, 
 		if preferences.Transport != nil {
 			data.Preferences.Transport = string(*preferences.Transport)
 		}
+		if preferences.OriginAlias != nil {
+			data.Preferences.Origin = *preferences.OriginAlias
+		}
 	}
 	calendarPreferences, err := s.calendarScreens.Preferences(r.Context())
 	if err != nil {
@@ -180,6 +188,7 @@ func (s *server) renderPlanningSettings(w http.ResponseWriter, r *http.Request, 
 			data.Preferences.Margin = firstFormValue(posted, "margin")
 			data.Preferences.Travel = firstFormValue(posted, "travel")
 			data.Preferences.Transport = firstFormValue(posted, "transport")
+			data.Preferences.Origin = firstFormValue(posted, "origin")
 			if revision, err := canonicalRevision(firstFormValue(posted, "revision")); err == nil {
 				data.Preferences.Revision = revision
 			}
@@ -218,6 +227,7 @@ func (s *server) renderPlanningSettings(w http.ResponseWriter, r *http.Request, 
 			}
 		}
 	}
+	data.OriginHasEdgeSpace = strings.TrimSpace(data.Preferences.Origin) != data.Preferences.Origin
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "same-origin")
@@ -310,7 +320,7 @@ func (s *server) savePlanningPreferences(w http.ResponseWriter, r *http.Request)
 	if !s.requireOwner(w, r) {
 		return
 	}
-	if s.planning == nil || !planningFormFields(w, r, "revision", "preparation", "margin", "travel", "transport") {
+	if s.planning == nil || !planningFormFields(w, r, "revision", "preparation", "margin", "travel", "transport", "origin") {
 		if s.planning == nil {
 			http.Error(w, "planning settings unavailable", http.StatusServiceUnavailable)
 		}
@@ -321,18 +331,24 @@ func (s *server) savePlanningPreferences(w http.ResponseWriter, r *http.Request)
 	marginText, okMargin := planningSingleField(r, "margin", true)
 	travelText, okTravel := planningSingleField(r, "travel", true)
 	transportText, okTransport := planningSingleField(r, "transport", true)
+	// The save replaces every preference, so a form without the origin field must not pass as "no origin".
+	originText, okOrigin := planningSingleField(r, "origin", true)
 	revision, revisionErr := canonicalRevision(revisionText)
 	preparation, validPreparation := parsePlanningMinutes(preparationText)
 	margin, validMargin := parsePlanningMinutes(marginText)
 	travel, validTravel := parsePlanningMinutes(travelText)
 	transport, validTransport := parsePlanningTransport(transportText, true)
-	if !okRevision || !okPreparation || !okMargin || !okTravel || !okTransport || revisionErr != nil ||
+	var origin *string
+	if originText != "" {
+		origin = &originText
+	}
+	if !okRevision || !okPreparation || !okMargin || !okTravel || !okTransport || !okOrigin || revisionErr != nil ||
 		!validPreparation || !validMargin || !validTravel || !validTransport {
 		s.renderPlanningSettings(w, r, http.StatusBadRequest, "時間設定を確認してください。", nil, r.PostForm, "preferences", "")
 		return
 	}
 	_, err := s.planning.SavePreferences(r.Context(), revision, planningdomain.PreferenceValues{
-		PreparationMinutes: preparation, MarginMinutes: margin, TravelMinutes: travel, Transport: transport,
+		PreparationMinutes: preparation, MarginMinutes: margin, TravelMinutes: travel, Transport: transport, OriginAlias: origin,
 	})
 	if err != nil {
 		status, message := planningErrorResponse(err)
@@ -532,8 +548,8 @@ var routeHistoryTemplate = template.Must(template.New("route-history").Parse(`<!
 
 func routeValueRows(values planningdomain.RouteValues) []valueRow {
 	return []valueRow{
-		{"出発地", values.OriginAlias}, {"目的地", values.DestinationAlias},
-		{"移動手段", string(values.Transport)}, {"移動時間", strconv.Itoa(int(values.TravelMinutes)) + " 分"},
+		{Label: "出発地", Text: values.OriginAlias}, {Label: "目的地", Text: values.DestinationAlias},
+		{Label: "移動手段", Text: string(values.Transport)}, {Label: "移動時間", Text: strconv.Itoa(int(values.TravelMinutes)) + " 分"},
 	}
 }
 

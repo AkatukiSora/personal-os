@@ -32,6 +32,10 @@ type planningSettingsRepository struct {
 	writeFailure error
 	routeFailure error
 
+	// snapshotFailure fails the Calendar snapshot read; calendar supplies the fetch states and display timezone.
+	snapshotFailure error
+	calendar        *calendarScreenTestRepository
+
 	// Override, history and change-notice state, used by the override tests.
 	occurrences      map[planningdomain.OccurrenceKey]calendardomain.Occurrence
 	overrides        map[planningdomain.OccurrenceKey]planningdomain.Override
@@ -221,12 +225,13 @@ func newPlanningSettingsHarness(t *testing.T) *planningSettingsHarness {
 	planningRepo := newPlanningSettingsRepository(clock.Now())
 	planning := planningapplication.NewPlanning(planningRepo)
 	calendarRepo := newCalendarScreenTestRepository(clock.Now())
+	planningRepo.calendar = calendarRepo
 	calendarScreens, err := sourceapplication.NewCalendarScreens(calendarRepo)
 	if err != nil {
 		t.Fatalf("create calendar preferences service: %v", err)
 	}
 	logs := &logBuffer{}
-	handler := newHandlerWithSettings(diagnostics.New(logs, diagnostics.LevelDebug), cfg, newMemoryRepository(), provider, newSessionManager(memstore.New()), clock, planning, nil, calendarScreens)
+	handler := newHandlerWithSettings(diagnostics.New(logs, diagnostics.LevelDebug), cfg, newMemoryRepository(), provider, newSessionManager(memstore.New()), clock, planning, planningapplication.NewCalendarPlanner(planningRepo), nil, calendarScreens)
 	app := httptest.NewTLSServer(handler)
 	t.Cleanup(app.Close)
 	jar, err := cookiejar.New(nil)
@@ -333,7 +338,7 @@ func TestPlanningPreferencesRoundTripAndRetainInputOnHTTPFailures(t *testing.T) 
 	closeBody(t, page.Body)
 	token := planningCSRFToken(t, body)
 	saved := h.post(t, "/settings/planning/preferences", url.Values{
-		"revision": {"1"}, "preparation": {"0"}, "margin": {""}, "travel": {"45"}, "transport": {"transit"}, csrfFormField: {token},
+		"revision": {"1"}, "preparation": {"0"}, "margin": {""}, "travel": {"45"}, "transport": {"transit"}, "origin": {"Home"}, csrfFormField: {token},
 	})
 	closeBody(t, saved.Body)
 	if saved.StatusCode != http.StatusSeeOther {
@@ -341,14 +346,14 @@ func TestPlanningPreferencesRoundTripAndRetainInputOnHTTPFailures(t *testing.T) 
 	}
 	body, page = h.settingsPage(t, "/settings/planning")
 	closeBody(t, page.Body)
-	for _, value := range []string{`name="preparation" value="0"`, `name="margin" value=""`, `name="travel" value="45"`, `value="transit" selected`} {
+	for _, value := range []string{`name="preparation" value="0"`, `name="margin" value=""`, `name="travel" value="45"`, `value="transit" selected`, `name="origin" value="Home"`} {
 		if !strings.Contains(body, value) {
 			t.Errorf("preferences page did not read back %q", value)
 		}
 	}
 	token = planningCSRFToken(t, body)
 	stale := h.post(t, "/settings/planning/preferences", url.Values{
-		"revision": {"1"}, "preparation": {"12"}, "margin": {"15"}, "travel": {"45"}, "transport": {"transit"}, csrfFormField: {token},
+		"revision": {"1"}, "preparation": {"12"}, "margin": {"15"}, "travel": {"45"}, "transport": {"transit"}, "origin": {"Home"}, csrfFormField: {token},
 	})
 	staleBody := readResponse(t, stale)
 	closeBody(t, stale.Body)
@@ -356,7 +361,7 @@ func TestPlanningPreferencesRoundTripAndRetainInputOnHTTPFailures(t *testing.T) 
 		t.Fatalf("stale preferences response status=%d did not retain input", stale.StatusCode)
 	}
 	invalid := h.post(t, "/settings/planning/preferences", url.Values{
-		"revision": {"2"}, "preparation": {"-2"}, "margin": {"15"}, "travel": {"45"}, "transport": {"transit"}, csrfFormField: {token},
+		"revision": {"2"}, "preparation": {"-2"}, "margin": {"15"}, "travel": {"45"}, "transport": {"transit"}, "origin": {"Home"}, csrfFormField: {token},
 	})
 	invalidBody := readResponse(t, invalid)
 	closeBody(t, invalid.Body)
@@ -367,7 +372,7 @@ func TestPlanningPreferencesRoundTripAndRetainInputOnHTTPFailures(t *testing.T) 
 	h.repository.writeFailure = errors.New("synthetic storage failure")
 	h.repository.mu.Unlock()
 	failed := h.post(t, "/settings/planning/preferences", url.Values{
-		"revision": {"2"}, "preparation": {"57"}, "margin": {"15"}, "travel": {"45"}, "transport": {"transit"}, csrfFormField: {token},
+		"revision": {"2"}, "preparation": {"57"}, "margin": {"15"}, "travel": {"45"}, "transport": {"transit"}, "origin": {"Home"}, csrfFormField: {token},
 	})
 	failedBody := readResponse(t, failed)
 	closeBody(t, failed.Body)

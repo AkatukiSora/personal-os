@@ -15,13 +15,9 @@ import (
 	"github.com/AkatukiSora/personal-os/internal/capture/postgres"
 	"github.com/AkatukiSora/personal-os/internal/config"
 	"github.com/AkatukiSora/personal-os/internal/diagnostics"
-	planningapplication "github.com/AkatukiSora/personal-os/internal/planning/application"
 	planningpostgres "github.com/AkatukiSora/personal-os/internal/planning/postgres"
-	"github.com/AkatukiSora/personal-os/internal/source/application"
-	"github.com/AkatukiSora/personal-os/internal/source/googlecalendar"
 	sourcepostgres "github.com/AkatukiSora/personal-os/internal/source/postgres"
 	"github.com/AkatukiSora/personal-os/internal/version"
-	"github.com/AkatukiSora/personal-os/internal/web"
 	migrationfiles "github.com/AkatukiSora/personal-os/migrations"
 )
 
@@ -140,11 +136,6 @@ func serve() (ok bool) {
 		return false
 	}
 	defer sourceRepository.Close()
-	calendarScreens, err := application.NewCalendarScreens(sourceRepository)
-	if err != nil {
-		logger.StartupFailed(diagnostics.OperationCalendarScreens, diagnostics.ReasonInitializationFailed)
-		return false
-	}
 	planningObserver := logger.Database(diagnostics.OperationPlanningDB)
 	planningRepository, opened := openDatabase(ctx, logger, diagnostics.OperationPlanningDB, planningpostgres.OpenObserved, cfg.DatabaseURL, planningObserver)
 	if !opened {
@@ -156,53 +147,18 @@ func serve() (ok bool) {
 	captureObserver.Start()
 	sourceObserver.Start()
 	planningObserver.Start()
-	planning := planningapplication.NewPlanning(planningRepository)
 
-	var sourceConnections *application.Connections
-	var fetcher *application.Fetcher
-	if cfg.GoogleCalendarEnabled {
-		oauth, err := googlecalendar.NewOAuth(cfg.GoogleOAuthClientID, cfg.GoogleOAuthClientSecret, cfg.GoogleRedirectURL, nil)
-		if err != nil {
-			logger.StartupFailed(diagnostics.OperationGoogleOAuth, diagnostics.ReasonInitializationFailed)
-			return false
-		}
-		sourceConnections, err = application.NewConnections(sourceRepository, oauth, cfg.GoogleTokenKeyring)
-		if err != nil {
-			logger.StartupFailed(diagnostics.OperationGoogleConnections, diagnostics.ReasonInitializationFailed)
-			return false
-		}
-		sourceConnections.Observe(logger)
-		fetcher, err = application.NewFetcher(sourceRepository, sourceConnections, googlecalendar.NewCalendarClient(nil), logger)
-		if err != nil {
-			logger.StartupFailed(diagnostics.OperationGoogleFetcher, diagnostics.ReasonInitializationFailed)
-			return false
-		}
-	}
-	handler, err := web.NewHandlerWithSettings(ctx, logger, cfg, repository, planning, sourceConnections, calendarScreens, nil)
-	if err != nil {
-		logger.StartupFailed(diagnostics.OperationOIDCProvider, diagnostics.ReasonInitializationFailed)
+	application, built := newApp(ctx, logger, cfg, repository, sourceRepository, planningRepository, nil)
+	if !built {
 		return false
 	}
 	server := &http.Server{
-		Handler:           handler,
+		Handler:           application.handler,
 		ErrorLog:          logger.ServerErrorLog(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-
-	var fetchDone chan struct{}
-	if fetcher != nil {
-		fetchDone = make(chan struct{})
-		go func() {
-			defer close(fetchDone)
-			if err := fetcher.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-				logger.FetchLoopStopped()
-			}
-		}()
-		defer func() {
-			cancel()
-			<-fetchDone
-		}()
-	}
+	stopFetching := application.startFetching(ctx, logger)
+	defer stopFetching()
 
 	listener, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {

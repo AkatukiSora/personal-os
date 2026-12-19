@@ -15,7 +15,6 @@ import (
 	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	planningapplication "github.com/AkatukiSora/personal-os/internal/planning/application"
 	sourceapplication "github.com/AkatukiSora/personal-os/internal/source/application"
-	"github.com/AkatukiSora/personal-os/internal/source/googlecalendar"
 	"github.com/alexedwards/scs/v2"
 	"github.com/alexedwards/scs/v2/memstore"
 	"github.com/google/uuid"
@@ -57,6 +56,7 @@ type server struct {
 	logger          *diagnostics.Logger
 	captures        *captureapplication.Captures
 	planning        *planningapplication.Planning
+	planner         *planningapplication.CalendarPlanner
 	sources         *sourceapplication.Connections
 	calendarScreens *sourceapplication.CalendarScreens
 	oidc            oidcProvider
@@ -109,32 +109,9 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 </body>
 </html>`))
 
-func NewHandler(ctx context.Context, logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, connectionRepo sourceapplication.ConnectionRepository, calendarRepository sourceapplication.CalendarScreensRepository, oidcClient *http.Client) (http.Handler, error) {
-	provider, err := newOIDCRP(ctx, cfg, oidcClient)
-	if err != nil {
-		return nil, err
-	}
-	sessions := newSessionManager(memstore.New())
-	var sources *sourceapplication.Connections
-	var calendarScreens *sourceapplication.CalendarScreens
-	if cfg.GoogleCalendarEnabled {
-		oauth, err := googlecalendar.NewOAuth(cfg.GoogleOAuthClientID, cfg.GoogleOAuthClientSecret, cfg.GoogleRedirectURL, nil)
-		if err != nil {
-			return nil, err
-		}
-		sources, err = sourceapplication.NewConnections(connectionRepo, oauth, cfg.GoogleTokenKeyring)
-		if err != nil {
-			return nil, err
-		}
-		calendarScreens, err = sourceapplication.NewCalendarScreens(calendarRepository)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return newHandlerWithConnections(logger, cfg, repo, provider, sessions, systemClock{}, sources, calendarScreens), nil
-}
-
-func NewHandlerWithConnections(ctx context.Context, logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens, oidcClient *http.Client) (http.Handler, error) {
+// NewHandlerWithSettings builds the web handler. planning and planner are the
+// two halves of the planning screens and are supplied together or not at all.
+func NewHandlerWithSettings(ctx context.Context, logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, planning *planningapplication.Planning, planner *planningapplication.CalendarPlanner, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens, oidcClient *http.Client) (http.Handler, error) {
 	provider, err := newOIDCRP(ctx, cfg, oidcClient)
 	if err != nil {
 		return nil, err
@@ -142,29 +119,13 @@ func NewHandlerWithConnections(ctx context.Context, logger *diagnostics.Logger, 
 	if cfg.GoogleCalendarEnabled && (sources == nil || calendarScreens == nil) {
 		return nil, errors.New("calendar services unavailable")
 	}
-	sessions := newSessionManager(memstore.New())
-	if !cfg.GoogleCalendarEnabled {
-		sources = nil
-		calendarScreens = nil
-	}
-	return newHandlerWithConnections(logger, cfg, repo, provider, sessions, systemClock{}, sources, calendarScreens), nil
-}
-
-func NewHandlerWithSettings(ctx context.Context, logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, planning *planningapplication.Planning, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens, oidcClient *http.Client) (http.Handler, error) {
-	provider, err := newOIDCRP(ctx, cfg, oidcClient)
-	if err != nil {
-		return nil, err
-	}
-	if cfg.GoogleCalendarEnabled && (sources == nil || calendarScreens == nil) {
-		return nil, errors.New("calendar services unavailable")
-	}
-	if planning != nil && calendarScreens == nil {
-		return nil, errors.New("planning settings repository unavailable")
+	if (planning == nil) != (planner == nil) || planning != nil && calendarScreens == nil {
+		return nil, errors.New("planning services unavailable")
 	}
 	if !cfg.GoogleCalendarEnabled {
 		sources = nil
 	}
-	return newHandlerWithSettings(logger, cfg, repo, provider, newSessionManager(memstore.New()), systemClock{}, planning, sources, calendarScreens), nil
+	return newHandlerWithSettings(logger, cfg, repo, provider, newSessionManager(memstore.New()), systemClock{}, planning, planner, sources, calendarScreens), nil
 }
 
 func newSessionManager(store scs.Store) *scs.SessionManager {
@@ -183,15 +144,11 @@ func newSessionManager(store scs.Store) *scs.SessionManager {
 }
 
 func newHandler(logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock) http.Handler {
-	return newHandlerWithConnections(logger, cfg, repo, provider, sessions, clock, nil, nil)
+	return newHandlerWithSettings(logger, cfg, repo, provider, sessions, clock, nil, nil, nil, nil)
 }
 
-func newHandlerWithConnections(logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens) http.Handler {
-	return newHandlerWithSettings(logger, cfg, repo, provider, sessions, clock, nil, sources, calendarScreens)
-}
-
-func newHandlerWithSettings(logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, planning *planningapplication.Planning, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens) http.Handler {
-	s := &server{logger: logger, captures: captureapplication.NewCaptures(repo), planning: planning, sources: sources, calendarScreens: calendarScreens, oidc: provider, sessions: sessions, clock: clock, issuer: cfg.Issuer, ownerSubject: cfg.OwnerSubject}
+func newHandlerWithSettings(logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, planning *planningapplication.Planning, planner *planningapplication.CalendarPlanner, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens) http.Handler {
+	s := &server{logger: logger, captures: captureapplication.NewCaptures(repo), planning: planning, planner: planner, sources: sources, calendarScreens: calendarScreens, oidc: provider, sessions: sessions, clock: clock, issuer: cfg.Issuer, ownerSubject: cfg.OwnerSubject}
 	// SCS logs its store errors through the standard logger by default; send
 	// them to a fixed event and keep its 500 response.
 	sessions.ErrorFunc = s.sessionError
