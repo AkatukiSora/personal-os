@@ -47,7 +47,7 @@ const (
 	ReasonMissingTime           CalculationReason = "missing_time"
 	ReasonEnded                 CalculationReason = "ended"
 	ReasonTravelUnknown         CalculationReason = "travel_unknown"
-	ReasonOverrideReview        CalculationReason = "override_review_required"
+	ReasonOriginUnknown         CalculationReason = "origin_unknown"
 )
 
 type ResolvedMinutes struct {
@@ -55,6 +55,9 @@ type ResolvedMinutes struct {
 	Source ValueSource
 }
 
+// ResolvedAlias is a place alias with its source. A nil Value with
+// ValueSourceOverride is the person's explicit "unknown" for an origin; a nil
+// Value with ValueSourceUnknown means nothing was set anywhere.
 type ResolvedAlias struct {
 	Value  *string
 	Source ValueSource
@@ -70,18 +73,17 @@ type RouteReference struct {
 	Revision int64
 }
 
-// CalculateInput carries prevalidated data; the caller resolves whether a saved override is applicable.
+// CalculateInput carries prevalidated data. Override is the saved override as it
+// stands now: it is applied whenever the occurrence is eligible, whether or not
+// the event changed since it was saved.
 type CalculateInput struct {
-	Occurrence             calendardomain.Occurrence
-	Expanded               bool
-	Now                    time.Time
-	DisplayLocation        *time.Location
-	Preferences            PreferenceValues
-	Override               *OverrideValues
-	OverrideReviewRequired bool
-	OriginAlias            *string
-	OriginSource           ValueSource
-	Routes                 []Route
+	Occurrence      calendardomain.Occurrence
+	Expanded        bool
+	Now             time.Time
+	DisplayLocation *time.Location
+	Preferences     PreferenceValues
+	Override        *OverrideValues
+	Routes          []Route
 }
 
 type CalculationResult struct {
@@ -157,17 +159,8 @@ func Calculate(input CalculateInput) CalculationResult {
 		return result
 	}
 
-	result.Origin = ResolvedAlias{Value: copyPointer(input.OriginAlias), Source: input.OriginSource}
-	if result.Origin.Value == nil {
-		result.Origin.Source = ValueSourceUnknown
-	}
-	if input.Override != nil && input.Override.DestinationAlias != nil {
-		result.Destination = ResolvedAlias{Value: copyPointer(input.Override.DestinationAlias), Source: ValueSourceOverride}
-	} else if occurrence.Location != nil {
-		result.Destination = ResolvedAlias{Value: copyPointer(occurrence.Location), Source: ValueSourceEventLocation}
-	} else {
-		result.Destination.Source = ValueSourceUnknown
-	}
+	result.Origin = ResolveOrigin(input.Preferences, input.Override)
+	result.Destination = ResolveDestination(occurrence, input.Override)
 	if input.Override != nil && input.Override.Transport != nil {
 		result.Transport = ResolvedTransport{Value: copyPointer(input.Override.Transport), Source: ValueSourceOverride}
 	} else if input.Preferences.Transport != nil {
@@ -229,13 +222,17 @@ func Calculate(input CalculateInput) CalculationResult {
 	result.EventStart = displayTime(*occurrence.StartAt, input.DisplayLocation)
 	result.ArrivalTarget = displayTime(arrival, input.DisplayLocation)
 
-	if result.TravelRequired && result.TravelMinutes == nil {
-		result.Status = CalculationNeedsInput
-		result.Reasons = append(result.Reasons, ReasonTravelUnknown)
-		if input.OverrideReviewRequired {
-			result.Reasons = append(result.Reasons, ReasonOverrideReview)
+	if result.TravelRequired {
+		if result.TravelMinutes == nil {
+			result.Reasons = append(result.Reasons, ReasonTravelUnknown)
 		}
-		return result
+		if result.Origin.Value == nil {
+			result.Reasons = append(result.Reasons, ReasonOriginUnknown)
+		}
+		if len(result.Reasons) != 0 {
+			result.Status = CalculationNeedsInput
+			return result
+		}
 	}
 
 	if !result.TravelRequired {
@@ -249,12 +246,36 @@ func Calculate(input CalculateInput) CalculationResult {
 		result.Departure = displayTime(departure, input.DisplayLocation)
 		result.PreparationStart = displayTime(preparation, input.DisplayLocation)
 	}
-
-	if input.OverrideReviewRequired {
-		result.Status = CalculationNeedsInput
-		result.Reasons = append(result.Reasons, ReasonOverrideReview)
-	}
 	return result
+}
+
+// ResolveOrigin applies the departure-place order: the occurrence's explicit
+// "unknown", the occurrence's own alias, the person's usual place, then unknown.
+// An explicit unknown never falls back to the usual place.
+func ResolveOrigin(preferences PreferenceValues, override *OverrideValues) ResolvedAlias {
+	switch {
+	case override != nil && override.OriginUnknown:
+		return ResolvedAlias{Source: ValueSourceOverride}
+	case override != nil && override.OriginAlias != nil:
+		return ResolvedAlias{Value: copyPointer(override.OriginAlias), Source: ValueSourceOverride}
+	case preferences.OriginAlias != nil:
+		return ResolvedAlias{Value: copyPointer(preferences.OriginAlias), Source: ValueSourcePreference}
+	default:
+		return ResolvedAlias{Source: ValueSourceUnknown}
+	}
+}
+
+// ResolveDestination uses the occurrence's own destination before the event
+// location, so a location change moves only an inherited destination.
+func ResolveDestination(occurrence calendardomain.Occurrence, override *OverrideValues) ResolvedAlias {
+	switch {
+	case override != nil && override.DestinationAlias != nil:
+		return ResolvedAlias{Value: copyPointer(override.DestinationAlias), Source: ValueSourceOverride}
+	case occurrence.Location != nil:
+		return ResolvedAlias{Value: copyPointer(occurrence.Location), Source: ValueSourceEventLocation}
+	default:
+		return ResolvedAlias{Source: ValueSourceUnknown}
+	}
 }
 
 func displayTime(value time.Time, location *time.Location) *time.Time {

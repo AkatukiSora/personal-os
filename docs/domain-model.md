@@ -13,7 +13,7 @@ Personal OS は本人1人の予定、通知、設定、Capture を扱う。論�
 | Notification | 論理 ID、stage、期限、配送状態、本人応答 | 送信・端末予約・表示・本人応答・行動完了を区別する |
 | Capture | UUID、本文、作成時刻、inbox/archive、削除 tombstone | 同期済み原文を Personal OS が保持する。実行タスクはタスク管理サービスが所有する |
 | Preferences / device sync | 準備・移動・マージン時間、手段、普段の出発地、経路、予定別上書き、設定履歴（直近10版）、停止状態、generation、端末予約集合 | 本人が設定する。端末は自分の同期状態だけを送受信する |
-| Occurrence change notice | 開始・終了・場所・日時種別の変更前後、通知 revision、既読 revision、検出時刻 | 取込が予定を保存するときに作る画面内の表示用データ。予定ごとに1件で、予定の保持期限に従って削除する。段階3で追加する設計で、未実装。配送用の Notification とは別 |
+| Occurrence change notice | 開始・終了・場所・日時種別の変更前後、通知 revision、既読 revision、検出時刻 | 取込が予定を保存するときに作る画面内の表示用データ。予定ごとに1件で、予定の保持期限に従って削除する。検出と保存は実装済みで、表示と既読は未実装。配送用の Notification とは別 |
 | Ephemeral observation | 位置の意味的な場所 ID または unknown、PC の生存・session hint | 座標は端末内に留める。サーバは通知判断に必要な最新値だけを短期保持する |
 
 ## 主な関係
@@ -83,8 +83,7 @@ shared Calendar の self 応答は本人の出席を証明しない。
 結果の状態は `ready`、`needs_input`、`ineligible` とする。`needs_input` の理由は移動時間の不明と
 出発地の不明である。予定が変更されたこと、変更通知が未読であることは理由にしない。
 複数の理由はすべて示し、`ineligible` では計算時刻を返さない。DB不達は計算状態ではなく処理エラーとする。
-現行コードは移動時間の不明と上書き再確認の理由だけを持つ。出発地の不明の理由と普段の出発地は未実装であり、
-上書き再確認の理由 `override_review_required` は削除する。
+出発地の不明の理由と普段の出発地は実装済みで、上書き再確認の理由は持たない。
 
 予定の取得状態は計算可否と分ける。providerの明示取消だけを取消として扱う。
 timeout、一覧欠落、世代未確認では前回確認した予定を参考表示し、取得不明の警告を付ける。
@@ -133,7 +132,7 @@ timezone 表記・鮮度・取得世代だけの更新、古い応答で保存�
 reset は計算対象外の予定にもできる。Google の予定、全体設定、表示 timezone、削除した経路、
 10版より古い版は復元の対象外である。
 
-変更の検出と通知、履歴からの復元は未実装である。
+変更の検出と通知の保存は実装済みで、通知の表示と既読、履歴からの復元は未実装である。
 
 値の解決と計算結果の根拠は [ADR-0096](adr/0096-read-time-planning-calculation.md)、
 出発地、予定変更の通知、設定の復元は [ADR-0097](adr/0097-departure-origin-and-schedule-change-handling.md) に従う。

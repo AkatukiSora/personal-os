@@ -42,11 +42,15 @@ type PreferenceValues struct {
 	MarginMinutes      *Minutes
 	TravelMinutes      *Minutes
 	Transport          *Transport
+	// OriginAlias is the place the person usually leaves from. It is an
+	// assumption shown as such, never a claim about where they actually are.
+	OriginAlias *string
 }
 
 func NewPreferenceValues(values PreferenceValues) (PreferenceValues, error) {
 	if !validOptionalMinutes(values.PreparationMinutes) || !validOptionalMinutes(values.MarginMinutes) ||
-		!validOptionalMinutes(values.TravelMinutes) || values.Transport != nil && !validTransport(*values.Transport) {
+		!validOptionalMinutes(values.TravelMinutes) || values.Transport != nil && !validTransport(*values.Transport) ||
+		!validOptionalAlias(values.OriginAlias) {
 		return PreferenceValues{}, ErrInvalid
 	}
 	return values, nil
@@ -160,11 +164,15 @@ func SameOccurrenceSnapshot(a, b OccurrenceSnapshot) bool {
 }
 
 type OverrideValues struct {
-	PreparationMinutes    *Minutes
-	MarginMinutes         *Minutes
-	TravelMinutes         *Minutes
-	Transport             *Transport
-	OriginAlias           *string
+	PreparationMinutes *Minutes
+	MarginMinutes      *Minutes
+	TravelMinutes      *Minutes
+	Transport          *Transport
+	OriginAlias        *string
+	// OriginUnknown pins the departure place to "unknown" for this occurrence,
+	// so the usual origin is not inherited. It excludes OriginAlias and
+	// TravelRequired=false.
+	OriginUnknown         bool
 	DestinationAlias      *string
 	TravelRequired        *bool
 	ArrivalAdvanceMinutes *Minutes
@@ -175,6 +183,7 @@ func NewOverrideValues(values OverrideValues) (OverrideValues, error) {
 		!validOptionalMinutes(values.TravelMinutes) || !validOptionalMinutes(values.ArrivalAdvanceMinutes) ||
 		values.Transport != nil && !validTransport(*values.Transport) ||
 		!validOptionalAlias(values.OriginAlias) || !validOptionalAlias(values.DestinationAlias) ||
+		values.OriginUnknown && (values.OriginAlias != nil || values.TravelRequired != nil && !*values.TravelRequired) ||
 		values.TravelRequired != nil && !*values.TravelRequired &&
 			(values.TravelMinutes != nil || values.Transport != nil || values.OriginAlias != nil || values.DestinationAlias != nil) {
 		return OverrideValues{}, ErrInvalid

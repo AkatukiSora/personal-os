@@ -63,8 +63,22 @@ jobs:
       - name: Run validation
         run: bash scripts/ci/run.sh
 
-      - name: Test planning PostgreSQL persistence
-        run: go test -race -count=1 -v ./internal/planning/postgres
+      - name: Test planning and change-notice persistence against PostgreSQL
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/planning-postgres.log"
+          go test -race -count=1 -v ./internal/planning/postgres | tee "$log"
+          go test -race -count=1 -v ./internal/source/postgres -run '^TestSaveOccurrenceRecordsOnlyRealChangesAndKeepsNoticeRevisionsAtomic$' | tee -a "$log"
+          for name in TestRepositoryStoresUsualOriginAndExplicitUnknownOrigin TestReadCalendarSnapshotReturnsCandidatesInputsAndUnreadNoticePages TestSaveOccurrenceRecordsOnlyRealChangesAndKeepsNoticeRevisionsAtomic; do
+            if ! grep -q -- "^--- PASS: $name " "$log"; then
+              printf '%s did not run and pass\n' "$name" >&2
+              exit 1
+            fi
+          done
+          if grep -q -- '--- SKIP' "$log"; then
+            printf 'a PostgreSQL persistence test was skipped\n' >&2
+            exit 1
+          fi
 
       - name: Test startup diagnostics against PostgreSQL
         shell: bash

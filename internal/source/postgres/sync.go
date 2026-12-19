@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 	"unicode/utf8"
@@ -189,6 +190,22 @@ WHERE source_id = $1 AND kind = 'events' AND calendar_id = $2
 	if currentGeneration != generation {
 		return sourcedomain.ErrConflict
 	}
+	// Lock the stored occurrence before the upsert so the before/after
+	// comparison and the notice write see one consistent row.
+	var beforeStart, beforeEnd *time.Time
+	var beforeStartDate, beforeEndDate, beforeLocation *string
+	var beforeLookup string
+	hadBefore := true
+	if err := tx.QueryRow(ctx, `
+SELECT start_at, end_at, start_date::text, end_date::text, location, lookup_state
+FROM public.calendar_occurrences
+WHERE source_id = $1 AND calendar_id = $2 AND occurrence_id = $3
+FOR UPDATE`, occurrence.SourceID, occurrence.CalendarID, occurrence.OccurrenceID).Scan(
+		&beforeStart, &beforeEnd, &beforeStartDate, &beforeEndDate, &beforeLocation, &beforeLookup); errors.Is(err, pgx.ErrNoRows) {
+		hadBefore = false
+	} else if err != nil {
+		return persistenceError(err)
+	}
 	now := time.Now().UTC()
 	occurrence.LastAttemptAt = &now
 	if occurrence.LookupState == calendardomain.LookupFound {
@@ -204,7 +221,10 @@ WHERE source_id = $1 AND kind = 'events' AND calendar_id = $2
 	if recurrence == nil {
 		recurrence = []string{}
 	}
-	_, err = tx.Exec(ctx, `
+	var storedStatus string
+	var afterStart, afterEnd *time.Time
+	var afterStartDate, afterEndDate, afterLocation *string
+	err = tx.QueryRow(ctx, `
 INSERT INTO public.calendar_occurrences (
     source_id, calendar_id, occurrence_id, recurring_event_id, summary, location, time_zone,
     start_at, end_at, start_date, end_date, original_start_at, original_start_date,
@@ -254,16 +274,55 @@ ON CONFLICT (source_id, calendar_id, occurrence_id) DO UPDATE SET
     last_generation = EXCLUDED.last_generation,
     lookup_state = CASE WHEN EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at THEN 'unknown' ELSE EXCLUDED.lookup_state END,
     error_code = CASE WHEN EXCLUDED.provider_updated_at IS NOT NULL AND calendar_occurrences.provider_updated_at IS NOT NULL AND EXCLUDED.provider_updated_at < calendar_occurrences.provider_updated_at THEN 'invalid' ELSE EXCLUDED.error_code END
-WHERE calendar_occurrences.last_generation <= EXCLUDED.last_generation`,
+WHERE calendar_occurrences.last_generation <= EXCLUDED.last_generation
+RETURNING provider_status, start_at, end_at, start_date::text, end_date::text, location`,
 		occurrence.SourceID, occurrence.CalendarID, occurrence.OccurrenceID, occurrence.RecurringEventID,
 		occurrence.Summary, occurrence.Location, occurrence.TimeZone, occurrence.StartAt, occurrence.EndAt,
 		occurrence.StartDate, occurrence.EndDate, occurrence.OriginalStartAt, occurrence.OriginalStartDate,
 		occurrence.ProviderStatus, occurrence.ProviderUpdatedAt, occurrence.EndTimeUnspecified, recurrence,
 		occurrence.AttendeesOmitted, occurrence.SelfResponse, occurrence.ConfirmedAt, occurrence.LastConfirmedAt,
 		occurrence.LastAttemptAt, occurrence.LastConfirmedGeneration, occurrence.LastGeneration,
-		occurrence.LookupState, occurrence.Error)
-	if err != nil {
+		occurrence.LookupState, occurrence.Error).Scan(&storedStatus, &afterStart, &afterEnd, &afterStartDate, &afterEndDate, &afterLocation)
+	// No returned row means a newer stored generation left the row untouched, so there is nothing to compare.
+	stored := !errors.Is(err, pgx.ErrNoRows)
+	if err != nil && stored {
 		return persistenceError(err)
+	}
+	// Compare what was stored before and after, not what the response carried:
+	// unknown or older responses keep the stored values and so make no notice,
+	// and a cancellation row is left to the existing cancelled display. A row
+	// that was only an unknown placeholder has no earlier content, so its first
+	// real value is not a change.
+	if stored && hadBefore && storedStatus != string(calendardomain.ProviderCancelled) {
+		before := calendardomain.NewChangeSnapshot(beforeStart, beforeEnd, beforeStartDate, beforeEndDate, beforeLocation)
+		after := calendardomain.NewChangeSnapshot(afterStart, afterEnd, afterStartDate, afterEndDate, afterLocation)
+		placeholder := before.Kind == calendardomain.ChangeMissing && beforeLookup == string(calendardomain.LookupUnknown)
+		if !placeholder && !calendardomain.SameChangeSnapshot(before, after) {
+			beforeJSON, err := json.Marshal(before)
+			if err != nil {
+				return err
+			}
+			afterJSON, err := json.Marshal(after)
+			if err != nil {
+				return err
+			}
+			// The first unread "before" is kept while unread; after an acknowledgement
+			// this change's "before" replaces it. The revision always advances, so
+			// A to B to A stays unread. A failure here rolls the occurrence update back.
+			if _, err := tx.Exec(ctx, `
+INSERT INTO public.planning_occurrence_changes AS existing
+    (source_id, calendar_id, occurrence_id, before_snapshot, after_snapshot, notice_revision, acknowledged_revision, changed_at)
+VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, 1, 0, now())
+ON CONFLICT (source_id, calendar_id, occurrence_id) DO UPDATE SET
+    before_snapshot = CASE WHEN existing.notice_revision > existing.acknowledged_revision
+                           THEN existing.before_snapshot ELSE EXCLUDED.before_snapshot END,
+    after_snapshot = EXCLUDED.after_snapshot,
+    notice_revision = existing.notice_revision + 1,
+    changed_at = EXCLUDED.changed_at`,
+				occurrence.SourceID, occurrence.CalendarID, occurrence.OccurrenceID, string(beforeJSON), string(afterJSON)); err != nil {
+				return persistenceError(err)
+			}
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return persistenceError(err)
@@ -515,6 +574,13 @@ func scanFetchStatus(row pgx.Row) (sourcedomain.FetchStatus, error) {
 
 func scanOccurrence(row pgx.Row) (calendardomain.Occurrence, error) {
 	return scanOccurrenceWith(row)
+}
+
+// ScanOccurrence restores one calendar_occurrences row for readers outside this
+// package. The caller's SELECT must list the stored columns in the order used
+// here, followed by the extra columns it passes as destinations.
+func ScanOccurrence(row pgx.Row, extra ...any) (calendardomain.Occurrence, error) {
+	return scanOccurrenceWith(row, extra...)
 }
 
 func scanOccurrenceWith(row pgx.Row, extra ...any) (calendardomain.Occurrence, error) {

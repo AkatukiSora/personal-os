@@ -22,6 +22,7 @@ func TestCalculateResolvesValuesAndSourcesIndependently(t *testing.T) {
 		MarginMinutes:      &margin,
 		TravelMinutes:      &travel,
 		Transport:          &walk,
+		OriginAlias:        stringPointer("Home"),
 	}
 	input.Override = &OverrideValues{
 		PreparationMinutes:    &zero,
@@ -59,7 +60,7 @@ func TestCalculateUsesExactRouteThenPreferenceFallback(t *testing.T) {
 	input := calculationInput(start, start.Add(time.Hour), start.Add(-time.Hour), time.UTC)
 	travel, preparation, margin := Minutes(40), Minutes(30), Minutes(15)
 	walk, transit := TransportWalk, TransportTransit
-	input.Preferences = PreferenceValues{TravelMinutes: &travel, PreparationMinutes: &preparation, MarginMinutes: &margin, Transport: &walk}
+	input.Preferences = PreferenceValues{TravelMinutes: &travel, PreparationMinutes: &preparation, MarginMinutes: &margin, Transport: &walk, OriginAlias: stringPointer("Home")}
 	input.Routes = []Route{{
 		ID:       uuid.MustParse("22222222-2222-4222-8222-222222222222"),
 		Values:   RouteValues{OriginAlias: "Home", DestinationAlias: "Office", Transport: TransportWalk, TravelMinutes: 20},
@@ -101,13 +102,6 @@ func TestCalculateSeparatesUnknownTravelFromNoTravel(t *testing.T) {
 		t.Fatalf("unknown travel was treated as zero, defaults were lost, or arrival was missing: %+v", result)
 	}
 
-	input.OverrideReviewRequired = true
-	bothMissing := Calculate(input)
-	if !hasReason(bothMissing.Reasons, ReasonTravelUnknown) || !hasReason(bothMissing.Reasons, ReasonOverrideReview) {
-		t.Fatalf("independent needs-input reasons were collapsed: %+v", bothMissing.Reasons)
-	}
-
-	input.OverrideReviewRequired = false
 	noTravel := false
 	preparation, margin, travel := Minutes(30), Minutes(15), Minutes(45)
 	input.Override = &OverrideValues{TravelRequired: &noTravel}
@@ -115,8 +109,96 @@ func TestCalculateSeparatesUnknownTravelFromNoTravel(t *testing.T) {
 	withoutTrip := Calculate(input)
 	if withoutTrip.Status != CalculationReady || withoutTrip.TravelRequired || withoutTrip.TravelRequiredSource != ValueSourceOverride ||
 		withoutTrip.TravelMinutes != nil || withoutTrip.Departure != nil || withoutTrip.PreparationStart == nil ||
-		!withoutTrip.PreparationStart.Equal(start.Add(-45*time.Minute)) {
-		t.Fatalf("explicit no-travel did not calculate preparation without departure: %+v", withoutTrip)
+		withoutTrip.Origin.Value != nil || !withoutTrip.PreparationStart.Equal(start.Add(-45*time.Minute)) {
+		t.Fatalf("explicit no-travel did not calculate preparation without departure or an origin: %+v", withoutTrip)
+	}
+}
+
+// Why: The departure place is a stated assumption with a fixed priority, and "unknown" is a choice the person can make for one event.
+// Risk: Falling back to the usual place after an explicit unknown, or emitting times without a place, gives a confident but wrong departure.
+// Contract: Stage 3 §5.1-5.2 and ADR-0097 resolve origin by event unknown, event alias, usual place, then unknown.
+func TestCalculateResolvesOriginAndRequiresItOnlyForTravel(t *testing.T) {
+	start := time.Date(2027, 1, 15, 10, 0, 0, 0, time.UTC)
+	travel, usual := Minutes(20), "Home"
+	cases := []struct {
+		name       string
+		preference *string
+		override   *OverrideValues
+		value      string
+		source     ValueSource
+		reasons    []CalculationReason
+	}{
+		{name: "usual place is an assumption", preference: &usual, value: "Home", source: ValueSourcePreference},
+		{name: "event alias wins", preference: &usual, override: &OverrideValues{OriginAlias: stringPointer("Cafe")}, value: "Cafe", source: ValueSourceOverride},
+		{name: "explicit unknown does not inherit", preference: &usual, override: &OverrideValues{OriginUnknown: true}, source: ValueSourceOverride, reasons: []CalculationReason{ReasonOriginUnknown}},
+		{name: "nothing set", source: ValueSourceUnknown, reasons: []CalculationReason{ReasonOriginUnknown}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := calculationInput(start, start.Add(time.Hour), start.Add(-time.Hour), time.UTC)
+			input.Preferences = PreferenceValues{TravelMinutes: &travel, OriginAlias: tc.preference}
+			input.Override = tc.override
+			result := Calculate(input)
+			if (result.Origin.Value == nil) != (tc.value == "") || result.Origin.Value != nil && *result.Origin.Value != tc.value || result.Origin.Source != tc.source {
+				t.Fatalf("origin = %+v, want %q from %q", result.Origin, tc.value, tc.source)
+			}
+			if len(tc.reasons) == 0 {
+				if result.Status != CalculationReady || result.Departure == nil || result.PreparationStart == nil {
+					t.Fatalf("a known origin did not produce times: %+v", result)
+				}
+				return
+			}
+			if result.Status != CalculationNeedsInput || len(result.Reasons) != 1 || result.Reasons[0] != tc.reasons[0] ||
+				result.Departure != nil || result.PreparationStart != nil || result.ArrivalTarget == nil || result.TravelMinutes == nil {
+				t.Fatalf("an unknown origin must withhold times while keeping arrival and the known travel time: %+v", result)
+			}
+		})
+	}
+
+	input := calculationInput(start, start.Add(time.Hour), start.Add(-time.Hour), time.UTC)
+	input.Preferences = PreferenceValues{}
+	both := Calculate(input)
+	if !hasReason(both.Reasons, ReasonTravelUnknown) || !hasReason(both.Reasons, ReasonOriginUnknown) {
+		t.Fatalf("both missing inputs must be reported together: %v", both.Reasons)
+	}
+}
+
+// Why: A saved override and an unread change notice are not conditions for calculating; only the current event and saved values are.
+// Risk: Holding back times until a person reviews a change leaves them without a departure time after the event moved.
+// Contract: ADR-0097 applies retained overrides to the changed event and re-selects a route only for an inherited destination.
+func TestCalculateFollowsTheCurrentEventAndKeepsTheRetainedOverride(t *testing.T) {
+	start := time.Date(2027, 1, 15, 10, 0, 0, 0, time.UTC)
+	walk := TransportWalk
+	prep, margin := Minutes(10), Minutes(5)
+	routes := []Route{
+		{ID: uuid.MustParse("33333333-3333-4333-8333-333333333333"), Values: RouteValues{OriginAlias: "Home", DestinationAlias: "Old office", Transport: TransportWalk, TravelMinutes: 10}, Revision: 1},
+		{ID: uuid.MustParse("44444444-4444-4444-8444-444444444444"), Values: RouteValues{OriginAlias: "Home", DestinationAlias: "New office", Transport: TransportWalk, TravelMinutes: 40}, Revision: 1},
+	}
+	base := func(location string, start time.Time, override *OverrideValues) CalculationResult {
+		input := calculationInput(start, start.Add(time.Hour), start.Add(-3*time.Hour), time.UTC)
+		input.Occurrence.Location = stringPointer(location)
+		input.Preferences = PreferenceValues{Transport: &walk, OriginAlias: stringPointer("Home")}
+		input.Override = override
+		input.Routes = routes
+		return Calculate(input)
+	}
+	override := &OverrideValues{PreparationMinutes: &prep, MarginMinutes: &margin}
+
+	before := base("Old office", start, override)
+	moved := base("New office", start.Add(2*time.Hour), override)
+	if before.Departure == nil || moved.Departure == nil || moved.Status != CalculationReady || len(moved.Reasons) != 0 {
+		t.Fatalf("a moved event with a retained override was not calculated: %+v", moved)
+	}
+	if !moved.Departure.Equal(start.Add(2*time.Hour-45*time.Minute)) || moved.TravelMinutes.Value != 40 || moved.Route == nil || moved.Route.ID != routes[1].ID {
+		t.Fatalf("the inherited destination did not select the route for the new location: %+v", moved)
+	}
+	if moved.PreparationMinutes != (ResolvedMinutes{Value: 10, Source: ValueSourceOverride}) || moved.MarginMinutes != (ResolvedMinutes{Value: 5, Source: ValueSourceOverride}) {
+		t.Fatalf("the retained override values were dropped after the change: %+v", moved)
+	}
+
+	pinned := &OverrideValues{PreparationMinutes: &prep, MarginMinutes: &margin, DestinationAlias: stringPointer("Old office")}
+	if got := base("New office", start, pinned); got.TravelMinutes == nil || got.TravelMinutes.Value != 10 || got.Destination.Source != ValueSourceOverride {
+		t.Fatalf("the person's own destination must not follow the event location: %+v", got)
 	}
 }
 
@@ -161,7 +243,7 @@ func TestCalculateSeparatesCandidateStateFromEligibility(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			input := calculationInput(start, start.Add(time.Hour), now, time.UTC)
 			travel, preparation, margin := Minutes(20), Minutes(30), Minutes(15)
-			input.Preferences = PreferenceValues{TravelMinutes: &travel, PreparationMinutes: &preparation, MarginMinutes: &margin}
+			input.Preferences = PreferenceValues{TravelMinutes: &travel, PreparationMinutes: &preparation, MarginMinutes: &margin, OriginAlias: stringPointer("Home")}
 			tc.change(&input)
 			result := Calculate(input)
 			if result.Candidate != tc.candidate || result.Status != tc.status {
@@ -213,7 +295,7 @@ func TestCalculateUsesInstantArithmeticAndPreservesTimezoneEvidence(t *testing.T
 			input := calculationInput(start, start.Add(time.Hour), start.Add(-2*time.Hour), tc.zone)
 			input.Occurrence.TimeZone = stringPointer("source-zone")
 			travel, preparation, margin := Minutes(20), Minutes(30), Minutes(15)
-			input.Preferences = PreferenceValues{TravelMinutes: &travel, PreparationMinutes: &preparation, MarginMinutes: &margin}
+			input.Preferences = PreferenceValues{TravelMinutes: &travel, PreparationMinutes: &preparation, MarginMinutes: &margin, OriginAlias: stringPointer("Home")}
 			if tc.advance != 0 {
 				input.Override = &OverrideValues{ArrivalAdvanceMinutes: &tc.advance}
 			}
@@ -244,8 +326,7 @@ func calculationInput(start, end, now time.Time, displayLocation *time.Location)
 		Expanded:        true,
 		Now:             now,
 		DisplayLocation: displayLocation,
-		OriginAlias:     stringPointer("Home"),
-		OriginSource:    ValueSourceOverride,
+		Preferences:     PreferenceValues{OriginAlias: stringPointer("Home")},
 	}
 }
 

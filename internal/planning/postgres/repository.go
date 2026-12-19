@@ -49,17 +49,19 @@ func (r *Repository) Close() {
 // does not run migrations.
 func (r *Repository) CheckSchema(ctx context.Context) error {
 	return schemacheck.Check(ctx, r.pool, []string{
-		`SELECT preparation_minutes, margin_minutes, travel_minutes, transport, revision, updated_at FROM public.planning_preferences LIMIT 0`,
+		`SELECT preparation_minutes, margin_minutes, travel_minutes, transport, origin_alias, revision, updated_at FROM public.planning_preferences LIMIT 0`,
 		`SELECT route_id, origin_alias, destination_alias, transport, travel_minutes, revision, created_at, updated_at FROM public.planning_routes LIMIT 0`,
 		`SELECT ` + overrideColumns + ` FROM public.planning_overrides LIMIT 0`,
 		`SELECT history_id, target_kind, preferences_singleton, route_id, source_id, calendar_id, occurrence_id, revision, settings FROM public.planning_settings_history LIMIT 0`,
+		`SELECT source_id, calendar_id, occurrence_id, before_snapshot, after_snapshot, notice_revision, acknowledged_revision, changed_at FROM public.planning_occurrence_changes LIMIT 0`,
 		`SELECT start_at, end_at, start_date, end_date, location, provider_status, self_response, end_time_unspecified FROM public.calendar_occurrences LIMIT 0`,
+		`SELECT display_timezone, revision, scheduler_source_cursor, updated_at FROM public.calendar_preferences LIMIT 0`,
 	}, []string{`SELECT 1 FROM public.planning_preferences WHERE singleton`})
 }
 
 func (r *Repository) GetPreferences(ctx context.Context) (domain.Preferences, error) {
 	preferences, err := scanPreferences(r.pool.QueryRow(ctx, `
-SELECT preparation_minutes, margin_minutes, travel_minutes, transport, revision, updated_at
+SELECT `+preferenceColumns+`
 FROM public.planning_preferences WHERE singleton`))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Preferences{}, domain.ErrCorrupt
@@ -81,12 +83,12 @@ func (r *Repository) SavePreferences(ctx context.Context, expectedRevision int64
 	defer func() { _ = tx.Rollback(ctx) }()
 	preferences, err := scanPreferences(tx.QueryRow(ctx, `
 UPDATE public.planning_preferences
-SET preparation_minutes = $1, margin_minutes = $2, travel_minutes = $3, transport = $4,
+SET preparation_minutes = $1, margin_minutes = $2, travel_minutes = $3, transport = $4, origin_alias = $5,
     revision = revision + 1, updated_at = now()
-WHERE singleton AND revision = $5
-RETURNING preparation_minutes, margin_minutes, travel_minutes, transport, revision, updated_at`,
+WHERE singleton AND revision = $6
+RETURNING `+preferenceColumns,
 		minutesArg(values.PreparationMinutes), minutesArg(values.MarginMinutes), minutesArg(values.TravelMinutes),
-		transportArg(values.Transport), expectedRevision))
+		transportArg(values.Transport), locationArg(values.OriginAlias), expectedRevision))
 	if errors.Is(err, pgx.ErrNoRows) {
 		var exists bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.planning_preferences WHERE singleton)`).Scan(&exists); err != nil {
@@ -325,14 +327,15 @@ FOR UPDATE`, key.SourceID, key.CalendarID, key.OccurrenceID).Scan(
 INSERT INTO public.planning_overrides
     (source_id, calendar_id, occurrence_id, preparation_minutes, margin_minutes, travel_minutes,
      transport, origin_alias, destination_alias, travel_required, arrival_advance_minutes,
-     confirmed_kind, confirmed_start_at, confirmed_end_at, confirmed_location)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+     confirmed_kind, confirmed_start_at, confirmed_end_at, confirmed_location, origin_unknown)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 ON CONFLICT (source_id, calendar_id, occurrence_id) DO NOTHING
 RETURNING `+overrideColumns,
 			key.SourceID, key.CalendarID, key.OccurrenceID,
 			minutesArg(values.PreparationMinutes), minutesArg(values.MarginMinutes), minutesArg(values.TravelMinutes),
 			transportArg(values.Transport), values.OriginAlias, values.DestinationAlias, values.TravelRequired,
-			minutesArg(values.ArrivalAdvanceMinutes), snapshot.Kind, snapshot.StartAt, snapshot.EndAt, locationArg(snapshot.Location)))
+			minutesArg(values.ArrivalAdvanceMinutes), snapshot.Kind, snapshot.StartAt, snapshot.EndAt, locationArg(snapshot.Location),
+			values.OriginUnknown))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.Override{}, domain.ErrConflict
 		}
@@ -342,13 +345,14 @@ UPDATE public.planning_overrides
 SET preparation_minutes = $4, margin_minutes = $5, travel_minutes = $6, transport = $7,
     origin_alias = $8, destination_alias = $9, travel_required = $10, arrival_advance_minutes = $11,
     confirmed_kind = $12, confirmed_start_at = $13, confirmed_end_at = $14, confirmed_location = $15,
-    revision = revision + 1, updated_at = now()
-WHERE source_id = $1 AND calendar_id = $2 AND occurrence_id = $3 AND revision = $16
+    origin_unknown = $16, revision = revision + 1, updated_at = now()
+WHERE source_id = $1 AND calendar_id = $2 AND occurrence_id = $3 AND revision = $17
 RETURNING `+overrideColumns,
 			key.SourceID, key.CalendarID, key.OccurrenceID,
 			minutesArg(values.PreparationMinutes), minutesArg(values.MarginMinutes), minutesArg(values.TravelMinutes),
 			transportArg(values.Transport), values.OriginAlias, values.DestinationAlias, values.TravelRequired,
-			minutesArg(values.ArrivalAdvanceMinutes), snapshot.Kind, snapshot.StartAt, snapshot.EndAt, locationArg(snapshot.Location), expectedRevision))
+			minutesArg(values.ArrivalAdvanceMinutes), snapshot.Kind, snapshot.StartAt, snapshot.EndAt, locationArg(snapshot.Location),
+			values.OriginUnknown, expectedRevision))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.Override{}, domain.ErrConflict
 		}
@@ -378,7 +382,7 @@ func (r *Repository) DeleteOverride(ctx context.Context, key domain.OccurrenceKe
 UPDATE public.planning_overrides
 SET preparation_minutes = NULL, margin_minutes = NULL, travel_minutes = NULL, transport = NULL,
     origin_alias = NULL, destination_alias = NULL, travel_required = NULL, arrival_advance_minutes = NULL,
-    revision = revision + 1, updated_at = now()
+    origin_unknown = false, revision = revision + 1, updated_at = now()
 WHERE source_id = $1 AND calendar_id = $2 AND occurrence_id = $3 AND revision = $4
 RETURNING `+overrideColumns, key.SourceID, key.CalendarID, key.OccurrenceID, expectedRevision))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -408,20 +412,23 @@ SELECT 1 FROM public.planning_overrides WHERE source_id = $1 AND calendar_id = $
 const overrideColumns = `source_id::text, calendar_id, occurrence_id,
 preparation_minutes, margin_minutes, travel_minutes, transport, origin_alias, destination_alias,
 travel_required, arrival_advance_minutes, confirmed_kind, confirmed_start_at, confirmed_end_at,
-confirmed_location, revision, created_at, updated_at`
+confirmed_location, origin_unknown, revision, created_at, updated_at`
+
+const preferenceColumns = `preparation_minutes, margin_minutes, travel_minutes, transport, origin_alias, revision, updated_at`
 
 func scanPreferences(row pgx.Row) (domain.Preferences, error) {
 	var preparation, margin, travel sql.NullInt32
-	var transport sql.NullString
+	var transport, origin sql.NullString
 	var revision int64
 	var updatedAt time.Time
-	if err := row.Scan(&preparation, &margin, &travel, &transport, &revision, &updatedAt); err != nil {
+	if err := row.Scan(&preparation, &margin, &travel, &transport, &origin, &revision, &updatedAt); err != nil {
 		return domain.Preferences{}, err
 	}
 	preferences, err := domain.RestorePreferences(domain.Preferences{
 		PreferenceValues: domain.PreferenceValues{
 			PreparationMinutes: minutesPointer(preparation), MarginMinutes: minutesPointer(margin),
 			TravelMinutes: minutesPointer(travel), Transport: transportPointer(transport),
+			OriginAlias: stringPointer(origin),
 		},
 		Revision: revision, UpdatedAt: updatedAt,
 	})
@@ -459,12 +466,13 @@ func scanOverride(row pgx.Row) (domain.Override, error) {
 	var preparation, margin, travel, arrivalAdvance sql.NullInt32
 	var transport, origin, destination, confirmedLocation sql.NullString
 	var travelRequired sql.NullBool
+	var originUnknown bool
 	var startAt, endAt time.Time
 	var revision int64
 	var createdAt, updatedAt time.Time
 	if err := row.Scan(&sourceText, &calendarID, &occurrenceID,
 		&preparation, &margin, &travel, &transport, &origin, &destination, &travelRequired,
-		&arrivalAdvance, &confirmedKind, &startAt, &endAt, &confirmedLocation, &revision, &createdAt, &updatedAt); err != nil {
+		&arrivalAdvance, &confirmedKind, &startAt, &endAt, &confirmedLocation, &originUnknown, &revision, &createdAt, &updatedAt); err != nil {
 		return domain.Override{}, err
 	}
 	sourceID, err := uuid.Parse(sourceText)
@@ -478,7 +486,7 @@ func scanOverride(row pgx.Row) (domain.Override, error) {
 		Values: domain.OverrideValues{
 			PreparationMinutes: minutesPointer(preparation), MarginMinutes: minutesPointer(margin),
 			TravelMinutes: minutesPointer(travel), Transport: transportPointer(transport),
-			OriginAlias: stringPointer(origin), DestinationAlias: stringPointer(destination),
+			OriginAlias: stringPointer(origin), OriginUnknown: originUnknown, DestinationAlias: stringPointer(destination),
 			TravelRequired: boolPointer(travelRequired), ArrivalAdvanceMinutes: minutesPointer(arrivalAdvance),
 		},
 		ConfirmedSnapshot: domain.OccurrenceSnapshot{Kind: domain.EventKind(confirmedKind), StartAt: start, EndAt: end, Location: stringPointer(confirmedLocation)},
