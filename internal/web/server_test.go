@@ -23,6 +23,7 @@ import (
 
 	"github.com/AkatukiSora/personal-os/internal/capture/domain"
 	"github.com/AkatukiSora/personal-os/internal/config"
+	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	"github.com/alexedwards/scs/v2"
 	"github.com/alexedwards/scs/v2/memstore"
 )
@@ -258,6 +259,7 @@ type webHarness struct {
 	client *http.Client
 	clock  *testClock
 	repo   *memoryRepository
+	logs   *logBuffer
 }
 
 func newWebHarness(t *testing.T, alter func(map[string]any), store scs.Store) *webHarness {
@@ -279,7 +281,8 @@ func newWebHarness(t *testing.T, alter func(map[string]any), store scs.Store) *w
 		store = memstore.New()
 	}
 	repo := newMemoryRepository()
-	handler := newHandler(cfg, repo, provider, newSessionManager(store), clock)
+	logs := &logBuffer{}
+	handler := newHandler(diagnostics.New(logs, diagnostics.LevelDebug), cfg, repo, provider, newSessionManager(store), clock)
 	app := httptest.NewTLSServer(handler)
 	t.Cleanup(app.Close)
 	jar, err := cookiejar.New(nil)
@@ -289,7 +292,7 @@ func newWebHarness(t *testing.T, alter func(map[string]any), store scs.Store) *w
 	client := app.Client()
 	client.Jar = jar
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &webHarness{app: app, idp: idp, client: client, clock: clock, repo: repo}
+	return &webHarness{app: app, idp: idp, client: client, clock: clock, repo: repo, logs: logs}
 }
 
 func (h *webHarness) beginLogin(t *testing.T) (url.Values, *http.Response) {

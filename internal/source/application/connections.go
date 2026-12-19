@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	"github.com/AkatukiSora/personal-os/internal/source/domain"
 	"github.com/google/uuid"
 )
@@ -161,8 +162,17 @@ func (c *Connections) Complete(ctx context.Context, id domain.ID, expectedRevisi
 	exchangeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	tokens, err := c.oauth.Exchange(exchangeCtx, code, verifier)
-	if err != nil || tokens.AccessToken == "" || tokens.RefreshToken == "" || !hasOnlyCalendarReadScope(tokens.Scopes) {
-		return domain.Source{}, ErrAuthorizationRejected
+	switch {
+	case err != nil:
+		return domain.Source{}, connectionFailure(diagnostics.PhaseExchange, ErrAuthorizationRejected, diagnostics.ReasonExchangeFailed, err)
+	case tokens.AccessToken == "":
+		return domain.Source{}, connectionFailure(diagnostics.PhaseExchange, ErrAuthorizationRejected, diagnostics.ReasonAccessTokenMissing, nil)
+	case len(tokens.Scopes) == 0:
+		return domain.Source{}, connectionFailure(diagnostics.PhaseExchange, ErrAuthorizationRejected, diagnostics.ReasonScopeMissing, nil)
+	case !hasOnlyCalendarReadScope(tokens.Scopes):
+		return domain.Source{}, connectionFailure(diagnostics.PhaseExchange, ErrAuthorizationRejected, diagnostics.ReasonScopeMismatch, nil)
+	case tokens.RefreshToken == "":
+		return domain.Source{}, connectionFailure(diagnostics.PhaseExchange, ErrAuthorizationRejected, diagnostics.ReasonRefreshTokenMissing, nil)
 	}
 	current, err := c.Current(ctx, id, expectedRevision, expectedAuthEpoch)
 	if err != nil {
@@ -175,22 +185,30 @@ func (c *Connections) Complete(ctx context.Context, id domain.ID, expectedRevisi
 	calendarCtx, calendarCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer calendarCancel()
 	accountKey, err := c.oauth.PrimaryCalendar(calendarCtx, tokens.AccessToken)
-	if err != nil || !validAccountKey(accountKey) {
-		return domain.Source{}, ErrCalendarVerification
+	if err != nil {
+		return domain.Source{}, connectionFailure(diagnostics.PhaseCalendarVerification, ErrCalendarVerification, diagnostics.ReasonCalendarVerificationFailed, err)
+	}
+	if !validAccountKey(accountKey) {
+		return domain.Source{}, connectionFailure(diagnostics.PhaseCalendarVerification, ErrCalendarVerification, diagnostics.ReasonInvalidResponse, nil)
 	}
 	if source.AccountKey != nil && *source.AccountKey != accountKey {
-		return domain.Source{}, domain.ErrConflict
+		// Still a conflict for the caller; the reason says it was the account.
+		return domain.Source{}, connectionFailure(diagnostics.PhaseCalendarVerification, domain.ErrConflict, diagnostics.ReasonAccountMismatch, nil)
 	}
 
 	credential, err := c.keyring.EncryptRefreshToken(id, tokens.RefreshToken)
 	if err != nil {
-		return domain.Source{}, ErrCredentialStorage
+		return domain.Source{}, connectionFailure(diagnostics.PhaseCredentialStorage, ErrCredentialStorage, diagnostics.ReasonCredentialEncryptFailed, nil)
 	}
 	saved, err := c.repository.CompleteConnection(ctx, id, expectedRevision, expectedAuthEpoch, accountKey, credential)
-	if err == nil {
-		c.clearAccessToken(id)
+	if errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrNotFound) {
+		return domain.Source{}, err
 	}
-	return saved, err
+	if err != nil {
+		return domain.Source{}, connectionFailure(diagnostics.PhaseCredentialStorage, ErrCredentialStorage, diagnostics.ReasonCredentialSaveFailed, nil)
+	}
+	c.clearAccessToken(id)
+	return saved, nil
 }
 
 func (c *Connections) Pause(ctx context.Context, id domain.ID, expectedRevision int64) (domain.Source, error) {

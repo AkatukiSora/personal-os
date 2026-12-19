@@ -38,8 +38,10 @@ type outputException struct {
 // The count must match exactly: a new write inside an excepted scope fails, and
 // so does a removed write that leaves a stale permission behind.
 var outputExceptions = map[outputScope]outputException{
-	{"internal/diagnostics/logger.go", ""}:          {1, "imports log/slog, the sink that every other package must use"},
-	{"internal/diagnostics/logger.go", "NewStdout"}: {1, "opens the sink's only process stream"},
+	{"internal/diagnostics/logger.go", ""}:               {1, "imports log/slog, the sink that every other package must use"},
+	{"internal/diagnostics/logger.go", "NewStdout"}:      {1, "opens the sink's only process stream"},
+	{"internal/diagnostics/stdlog.go", ""}:               {1, "imports log to give net/http a logger whose bytes are discarded"},
+	{"internal/diagnostics/stdlog.go", "ServerErrorLog"}: {1, "creates that logger; its sink never reads what it is given"},
 	// serve and everything it calls are deliberately not covered here.
 	{"cmd/personal-os/main.go", "main"}: {2, "the -version output and the migrations export usage and error text"},
 	// The two entries below go away with the fetcher diagnostics change.

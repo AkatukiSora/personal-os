@@ -11,9 +11,16 @@ import (
 	"time"
 
 	"github.com/AkatukiSora/personal-os/internal/config"
+	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 )
+
+// oidcFailure is why a login was rejected. Its text is fixed: nothing from the
+// provider or the token is kept, so it is safe to pass up and to log by reason.
+type oidcFailure struct{ reason diagnostics.Reason }
+
+func (oidcFailure) Error() string { return "OIDC authentication failed" }
 
 type oidcRP struct {
 	issuer   string
@@ -66,16 +73,27 @@ func (o *oidcRP) authenticate(ctx context.Context, code, verifier, nonce string)
 		oauth2.SetAuthURLParam("redirect_uri", o.oauth.RedirectURL),
 	)
 	if err != nil {
-		return errors.New("OIDC token exchange failed")
+		return oidcFailure{diagnostics.ReasonExchangeFailed}
 	}
 	rawIDToken, ok := token.Extra("id_token").(string)
 	if !ok || rawIDToken == "" {
-		return errors.New("OIDC ID token missing")
+		return oidcFailure{diagnostics.ReasonIDTokenMissing}
 	}
+	// A Verify error is reported as one reason: its text is not parsed to guess
+	// whether the signature, expiry, issuer, or audience failed.
 	idToken, err := o.verifier.Verify(ctx, rawIDToken)
-	if err != nil || idToken.Issuer != o.issuer || idToken.Subject != o.ownerSub ||
-		!constantEqual(idToken.Nonce, nonce) || len(idToken.Audience) != 1 || idToken.Audience[0] != o.oauth.ClientID {
-		return errors.New("OIDC identity rejected")
+	if err != nil {
+		return oidcFailure{diagnostics.ReasonTokenVerificationFailed}
+	}
+	switch {
+	case idToken.Issuer != o.issuer:
+		return oidcFailure{diagnostics.ReasonIssuerMismatch}
+	case idToken.Subject != o.ownerSub:
+		return oidcFailure{diagnostics.ReasonOwnerMismatch}
+	case !constantEqual(idToken.Nonce, nonce):
+		return oidcFailure{diagnostics.ReasonNonceMismatch}
+	case len(idToken.Audience) != 1 || idToken.Audience[0] != o.oauth.ClientID:
+		return oidcFailure{diagnostics.ReasonAudienceMismatch}
 	}
 	return nil
 }

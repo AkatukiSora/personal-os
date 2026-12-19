@@ -168,13 +168,14 @@ func serve() (ok bool) {
 			return false
 		}
 	}
-	handler, err := web.NewHandlerWithSettings(ctx, cfg, repository, planning, sourceConnections, calendarScreens, nil)
+	handler, err := web.NewHandlerWithSettings(ctx, logger, cfg, repository, planning, sourceConnections, calendarScreens, nil)
 	if err != nil {
 		logger.StartupFailed(diagnostics.OperationOIDCProvider, diagnostics.ReasonInitializationFailed)
 		return false
 	}
 	server := &http.Server{
 		Handler:           handler,
+		ErrorLog:          logger.ServerErrorLog(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

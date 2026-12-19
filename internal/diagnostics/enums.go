@@ -95,6 +95,8 @@ const (
 	OperationHTTPListen
 	OperationHTTPServe
 	OperationHTTPShutdown
+	OperationConnect
+	OperationReauthorize
 )
 
 var operationNames = [...]string{
@@ -110,6 +112,8 @@ var operationNames = [...]string{
 	OperationHTTPListen:        "http_listen",
 	OperationHTTPServe:         "http_serve",
 	OperationHTTPShutdown:      "http_shutdown",
+	OperationConnect:           "connect",
+	OperationReauthorize:       "reauthorize",
 }
 
 // Reason is the classified cause of a failure. Callers choose a value at the
@@ -156,6 +160,51 @@ const (
 	ReasonServeFailed
 	ReasonInternalError
 	reasonSignalReceived
+
+	// HTTP, session, and CSRF.
+	ReasonSuccess
+	ReasonSessionMissing
+	ReasonSessionInvalid
+	ReasonOwnerMismatch
+	ReasonHandlerPanic
+	ReasonCSRFRejected
+	ReasonCSRFRefererMissing
+	ReasonCSRFRefererInvalid
+	ReasonCSRFOriginInvalid
+	ReasonCSRFTokenMissing
+	ReasonCSRFTokenInvalid
+
+	// OIDC login and Google callback pending state.
+	ReasonPendingMissing
+	ReasonInvalidParameters
+	ReasonStateMismatch
+	ReasonExpired
+	ReasonProviderRejected
+	ReasonExchangeFailed
+	ReasonIDTokenMissing
+	ReasonTokenVerificationFailed
+	ReasonIssuerMismatch
+	ReasonAudienceMismatch
+	ReasonNonceMismatch
+	ReasonSessionRenewFailed
+	ReasonSessionDestroyFailed
+	ReasonRandomFailed
+
+	// Google connection.
+	ReasonCodeMissing
+	ReasonScopeMissing
+	ReasonScopeMismatch
+	ReasonAccessTokenMissing
+	ReasonRefreshTokenMissing
+	ReasonCalendarVerificationFailed
+	ReasonInvalidResponse
+	ReasonAccountMismatch
+	ReasonCredentialEncryptFailed
+	ReasonCredentialSaveFailed
+	ReasonRevisionConflict
+	ReasonSourceNotFound
+	ReasonSourceUnavailable
+	ReasonUpstreamUnavailable
 )
 
 var reasonNames = [...]string{
@@ -195,6 +244,46 @@ var reasonNames = [...]string{
 	ReasonServeFailed:          "serve_failed",
 	ReasonInternalError:        "internal_error",
 	reasonSignalReceived:       "signal_received",
+
+	ReasonSuccess:                    "success",
+	ReasonSessionMissing:             "session_missing",
+	ReasonSessionInvalid:             "session_invalid",
+	ReasonOwnerMismatch:              "owner_mismatch",
+	ReasonHandlerPanic:               "handler_panic",
+	ReasonCSRFRejected:               "csrf_rejected",
+	ReasonCSRFRefererMissing:         "referer_missing",
+	ReasonCSRFRefererInvalid:         "referer_invalid",
+	ReasonCSRFOriginInvalid:          "origin_invalid",
+	ReasonCSRFTokenMissing:           "token_missing",
+	ReasonCSRFTokenInvalid:           "token_invalid",
+	ReasonPendingMissing:             "pending_missing",
+	ReasonInvalidParameters:          "invalid_parameters",
+	ReasonStateMismatch:              "state_mismatch",
+	ReasonExpired:                    "expired",
+	ReasonProviderRejected:           "provider_rejected",
+	ReasonExchangeFailed:             "exchange_failed",
+	ReasonIDTokenMissing:             "id_token_missing",
+	ReasonTokenVerificationFailed:    "token_verification_failed",
+	ReasonIssuerMismatch:             "issuer_mismatch",
+	ReasonAudienceMismatch:           "audience_mismatch",
+	ReasonNonceMismatch:              "nonce_mismatch",
+	ReasonSessionRenewFailed:         "session_renew_failed",
+	ReasonSessionDestroyFailed:       "session_destroy_failed",
+	ReasonRandomFailed:               "random_failed",
+	ReasonCodeMissing:                "code_missing",
+	ReasonScopeMissing:               "scope_missing",
+	ReasonScopeMismatch:              "scope_mismatch",
+	ReasonAccessTokenMissing:         "access_token_missing",
+	ReasonRefreshTokenMissing:        "refresh_token_missing",
+	ReasonCalendarVerificationFailed: "calendar_verification_failed",
+	ReasonInvalidResponse:            "invalid_response",
+	ReasonAccountMismatch:            "account_mismatch",
+	ReasonCredentialEncryptFailed:    "credential_encrypt_failed",
+	ReasonCredentialSaveFailed:       "credential_save_failed",
+	ReasonRevisionConflict:           "revision_conflict",
+	ReasonSourceNotFound:             "source_not_found",
+	ReasonSourceUnavailable:          "source_unavailable",
+	ReasonUpstreamUnavailable:        "upstream_unavailable",
 }
 
 // name returns the fixed string for an enum value; an unset or out-of-range

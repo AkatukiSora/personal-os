@@ -12,6 +12,7 @@ import (
 	captureapplication "github.com/AkatukiSora/personal-os/internal/capture/application"
 	"github.com/AkatukiSora/personal-os/internal/capture/domain"
 	"github.com/AkatukiSora/personal-os/internal/config"
+	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	planningapplication "github.com/AkatukiSora/personal-os/internal/planning/application"
 	sourceapplication "github.com/AkatukiSora/personal-os/internal/source/application"
 	"github.com/AkatukiSora/personal-os/internal/source/googlecalendar"
@@ -53,6 +54,7 @@ type pageData struct {
 }
 
 type server struct {
+	logger          *diagnostics.Logger
 	captures        *captureapplication.Captures
 	planning        *planningapplication.Planning
 	sources         *sourceapplication.Connections
@@ -107,7 +109,7 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 </body>
 </html>`))
 
-func NewHandler(ctx context.Context, cfg config.Runtime, repo captureapplication.Repository, connectionRepo sourceapplication.ConnectionRepository, calendarRepository sourceapplication.CalendarScreensRepository, oidcClient *http.Client) (http.Handler, error) {
+func NewHandler(ctx context.Context, logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, connectionRepo sourceapplication.ConnectionRepository, calendarRepository sourceapplication.CalendarScreensRepository, oidcClient *http.Client) (http.Handler, error) {
 	provider, err := newOIDCRP(ctx, cfg, oidcClient)
 	if err != nil {
 		return nil, err
@@ -129,10 +131,10 @@ func NewHandler(ctx context.Context, cfg config.Runtime, repo captureapplication
 			return nil, err
 		}
 	}
-	return newHandlerWithConnections(cfg, repo, provider, sessions, systemClock{}, sources, calendarScreens), nil
+	return newHandlerWithConnections(logger, cfg, repo, provider, sessions, systemClock{}, sources, calendarScreens), nil
 }
 
-func NewHandlerWithConnections(ctx context.Context, cfg config.Runtime, repo captureapplication.Repository, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens, oidcClient *http.Client) (http.Handler, error) {
+func NewHandlerWithConnections(ctx context.Context, logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens, oidcClient *http.Client) (http.Handler, error) {
 	provider, err := newOIDCRP(ctx, cfg, oidcClient)
 	if err != nil {
 		return nil, err
@@ -145,10 +147,10 @@ func NewHandlerWithConnections(ctx context.Context, cfg config.Runtime, repo cap
 		sources = nil
 		calendarScreens = nil
 	}
-	return newHandlerWithConnections(cfg, repo, provider, sessions, systemClock{}, sources, calendarScreens), nil
+	return newHandlerWithConnections(logger, cfg, repo, provider, sessions, systemClock{}, sources, calendarScreens), nil
 }
 
-func NewHandlerWithSettings(ctx context.Context, cfg config.Runtime, repo captureapplication.Repository, planning *planningapplication.Planning, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens, oidcClient *http.Client) (http.Handler, error) {
+func NewHandlerWithSettings(ctx context.Context, logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, planning *planningapplication.Planning, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens, oidcClient *http.Client) (http.Handler, error) {
 	provider, err := newOIDCRP(ctx, cfg, oidcClient)
 	if err != nil {
 		return nil, err
@@ -162,7 +164,7 @@ func NewHandlerWithSettings(ctx context.Context, cfg config.Runtime, repo captur
 	if !cfg.GoogleCalendarEnabled {
 		sources = nil
 	}
-	return newHandlerWithSettings(cfg, repo, provider, newSessionManager(memstore.New()), systemClock{}, planning, sources, calendarScreens), nil
+	return newHandlerWithSettings(logger, cfg, repo, provider, newSessionManager(memstore.New()), systemClock{}, planning, sources, calendarScreens), nil
 }
 
 func newSessionManager(store scs.Store) *scs.SessionManager {
@@ -180,42 +182,51 @@ func newSessionManager(store scs.Store) *scs.SessionManager {
 	return sessions
 }
 
-func newHandler(cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock) http.Handler {
-	return newHandlerWithConnections(cfg, repo, provider, sessions, clock, nil, nil)
+func newHandler(logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock) http.Handler {
+	return newHandlerWithConnections(logger, cfg, repo, provider, sessions, clock, nil, nil)
 }
 
-func newHandlerWithConnections(cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens) http.Handler {
-	return newHandlerWithSettings(cfg, repo, provider, sessions, clock, nil, sources, calendarScreens)
+func newHandlerWithConnections(logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens) http.Handler {
+	return newHandlerWithSettings(logger, cfg, repo, provider, sessions, clock, nil, sources, calendarScreens)
 }
 
-func newHandlerWithSettings(cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, planning *planningapplication.Planning, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens) http.Handler {
-	s := &server{captures: captureapplication.NewCaptures(repo), planning: planning, sources: sources, calendarScreens: calendarScreens, oidc: provider, sessions: sessions, clock: clock, issuer: cfg.Issuer, ownerSubject: cfg.OwnerSubject}
+func newHandlerWithSettings(logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, planning *planningapplication.Planning, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens) http.Handler {
+	s := &server{logger: logger, captures: captureapplication.NewCaptures(repo), planning: planning, sources: sources, calendarScreens: calendarScreens, oidc: provider, sessions: sessions, clock: clock, issuer: cfg.Issuer, ownerSubject: cfg.OwnerSubject}
+	// SCS logs its store errors through the standard logger by default; send
+	// them to a fixed event and keep its 500 response.
+	sessions.ErrorFunc = s.sessionError
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", s.index)
-	mux.HandleFunc("GET /login", s.login)
-	mux.HandleFunc("GET /auth/callback", s.callback)
-	mux.HandleFunc("GET /captures", s.capturesPage)
-	mux.HandleFunc("POST /captures", s.saveCapture)
-	mux.HandleFunc("POST /logout", s.logout)
-	mux.HandleFunc("GET /settings/sources", s.sourceList)
-	mux.HandleFunc("POST /settings/sources/google", s.createGoogleSource)
-	mux.HandleFunc("POST /settings/sources/{id}/connect", s.connectGoogleSource)
-	mux.HandleFunc("GET /settings/sources/google/callback", s.googleCallback)
-	mux.HandleFunc("POST /settings/sources/{id}/pause", s.pauseSource)
-	mux.HandleFunc("POST /settings/sources/{id}/resume", s.resumeSource)
-	mux.HandleFunc("POST /settings/sources/{id}/disconnect", s.disconnectSource)
-	mux.HandleFunc("GET /settings/sources/{id}/delete", s.confirmSourceDelete)
-	mux.HandleFunc("POST /settings/sources/{id}/delete", s.deleteSource)
-	mux.HandleFunc("GET /settings/sources/{id}/calendars", s.calendarSelection)
-	mux.HandleFunc("POST /settings/sources/{id}/calendars", s.saveCalendarSelection)
-	mux.HandleFunc("GET /calendar", s.calendar)
-	mux.HandleFunc("POST /calendar/preferences", s.saveCalendarPreferences)
-	mux.HandleFunc("GET /settings/planning", s.planningSettings)
-	mux.HandleFunc("POST /settings/planning/preferences", s.savePlanningPreferences)
-	mux.HandleFunc("POST /settings/planning/timezone", s.savePlanningTimezone)
-	mux.HandleFunc("POST /settings/planning/routes", s.createPlanningRoute)
-	mux.HandleFunc("POST /settings/planning/routes/{id}", s.updatePlanningRoute)
-	mux.HandleFunc("POST /settings/planning/routes/{id}/delete", s.deletePlanningRoute)
+	handle := func(pattern string, handler http.HandlerFunc) {
+		if diagnostics.RouteForPattern(pattern) == diagnostics.RouteUnmatched {
+			panic("route is missing from the diagnostics route table: " + pattern)
+		}
+		mux.HandleFunc(pattern, handler)
+	}
+	handle("GET /", s.index)
+	handle("GET /login", s.login)
+	handle("GET /auth/callback", s.callback)
+	handle("GET /captures", s.capturesPage)
+	handle("POST /captures", s.saveCapture)
+	handle("POST /logout", s.logout)
+	handle("GET /settings/sources", s.sourceList)
+	handle("POST /settings/sources/google", s.createGoogleSource)
+	handle("POST /settings/sources/{id}/connect", s.connectGoogleSource)
+	handle("GET /settings/sources/google/callback", s.googleCallback)
+	handle("POST /settings/sources/{id}/pause", s.pauseSource)
+	handle("POST /settings/sources/{id}/resume", s.resumeSource)
+	handle("POST /settings/sources/{id}/disconnect", s.disconnectSource)
+	handle("GET /settings/sources/{id}/delete", s.confirmSourceDelete)
+	handle("POST /settings/sources/{id}/delete", s.deleteSource)
+	handle("GET /settings/sources/{id}/calendars", s.calendarSelection)
+	handle("POST /settings/sources/{id}/calendars", s.saveCalendarSelection)
+	handle("GET /calendar", s.calendar)
+	handle("POST /calendar/preferences", s.saveCalendarPreferences)
+	handle("GET /settings/planning", s.planningSettings)
+	handle("POST /settings/planning/preferences", s.savePlanningPreferences)
+	handle("POST /settings/planning/timezone", s.savePlanningTimezone)
+	handle("POST /settings/planning/routes", s.createPlanningRoute)
+	handle("POST /settings/planning/routes/{id}", s.updatePlanningRoute)
+	handle("POST /settings/planning/routes/{id}/delete", s.deletePlanningRoute)
 
 	csrfHandler := csrf.Protect(cfg.CSRFKey[:],
 		csrf.Secure(true),
@@ -223,11 +234,18 @@ func newHandlerWithSettings(cfg config.Runtime, repo captureapplication.Reposito
 		csrf.CookieName("__Host-personal_os_csrf"),
 		csrf.Path("/"),
 		csrf.SameSite(csrf.SameSiteLaxMode),
-		csrf.ErrorHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		csrf.ErrorHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			logger.HTTPCSRFRejected(observationFrom(r.Context()).request, csrfRejection(csrf.FailureReason(r)))
 			http.Error(w, "invalid request", http.StatusForbidden)
 		})),
 	)(mux)
-	sessionHandler := sessions.LoadAndSave(csrfHandler)
+	// Record whether the session is the owner's once SCS has loaded it, so a
+	// request rejected by CSRF is still reported with the right state.
+	observedSession := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		observationFrom(r.Context()).authenticated = s.authenticated(r)
+		csrfHandler.ServeHTTP(w, r)
+	})
+	sessionHandler := sessions.LoadAndSave(observedSession)
 	serializedOAuthTransitions := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		authFlow := r.Method == http.MethodGet && (path == "/login" || path == "/auth/callback" || path == "/settings/sources/google/callback")
@@ -242,7 +260,32 @@ func newHandlerWithSettings(cfg config.Runtime, repo captureapplication.Reposito
 		}
 		sessionHandler.ServeHTTP(w, r)
 	})
-	return http.MaxBytesHandler(serializedOAuthTransitions, 64*1024)
+	// The body limit stays outside CSRF and form parsing. It is outermost so
+	// it still sees the server's own ResponseWriter, which net/http needs to
+	// close the connection after an oversized body.
+	return http.MaxBytesHandler(observe(logger, mux, serializedOAuthTransitions), 64*1024)
+}
+
+// csrfRejection maps gorilla/csrf's failure to a fixed reason.
+func csrfRejection(failure error) diagnostics.Reason {
+	switch {
+	case errors.Is(failure, csrf.ErrNoReferer):
+		return diagnostics.ReasonCSRFRefererMissing
+	case errors.Is(failure, csrf.ErrBadReferer):
+		return diagnostics.ReasonCSRFRefererInvalid
+	case errors.Is(failure, csrf.ErrBadOrigin):
+		return diagnostics.ReasonCSRFOriginInvalid
+	case errors.Is(failure, csrf.ErrNoToken):
+		return diagnostics.ReasonCSRFTokenMissing
+	case errors.Is(failure, csrf.ErrBadToken):
+		return diagnostics.ReasonCSRFTokenInvalid
+	}
+	return diagnostics.ReasonCSRFRejected
+}
+
+func (s *server) sessionError(w http.ResponseWriter, r *http.Request, _ error) {
+	s.logger.HTTPSessionError(observationFrom(r.Context()).request)
+	http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 }
 
 func (s *server) index(w http.ResponseWriter, r *http.Request) {
@@ -267,17 +310,17 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	state, err := randomValue()
 	if err != nil {
-		http.Error(w, "login unavailable", http.StatusServiceUnavailable)
+		s.rejectLogin(w, r, http.StatusServiceUnavailable, "login unavailable", diagnostics.ReasonRandomFailed)
 		return
 	}
 	nonce, err := randomValue()
 	if err != nil {
-		http.Error(w, "login unavailable", http.StatusServiceUnavailable)
+		s.rejectLogin(w, r, http.StatusServiceUnavailable, "login unavailable", diagnostics.ReasonRandomFailed)
 		return
 	}
 	verifier, err := randomValue()
 	if err != nil {
-		http.Error(w, "login unavailable", http.StatusServiceUnavailable)
+		s.rejectLogin(w, r, http.StatusServiceUnavailable, "login unavailable", diagnostics.ReasonRandomFailed)
 		return
 	}
 	ctx := r.Context()
@@ -285,7 +328,15 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	s.sessions.Put(ctx, "oidc_nonce", nonce)
 	s.sessions.Put(ctx, "oidc_verifier", verifier)
 	s.sessions.Put(ctx, "oidc_expires_at", s.clock.Now().Add(loginStateLifetime).UnixNano())
+	s.logger.AuthStarted(observationFrom(ctx).request)
 	http.Redirect(w, r, s.oidc.authorizationURL(state, nonce, verifier), http.StatusFound)
+}
+
+// rejectLogin writes the unchanged public response and records why the login
+// ended. Callers pass only a fixed reason; nothing from the request is logged.
+func (s *server) rejectLogin(w http.ResponseWriter, r *http.Request, status int, message string, reason diagnostics.Reason) {
+	s.logger.AuthCompleted(observationFrom(r.Context()).request, reason)
+	http.Error(w, message, status)
 }
 
 func (s *server) callback(w http.ResponseWriter, r *http.Request) {
@@ -298,27 +349,47 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	states := query["state"]
 	codes := query["code"]
-	if state == "" || len(states) != 1 || !constantEqual(state, states[0]) || nonce == "" || verifier == "" ||
-		expiresAt == 0 || !s.clock.Now().Before(time.Unix(0, expiresAt)) {
-		http.Error(w, "login rejected", http.StatusBadRequest)
+	var rejection diagnostics.Reason // zero (unknown) means the pending login is acceptable
+	switch {
+	case state == "" || nonce == "" || verifier == "" || expiresAt == 0:
+		rejection = diagnostics.ReasonPendingMissing
+	case len(states) != 1:
+		rejection = diagnostics.ReasonInvalidParameters
+	case !constantEqual(state, states[0]):
+		rejection = diagnostics.ReasonStateMismatch
+	case !s.clock.Now().Before(time.Unix(0, expiresAt)):
+		rejection = diagnostics.ReasonExpired
+	}
+	if rejection != diagnostics.ReasonUnknown {
+		s.rejectLogin(w, r, http.StatusBadRequest, "login rejected", rejection)
 		return
 	}
-	if len(codes) != 1 || codes[0] == "" || query.Get("error") != "" {
-		http.Error(w, "login rejected", http.StatusUnauthorized)
+	if query.Get("error") != "" {
+		s.rejectLogin(w, r, http.StatusUnauthorized, "login rejected", diagnostics.ReasonProviderRejected)
+		return
+	}
+	if len(codes) != 1 || codes[0] == "" {
+		s.rejectLogin(w, r, http.StatusUnauthorized, "login rejected", diagnostics.ReasonInvalidParameters)
 		return
 	}
 	if err := s.oidc.authenticate(ctx, codes[0], verifier, nonce); err != nil {
-		http.Error(w, "login rejected", http.StatusUnauthorized)
+		// A provider that returns another error type is reported as unknown.
+		var failure oidcFailure
+		errors.As(err, &failure)
+		s.rejectLogin(w, r, http.StatusUnauthorized, "login rejected", failure.reason)
 		return
 	}
 	if err := s.sessions.RenewToken(ctx); err != nil {
-		http.Error(w, "login unavailable", http.StatusServiceUnavailable)
+		s.rejectLogin(w, r, http.StatusServiceUnavailable, "login unavailable", diagnostics.ReasonSessionRenewFailed)
 		return
 	}
 	s.sessions.Put(ctx, "authenticated", true)
 	s.sessions.Put(ctx, "issuer", s.issuer)
 	s.sessions.Put(ctx, "subject", s.ownerSubject)
 	s.sessions.SetDeadline(ctx, s.clock.Now().Add(sessionLifetime))
+	observed := observationFrom(ctx)
+	observed.authenticated = true
+	s.logger.AuthCompleted(observed.request, diagnostics.ReasonSuccess)
 	http.Redirect(w, r, "/captures", http.StatusSeeOther)
 }
 
@@ -359,15 +430,20 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 	if !s.requireOwner(w, r) {
 		return
 	}
+	observed := observationFrom(r.Context())
 	if err := s.sessions.Destroy(r.Context()); err != nil {
+		s.logger.AuthLogoutFailed(observed.request)
 		http.Error(w, "logout unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	observed.authenticated = false
+	s.logger.AuthLoggedOut(observed.request)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (s *server) requireOwner(w http.ResponseWriter, r *http.Request) bool {
-	if !s.authenticated(r) {
+	if reason, rejected := s.sessionRejection(r); rejected {
+		s.logger.HTTPAuthorizationRejected(observationFrom(r.Context()).request, reason)
 		http.Error(w, "authentication required", http.StatusUnauthorized)
 		return false
 	}
@@ -375,10 +451,22 @@ func (s *server) requireOwner(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (s *server) authenticated(r *http.Request) bool {
+	_, rejected := s.sessionRejection(r)
+	return !rejected
+}
+
+// sessionRejection says why the request's session is not the owner's.
+func (s *server) sessionRejection(r *http.Request) (diagnostics.Reason, bool) {
 	ctx := r.Context()
-	return s.sessions.GetBool(ctx, "authenticated") &&
-		s.sessions.GetString(ctx, "issuer") == s.issuer &&
-		s.sessions.GetString(ctx, "subject") == s.ownerSubject
+	switch {
+	case !s.sessions.GetBool(ctx, "authenticated"):
+		return diagnostics.ReasonSessionMissing, true
+	case s.sessions.GetString(ctx, "issuer") != s.issuer:
+		return diagnostics.ReasonSessionInvalid, true
+	case s.sessions.GetString(ctx, "subject") != s.ownerSubject:
+		return diagnostics.ReasonOwnerMismatch, true
+	}
+	return diagnostics.ReasonUnknown, false
 }
 
 func (s *server) renderCaptures(w http.ResponseWriter, r *http.Request, status int, body, id, message string) {

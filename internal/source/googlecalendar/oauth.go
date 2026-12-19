@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	"github.com/AkatukiSora/personal-os/internal/source/application"
 	"golang.org/x/oauth2"
 )
@@ -67,11 +68,11 @@ func (o *OAuth) Exchange(ctx context.Context, code, verifier string) (applicatio
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, o.client)
 	token, err := o.config.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil {
-		return application.OAuthTokens{}, errors.New("calendar code exchange failed")
+		return application.OAuthTokens{}, upstreamFailure(err, diagnostics.ReasonExchangeFailed)
 	}
 	scopeValue, ok := token.Extra("scope").(string)
 	if !ok {
-		return application.OAuthTokens{}, errors.New("calendar scope missing")
+		return application.OAuthTokens{}, application.UpstreamFailure(diagnostics.ReasonScopeMissing, diagnostics.OAuthErrorNone, 0)
 	}
 	return application.OAuthTokens{
 		AccessToken:  token.AccessToken,
@@ -84,27 +85,27 @@ func (o *OAuth) Exchange(ctx context.Context, code, verifier string) (applicatio
 func (o *OAuth) PrimaryCalendar(ctx context.Context, accessToken string) (calendarID string, retErr error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, calendarEndpoint, nil)
 	if err != nil {
-		return "", errors.New("calendar account verification failed")
+		return "", application.UpstreamFailure(diagnostics.ReasonCalendarVerificationFailed, diagnostics.OAuthErrorNone, 0)
 	}
 	request.Header.Set("Authorization", "Bearer "+accessToken)
 	response, err := o.client.Do(request)
 	if err != nil {
-		return "", errors.New("calendar account verification failed")
+		return "", upstreamFailure(err, diagnostics.ReasonCalendarVerificationFailed)
 	}
 	defer func() {
 		if err := response.Body.Close(); err != nil {
 			calendarID = ""
-			retErr = errors.New("calendar account verification failed")
+			retErr = application.UpstreamFailure(diagnostics.ReasonCalendarVerificationFailed, diagnostics.OAuthErrorNone, response.StatusCode)
 		}
 	}()
 	if response.StatusCode != http.StatusOK {
-		return "", errors.New("calendar account verification failed")
+		return "", application.UpstreamFailure(diagnostics.ReasonCalendarVerificationFailed, diagnostics.OAuthErrorNone, response.StatusCode)
 	}
 	var result struct {
 		ID string `json:"id"`
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 64*1024)).Decode(&result); err != nil || !validAccountID(result.ID) {
-		return "", errors.New("calendar account verification failed")
+		return "", application.UpstreamFailure(diagnostics.ReasonInvalidResponse, diagnostics.OAuthErrorNone, response.StatusCode)
 	}
 	return result.ID, nil
 }
@@ -121,6 +122,28 @@ func (o *OAuth) Refresh(ctx context.Context, refreshToken string) (application.O
 		return application.OAuthTokens{}, errors.New("calendar token refresh failed")
 	}
 	return application.OAuthTokens{AccessToken: token.AccessToken, RefreshToken: token.RefreshToken, ExpiresAt: token.Expiry}, nil
+}
+
+// upstreamFailure classifies a failed OAuth or HTTP call by the type of the
+// error alone. It never reads the error text, which can hold URLs, or the
+// response body; a token endpoint's description and body are discarded.
+func upstreamFailure(err error, fallback diagnostics.Reason) error {
+	var retrieveError *oauth2.RetrieveError
+	var transportError *url.Error
+	switch {
+	case errors.As(err, &retrieveError):
+		status := 0
+		if retrieveError.Response != nil {
+			status = retrieveError.Response.StatusCode
+		}
+		return application.UpstreamFailure(fallback, diagnostics.OAuthErrorFor(retrieveError.ErrorCode), status)
+	case errors.As(err, &transportError):
+		if transportError.Timeout() {
+			return application.UpstreamFailure(diagnostics.ReasonTimeout, diagnostics.OAuthErrorNone, 0)
+		}
+		return application.UpstreamFailure(diagnostics.ReasonUpstreamUnavailable, diagnostics.OAuthErrorNone, 0)
+	}
+	return application.UpstreamFailure(fallback, diagnostics.OAuthErrorNone, 0)
 }
 
 func validAccountID(value string) bool {

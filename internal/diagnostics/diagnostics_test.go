@@ -30,15 +30,19 @@ func decodeLines(t *testing.T, output []byte) []map[string]any {
 	return lines
 }
 
+// documentedKeys is the complete set of keys an event may carry.
+var documentedKeys = map[string]bool{
+	"time": true, "level": true, "msg": true, "event": true, "component": true,
+	"reason": true, "duration_ms": true, "config_item": true, "validation": true, "operation": true,
+	"google_enabled": true, "build_revision": true, "go_version": true, "image_digest_state": true,
+	"request_id": true, "method": true, "route": true, "status": true, "authenticated": true,
+	"phase": true, "outcome": true, "oauth_error": true, "upstream_status": true,
+}
+
 // Contract: docs/security.md / no-secret-in-logs.
 // Why: Operators read startup logs by field, and a field outside the documented set could carry a secret or personal value.
 // Risk: Any key added without review can leak configuration or user data, and an unset enum must not print an arbitrary value.
 func TestEveryEventIsOneJSONLineWithDocumentedKeysOnly(t *testing.T) {
-	allowed := map[string]bool{
-		"time": true, "level": true, "msg": true, "event": true, "component": true,
-		"reason": true, "duration_ms": true, "config_item": true, "validation": true, "operation": true,
-		"google_enabled": true, "build_revision": true, "go_version": true, "image_digest_state": true,
-	}
 	var out bytes.Buffer
 	logger := New(&out, LevelDebug)
 	const unset = 250
@@ -61,7 +65,7 @@ func TestEveryEventIsOneJSONLineWithDocumentedKeysOnly(t *testing.T) {
 	}
 	for _, line := range decodeLines(t, out.Bytes()) {
 		for key := range line {
-			if !allowed[key] {
+			if !documentedKeys[key] {
 				t.Fatalf("event %v has undocumented key %q", line["event"], key)
 			}
 		}
