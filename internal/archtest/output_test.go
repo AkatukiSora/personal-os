@@ -1,6 +1,7 @@
 package archtest
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,26 +22,59 @@ type directOutput struct {
 	what     string
 }
 
-// outputExceptions lists the only production code allowed to write directly.
-// An entry with no function covers its whole file. An exception that matches
-// nothing fails the test, so a removed write cannot leave a stale permission.
-var outputExceptions = []struct {
+// outputScope is where direct writes are counted: one function, or the imports
+// and package-level code of a file when function is empty.
+type outputScope struct {
 	file     string
 	function string
-	why      string
-}{
-	{"internal/diagnostics/logger.go", "", "the log/slog sink that every other package must use"},
-	{"cmd/personal-os/main.go", "main", "the existing -version output and migrations export usage and error text"},
-	{"internal/source/application/fetcher.go", "", "legacy log.Print calls that the fetcher diagnostics change replaces; delete this entry with them"},
 }
 
-// findDirectOutput reports imports of log and log/slog, uses of os.Stdout and
-// os.Stderr under any import name (which covers fmt.Fprint* and Write on
-// them), fmt.Print*, and the print/println builtins. It guards against
-// accidental bypasses; it is not a verifier for adversarial code.
+type outputException struct {
+	count int // exactly this many direct writes may exist in the scope
+	why   string
+}
+
+// outputExceptions lists the only production code allowed to write directly.
+// The count must match exactly: a new write inside an excepted scope fails, and
+// so does a removed write that leaves a stale permission behind.
+var outputExceptions = map[outputScope]outputException{
+	{"internal/diagnostics/logger.go", ""}:          {1, "imports log/slog, the sink that every other package must use"},
+	{"internal/diagnostics/logger.go", "NewStdout"}: {1, "opens the sink's only process stream"},
+	// serve and everything it calls are deliberately not covered here.
+	{"cmd/personal-os/main.go", "main"}: {2, "the -version output and the migrations export usage and error text"},
+	// The two entries below go away with the fetcher diagnostics change.
+	{"internal/source/application/fetcher.go", ""}:    {1, "legacy log import"},
+	{"internal/source/application/fetcher.go", "run"}: {5, "legacy log.Print calls"},
+}
+
+// outputMismatches compares the direct writes found in each scope with the
+// exceptions and returns one message per scope that differs.
+func outputMismatches(found map[outputScope][]string, exceptions map[outputScope]outputException) []string {
+	var problems []string
+	for scope, writes := range found {
+		if len(writes) > exceptions[scope].count {
+			problems = append(problems, fmt.Sprintf("%s %q: %d direct writes (%s), %d allowed; use internal/diagnostics",
+				scope.file, scope.function, len(writes), strings.Join(writes, ", "), exceptions[scope].count))
+		}
+	}
+	for scope, exception := range exceptions {
+		if len(found[scope]) < exception.count {
+			problems = append(problems, fmt.Sprintf("%s %q: %d direct writes remain but %d are allowed (%s); lower or remove the exception",
+				scope.file, scope.function, len(found[scope]), exception.count, exception.why))
+		}
+	}
+	slices.Sort(problems)
+	return problems
+}
+
+// findDirectOutput reports imports of log and log/slog, calls on the log
+// package, uses of os.Stdout and os.Stderr under any import name (which covers
+// fmt.Fprint* and Write on them), fmt.Print*, and the print/println builtins.
+// It guards against accidental bypasses; it is not a verifier for adversarial
+// code.
 func findDirectOutput(file *ast.File) []directOutput {
 	var found []directOutput
-	local := map[string]string{} // import name -> path, for os and fmt
+	local := map[string]string{} // import name -> path, for log, os and fmt
 	for _, spec := range file.Imports {
 		importPath, err := strconv.Unquote(spec.Path.Value)
 		if err != nil {
@@ -52,6 +87,7 @@ func findDirectOutput(file *ast.File) []directOutput {
 		switch importPath {
 		case "log", "log/slog":
 			found = append(found, directOutput{what: "imports " + importPath})
+			local[name] = importPath
 		case "os", "fmt":
 			if name == "." {
 				found = append(found, directOutput{what: "dot-imports " + importPath})
@@ -75,8 +111,13 @@ func findDirectOutput(file *ast.File) []directOutput {
 			case *ast.CallExpr:
 				switch fun := node.Fun.(type) {
 				case *ast.SelectorExpr:
-					if pkg, ok := fun.X.(*ast.Ident); ok && local[pkg.Name] == "fmt" && strings.HasPrefix(fun.Sel.Name, "Print") {
-						found = append(found, directOutput{function, "calls fmt." + fun.Sel.Name})
+					if pkg, ok := fun.X.(*ast.Ident); ok {
+						switch {
+						case local[pkg.Name] == "fmt" && strings.HasPrefix(fun.Sel.Name, "Print"):
+							found = append(found, directOutput{function, "calls fmt." + fun.Sel.Name})
+						case local[pkg.Name] == "log":
+							found = append(found, directOutput{function, "calls log." + fun.Sel.Name})
+						}
 					}
 				case *ast.Ident:
 					if (fun.Name == "print" || fun.Name == "println") && !declared[fun.Name] {
@@ -105,7 +146,7 @@ func TestProductionCodeWritesOnlyThroughDiagnostics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	used := make([]bool, len(outputExceptions))
+	found := map[outputScope][]string{}
 	err = filepath.WalkDir(root, func(file string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -133,25 +174,16 @@ func TestProductionCodeWritesOnlyThroughDiagnostics(t *testing.T) {
 		}
 		relative = filepath.ToSlash(relative)
 		for _, violation := range findDirectOutput(parsed) {
-			allowed := false
-			for i, exception := range outputExceptions {
-				if exception.file == relative && (exception.function == "" || exception.function == violation.function) {
-					allowed, used[i] = true, true
-				}
-			}
-			if !allowed {
-				t.Errorf("%s: %s %s; use internal/diagnostics", relative, violation.function, violation.what)
-			}
+			scope := outputScope{relative, violation.function}
+			found[scope] = append(found[scope], violation.what)
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, exception := range outputExceptions {
-		if !used[i] {
-			t.Errorf("exception for %s %s (%s) no longer matches any direct write; remove it", exception.file, exception.function, exception.why)
-		}
+	for _, problem := range outputMismatches(found, outputExceptions) {
+		t.Error(problem)
 	}
 }
 
@@ -165,6 +197,7 @@ func TestOutputGuardDetectsDirectWritesAndAllowsOrdinaryUse(t *testing.T) {
 		found int
 	}{
 		{"log import", `import "log"`, 1},
+		{"aliased log call", `import l "log"; func f() { l.Print("x") }`, 2},
 		{"aliased slog import", `import l "log/slog"`, 1},
 		{"fmt.Println", `import "fmt"; func f() { fmt.Println("x") }`, 1},
 		{"aliased fmt.Printf", `import f "fmt"; func g() { f.Printf("x") }`, 1},
@@ -183,6 +216,36 @@ func TestOutputGuardDetectsDirectWritesAndAllowsOrdinaryUse(t *testing.T) {
 			}
 			if got := len(findDirectOutput(file)); got != tc.found {
 				t.Fatalf("findDirectOutput reported %d, want %d", got, tc.found)
+			}
+		})
+	}
+}
+
+// Contract: docs/security.md / no-secret-in-logs.
+// Why: An exception is only safe if it covers exactly the writes that were reviewed.
+// Risk: A permission that is wider than its reviewed writes lets a new direct write into an excepted function, and one that outlives its writes hides that the cleanup was missed.
+func TestOutputExceptionsMustMatchExactly(t *testing.T) {
+	exceptions := map[outputScope]outputException{
+		{"a.go", ""}:    {1, "import"},
+		{"a.go", "run"}: {5, "calls"},
+	}
+	writes := func(count int) []string { return make([]string, count) }
+	cases := []struct {
+		name     string
+		found    map[outputScope][]string
+		problems int
+	}{
+		{"exactly as allowed", map[outputScope][]string{{"a.go", ""}: writes(1), {"a.go", "run"}: writes(5)}, 0},
+		{"one more write in an excepted function", map[outputScope][]string{{"a.go", ""}: writes(1), {"a.go", "run"}: writes(6)}, 1},
+		{"a write in another function of an excepted file", map[outputScope][]string{{"a.go", ""}: writes(1), {"a.go", "run"}: writes(5), {"a.go", "other"}: writes(1)}, 1},
+		{"a write in a file without exceptions", map[outputScope][]string{{"a.go", ""}: writes(1), {"a.go", "run"}: writes(5), {"b.go", "run"}: writes(1)}, 1},
+		{"a removed write leaves a stale permission", map[outputScope][]string{{"a.go", ""}: writes(1), {"a.go", "run"}: writes(4)}, 1},
+		{"every write removed", map[outputScope][]string{}, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := outputMismatches(tc.found, exceptions); len(got) != tc.problems {
+				t.Fatalf("outputMismatches reported %d problems %q, want %d", len(got), got, tc.problems)
 			}
 		})
 	}
