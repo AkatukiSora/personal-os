@@ -11,6 +11,7 @@ import (
 
 	"github.com/AkatukiSora/personal-os/internal/planning/application"
 	"github.com/AkatukiSora/personal-os/internal/planning/domain"
+	"github.com/AkatukiSora/personal-os/internal/schemacheck"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -41,6 +42,19 @@ func Open(ctx context.Context, databaseURL string) (*Repository, error) {
 
 func (r *Repository) Close() {
 	r.pool.Close()
+}
+
+// CheckSchema verifies that the tables and columns this repository uses are
+// readable by the runtime role and that the preferences singleton exists. It
+// does not run migrations.
+func (r *Repository) CheckSchema(ctx context.Context) error {
+	return schemacheck.Check(ctx, r.pool, []string{
+		`SELECT preparation_minutes, margin_minutes, travel_minutes, transport, revision, updated_at FROM public.planning_preferences LIMIT 0`,
+		`SELECT route_id, origin_alias, destination_alias, transport, travel_minutes, revision, created_at, updated_at FROM public.planning_routes LIMIT 0`,
+		`SELECT ` + overrideColumns + ` FROM public.planning_overrides LIMIT 0`,
+		`SELECT history_id, target_kind, preferences_singleton, route_id, source_id, calendar_id, occurrence_id, revision, settings FROM public.planning_settings_history LIMIT 0`,
+		`SELECT start_at, end_at, start_date, end_date, location, provider_status, self_response, end_time_unspecified FROM public.calendar_occurrences LIMIT 0`,
+	}, []string{`SELECT 1 FROM public.planning_preferences WHERE singleton`})
 }
 
 func (r *Repository) GetPreferences(ctx context.Context) (domain.Preferences, error) {

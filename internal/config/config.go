@@ -6,15 +6,30 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	sourcedomain "github.com/AkatukiSora/personal-os/internal/source/domain"
 )
 
 var ErrInvalid = errors.New("configuration invalid")
+
+// Error says which item was rejected, by which check, and why. It holds only
+// enum values: no path, file content, JSON text, or wrapped cause, so it is
+// safe to log. errors.Is(err, ErrInvalid) is true for every Error.
+type Error struct {
+	Item       diagnostics.ConfigItem
+	Validation diagnostics.Validation
+	Reason     diagnostics.Reason
+}
+
+func (Error) Error() string { return ErrInvalid.Error() }
+
+func (Error) Is(target error) bool { return target == ErrInvalid }
 
 const GoogleCalendarRedirectURL = "https://personal-os.sora-lab.dev/settings/sources/google/callback"
 
@@ -51,23 +66,25 @@ type fileConfig struct {
 	GoogleRedirectURL      string `json:"google_redirect_url"`
 }
 
+// Load returns the first failure in a fixed order (location, read, JSON,
+// required fields, then secret files). It reads no further file after one fails.
 func Load() (Runtime, error) {
 	path := os.Getenv("PERSONAL_OS_CONFIG_FILE")
 	if path == "" {
-		return Runtime{}, ErrInvalid
+		return Runtime{}, Error{diagnostics.ConfigItemRuntimeConfig, diagnostics.ValidationLocation, diagnostics.ReasonPathMissing}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return Runtime{}, ErrInvalid
+		return Runtime{}, Error{diagnostics.ConfigItemRuntimeConfig, diagnostics.ValidationRead, openReason(err)}
 	}
 	var file fileConfig
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&file); err != nil {
-		return Runtime{}, ErrInvalid
+		return Runtime{}, Error{diagnostics.ConfigItemRuntimeConfig, diagnostics.ValidationJSON, jsonReason(err)}
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return Runtime{}, ErrInvalid
+		return Runtime{}, Error{diagnostics.ConfigItemRuntimeConfig, diagnostics.ValidationJSON, diagnostics.ReasonTrailingData}
 	}
 
 	file.ListenAddr = envOr("PERSONAL_OS_LISTEN_ADDR", file.ListenAddr)
@@ -84,49 +101,77 @@ func Load() (Runtime, error) {
 	if enabled := os.Getenv("PERSONAL_OS_GOOGLE_CALENDAR_ENABLED"); enabled != "" {
 		file.GoogleCalendarEnabled, err = strconv.ParseBool(enabled)
 		if err != nil {
-			return Runtime{}, ErrInvalid
+			return Runtime{}, Error{diagnostics.ConfigItemGoogleCalendarEnabled, diagnostics.ValidationEnvironment, diagnostics.ReasonInvalidBoolean}
 		}
 	}
-	if file.ListenAddr == "" || file.DatabaseURLFile == "" || file.Issuer == "" || file.ClientID == "" ||
-		file.RedirectURL == "" || file.OwnerSubject == "" || file.ClientSecretFile == "" || file.CSRFKeyFile == "" {
-		return Runtime{}, ErrInvalid
+	for _, required := range [...]struct {
+		item  diagnostics.ConfigItem
+		value string
+	}{
+		{diagnostics.ConfigItemListenAddr, file.ListenAddr},
+		{diagnostics.ConfigItemDatabaseURLFile, file.DatabaseURLFile},
+		{diagnostics.ConfigItemIssuer, file.Issuer},
+		{diagnostics.ConfigItemClientID, file.ClientID},
+		{diagnostics.ConfigItemRedirectURL, file.RedirectURL},
+		{diagnostics.ConfigItemOwnerSubject, file.OwnerSubject},
+		{diagnostics.ConfigItemClientSecretFile, file.ClientSecretFile},
+		{diagnostics.ConfigItemCSRFKeyFile, file.CSRFKeyFile},
+	} {
+		if required.value == "" {
+			return Runtime{}, Error{required.item, diagnostics.ValidationRequired, diagnostics.ReasonRequiredMissing}
+		}
 	}
 
 	base := filepath.Dir(path)
-	databaseURL, err := readPrivateFile(resolve(base, file.DatabaseURLFile), 8192)
-	if err != nil || len(bytes.TrimSpace(databaseURL)) == 0 {
-		return Runtime{}, ErrInvalid
+	databaseURL, err := readPrivateFile(diagnostics.ConfigItemDatabaseURL, resolve(base, file.DatabaseURLFile), 8192)
+	if err != nil {
+		return Runtime{}, err
 	}
-	clientSecret, err := readPrivateFile(resolve(base, file.ClientSecretFile), 4096)
-	if err != nil || len(bytes.TrimSpace(clientSecret)) == 0 {
-		return Runtime{}, ErrInvalid
+	if len(bytes.TrimSpace(databaseURL)) == 0 {
+		return Runtime{}, Error{diagnostics.ConfigItemDatabaseURL, diagnostics.ValidationContent, diagnostics.ReasonEmpty}
 	}
-	csrfKey, err := readPrivateFile(resolve(base, file.CSRFKeyFile), 32)
-	if err != nil || len(csrfKey) != 32 {
-		return Runtime{}, ErrInvalid
+	clientSecret, err := readPrivateFile(diagnostics.ConfigItemOIDCClientSecret, resolve(base, file.ClientSecretFile), 4096)
+	if err != nil {
+		return Runtime{}, err
+	}
+	if len(bytes.TrimSpace(clientSecret)) == 0 {
+		return Runtime{}, Error{diagnostics.ConfigItemOIDCClientSecret, diagnostics.ValidationContent, diagnostics.ReasonEmpty}
+	}
+	csrfKey, err := readPrivateFile(diagnostics.ConfigItemCSRFKey, resolve(base, file.CSRFKeyFile), 32)
+	if err != nil {
+		return Runtime{}, err
+	}
+	if len(csrfKey) != 32 {
+		return Runtime{}, Error{diagnostics.ConfigItemCSRFKey, diagnostics.ValidationContent, diagnostics.ReasonWrongLength}
 	}
 
 	var googleClientID, googleClientSecret string
 	var tokenKeyring *sourcedomain.Keyring
 	if file.GoogleCalendarEnabled {
-		if file.GoogleOAuthClientFile == "" || file.GoogleTokenKeyringFile == "" || file.GoogleRedirectURL != GoogleCalendarRedirectURL {
-			return Runtime{}, ErrInvalid
+		if file.GoogleOAuthClientFile == "" {
+			return Runtime{}, Error{diagnostics.ConfigItemGoogleOAuthClientFile, diagnostics.ValidationRequired, diagnostics.ReasonRequiredMissing}
 		}
-		clientData, err := readPrivateFile(resolve(base, file.GoogleOAuthClientFile), maxGoogleSecretFileBytes)
+		if file.GoogleTokenKeyringFile == "" {
+			return Runtime{}, Error{diagnostics.ConfigItemGoogleTokenKeyringFile, diagnostics.ValidationRequired, diagnostics.ReasonRequiredMissing}
+		}
+		if file.GoogleRedirectURL != GoogleCalendarRedirectURL {
+			return Runtime{}, Error{diagnostics.ConfigItemGoogleRedirectURL, diagnostics.ValidationURL, diagnostics.ReasonRedirectMismatch}
+		}
+		clientData, err := readPrivateFile(diagnostics.ConfigItemGoogleOAuthClient, resolve(base, file.GoogleOAuthClientFile), maxGoogleSecretFileBytes)
 		if err != nil {
-			return Runtime{}, ErrInvalid
+			return Runtime{}, err
 		}
 		googleClientID, googleClientSecret, err = parseGoogleOAuthClient(clientData)
 		if err != nil {
-			return Runtime{}, ErrInvalid
+			return Runtime{}, err
 		}
-		keyringData, err := readPrivateFile(resolve(base, file.GoogleTokenKeyringFile), maxGoogleSecretFileBytes)
+		keyringData, err := readPrivateFile(diagnostics.ConfigItemGoogleTokenKeyring, resolve(base, file.GoogleTokenKeyringFile), maxGoogleSecretFileBytes)
 		if err != nil {
-			return Runtime{}, ErrInvalid
+			return Runtime{}, err
 		}
 		tokenKeyring, err = parseGoogleTokenKeyring(keyringData)
 		if err != nil {
-			return Runtime{}, ErrInvalid
+			return Runtime{}, err
 		}
 	}
 
@@ -150,42 +195,89 @@ func parseGoogleOAuthClient(data []byte) (string, string, error) {
 		} `json:"web"`
 		Installed json.RawMessage `json:"installed"`
 	}
+	invalid := func(validation diagnostics.Validation, reason diagnostics.Reason) error {
+		return Error{diagnostics.ConfigItemGoogleOAuthClient, validation, reason}
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	if err := decoder.Decode(&file); err != nil || decoder.Decode(new(any)) != io.EOF || file.Web == nil || len(file.Installed) != 0 ||
-		file.Web.ClientID == "" || file.Web.ClientSecret == "" {
-		return "", "", ErrInvalid
+	if err := decoder.Decode(&file); err != nil {
+		return "", "", invalid(diagnostics.ValidationJSON, diagnostics.ReasonJSONInvalid)
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return "", "", invalid(diagnostics.ValidationJSON, diagnostics.ReasonTrailingData)
+	}
+	switch {
+	case file.Web == nil:
+		return "", "", invalid(diagnostics.ValidationShape, diagnostics.ReasonWebRequired)
+	case len(file.Installed) != 0:
+		return "", "", invalid(diagnostics.ValidationShape, diagnostics.ReasonInstalledNotAllowed)
+	case file.Web.ClientID == "" || file.Web.ClientSecret == "":
+		return "", "", invalid(diagnostics.ValidationShape, diagnostics.ReasonRequiredMissing)
 	}
 	return file.Web.ClientID, file.Web.ClientSecret, nil
 }
 
+// parseGoogleTokenKeyring checks every key's hex first, then lets the domain
+// constructor judge the key set, so the reported reason never depends on map
+// iteration order.
 func parseGoogleTokenKeyring(data []byte) (*sourcedomain.Keyring, error) {
 	var file struct {
 		ActiveKeyID string            `json:"active_key_id"`
 		Keys        map[string]string `json:"keys"`
 	}
+	invalid := func(validation diagnostics.Validation, reason diagnostics.Reason) error {
+		return Error{diagnostics.ConfigItemGoogleTokenKeyring, validation, reason}
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&file); err != nil || decoder.Decode(new(any)) != io.EOF || len(file.Keys) == 0 || len(file.Keys) > 4 {
-		return nil, ErrInvalid
+	if err := decoder.Decode(&file); err != nil {
+		return nil, invalid(diagnostics.ValidationJSON, jsonReason(err))
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return nil, invalid(diagnostics.ValidationJSON, diagnostics.ReasonTrailingData)
 	}
 	keys := make(map[string][32]byte, len(file.Keys))
 	for id, encoded := range file.Keys {
-		if len(encoded) != 64 {
-			return nil, ErrInvalid
-		}
 		decoded, err := hex.DecodeString(encoded)
-		if err != nil || len(decoded) != 32 {
-			return nil, ErrInvalid
+		if len(encoded) != 64 || err != nil {
+			return nil, invalid(diagnostics.ValidationShape, diagnostics.ReasonNotHex64)
 		}
 		var key [32]byte
 		copy(key[:], decoded)
 		keys[id] = key
 	}
 	keyring, err := sourcedomain.NewKeyring(file.ActiveKeyID, keys)
-	if err != nil {
-		return nil, ErrInvalid
+	switch {
+	case err == nil:
+		return keyring, nil
+	case errors.Is(err, sourcedomain.ErrKeyringKeyCount):
+		return nil, invalid(diagnostics.ValidationShape, diagnostics.ReasonKeysCountInvalid)
+	case errors.Is(err, sourcedomain.ErrKeyringKeyID):
+		return nil, invalid(diagnostics.ValidationShape, diagnostics.ReasonKeyIDInvalid)
+	case errors.Is(err, sourcedomain.ErrKeyringActiveKeyMissing):
+		return nil, invalid(diagnostics.ValidationShape, diagnostics.ReasonActiveKeyMissing)
 	}
-	return keyring, nil
+	return nil, invalid(diagnostics.ValidationShape, diagnostics.ReasonUnknown)
+}
+
+// jsonReason separates an unknown field from other decode failures. The
+// standard library has no typed error for DisallowUnknownFields, so this reads
+// the fixed prefix of its message. If the wording changes the result is the
+// less specific json_invalid; the message itself is never logged.
+func jsonReason(err error) diagnostics.Reason {
+	if strings.HasPrefix(err.Error(), "json: unknown field ") {
+		return diagnostics.ReasonUnknownField
+	}
+	return diagnostics.ReasonJSONInvalid
+}
+
+func openReason(err error) diagnostics.Reason {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return diagnostics.ReasonFileMissing
+	case errors.Is(err, fs.ErrPermission):
+		return diagnostics.ReasonPermission
+	}
+	return diagnostics.ReasonIOFailed
 }
 
 func envOr(name, fallback string) string {
@@ -214,23 +306,35 @@ func privateFilePermissionsAllowed(info os.FileInfo, effectiveGID uint32) bool {
 	return ok && fileGID == effectiveGID
 }
 
-func readPrivateFile(path string, maxBytes int64) (data []byte, resultErr error) {
+func readPrivateFile(item diagnostics.ConfigItem, path string, maxBytes int64) (data []byte, resultErr error) {
+	fail := func(reason diagnostics.Reason) error {
+		return Error{item, diagnostics.ValidationRead, reason}
+	}
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, ErrInvalid
+		return nil, fail(openReason(err))
 	}
 	defer func() {
-		if err := file.Close(); err != nil {
-			data, resultErr = nil, ErrInvalid
+		if err := file.Close(); err != nil && resultErr == nil {
+			data, resultErr = nil, fail(diagnostics.ReasonCloseFailed)
 		}
 	}()
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || !privateFilePermissionsAllowed(info, effectiveGroupID()) {
-		return nil, ErrInvalid
+	if err != nil {
+		return nil, fail(diagnostics.ReasonIOFailed)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fail(diagnostics.ReasonNotRegular)
+	}
+	if !privateFilePermissionsAllowed(info, effectiveGroupID()) {
+		return nil, fail(diagnostics.ReasonInsecurePermissions)
 	}
 	data, err = io.ReadAll(io.LimitReader(file, maxBytes+1))
-	if err != nil || int64(len(data)) > maxBytes {
-		return nil, ErrInvalid
+	if err != nil {
+		return nil, fail(diagnostics.ReasonIOFailed)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fail(diagnostics.ReasonTooLarge)
 	}
 	return data, nil
 }

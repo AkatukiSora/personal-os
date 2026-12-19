@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
+	"github.com/AkatukiSora/personal-os/internal/schemacheck"
 	"github.com/AkatukiSora/personal-os/internal/source/application"
 	sourcedomain "github.com/AkatukiSora/personal-os/internal/source/domain"
 	"github.com/google/uuid"
@@ -45,6 +46,21 @@ func Open(ctx context.Context, databaseURL string) (*Repository, error) {
 
 func (r *Repository) Close() {
 	r.pool.Close()
+}
+
+// CheckSchema verifies that the tables and columns this repository uses are
+// readable by the runtime role and that the calendar preferences singleton
+// exists. It does not run migrations.
+func (r *Repository) CheckSchema(ctx context.Context) error {
+	return schemacheck.Check(ctx, r.pool, []string{
+		`SELECT id, kind, label, account_key, connection_state, enabled, revision, auth_epoch, catalog_page_token, catalog_sweep_started_at, catalog_sweep_ended_at, calendar_cursor, created_at, updated_at FROM public.external_sources LIMIT 0`,
+		`SELECT source_id, key_id, ciphertext, auth_epoch, updated_at FROM public.source_credentials LIMIT 0`,
+		`SELECT source_id, calendar_id, name, time_zone, access_role, selected, catalog_seen_at, last_full_sweep_at, last_seen_generation FROM public.source_calendars LIMIT 0`,
+		`SELECT source_id, kind, calendar_id, generation, started_at, completed_at, last_success_at, outcome, error_code, candidates_truncated, recheck_truncated, recheck_cursor, revision, auth_epoch FROM public.source_status LIMIT 0`,
+		`SELECT source_id, calendar_id, occurrence_id, recurring_event_id, summary, location, time_zone, start_at, end_at, start_date, end_date, original_start_at, original_start_date, provider_status, provider_updated_at, end_time_unspecified, recurrence, attendees_omitted, self_response, confirmed_at, last_confirmed_at, last_attempt_at, last_confirmed_generation, last_generation, lookup_state, error_code FROM public.calendar_occurrences LIMIT 0`,
+		`SELECT singleton, display_timezone, revision, scheduler_source_cursor, updated_at FROM public.calendar_preferences LIMIT 0`,
+		`SELECT source_id, revision, label, enabled, target_calendar_ids, display_timezone, changed_at FROM public.source_settings_history LIMIT 0`,
+	}, []string{`SELECT 1 FROM public.calendar_preferences WHERE singleton`})
 }
 
 func (r *Repository) CreateSource(ctx context.Context, source sourcedomain.Source) (sourcedomain.Source, error) {
