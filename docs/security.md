@@ -20,7 +20,7 @@
 | 盗難端末、token・原文の回収 | Android credential-encrypted app storage、OS ロック、backup 除外、PC OS keyring、紛失時の API 拒否と IdP 失効 | unlock 済み端末、root/OS 侵害、backup 等からの既存データ回収、offline 遠隔消去 |
 | 偽・古い位置や PC 観測、snapshot の巻き戻し | client に結び付けた端末参照、観測時刻・連番・generation を検査し、古い値を拒否する | 盗まれた有効 token による失効前の偽観測 |
 | 悪意ある予定、Calendar の場所文字列、Capture、共有文字列 | HTML escape、任意 URL 取得・command 実行禁止、本人が設定した alias との完全一致、Webhook の mention 無効化 | 外部サービス自体の侵害、場所文字列が実際の場所や本人の行動を示すこと |
-| CSRF、秘密・個人情報のログ漏えい | Web 更新操作で CSRF を検査し、request/header/token/payload をログに出さない | 稼働基盤の管理者によるログ・DB 閲覧 |
+| CSRF、秘密・個人情報のログ漏えい | Web 更新操作で CSRF を検査し、request/header/token/payload をログに出さない。ログは event ごとの固定の語と数だけを標準出力に書く（[運用ログ](logging.md)） | 稼働基盤の管理者によるログ・DB 閲覧 |
 | Web Pod の任意コード実行による Calendar 資格情報の漏えい | Refresh token を標準 AEAD で暗号化し、暗号化鍵を 1Password 経由の Kubernetes Secret として DB から分離する | Web Pod は鍵と復号処理を持つため、侵害されると Google Calendar の read-only 権限を使われ得る。Calendar cache と Capture は DB 上で暗号化されない |
 
 DB dump だけでは、別保管の鍵がない限り暗号化済み refresh token を復号できない。Web Pod の任意コード実行は Calendar 読取権限の漏えいにつながるため、鍵と暗号文の分離を Pod 侵害への防御として扱わない。Kubernetes、DB、IdP、1Password の管理権限を持つ者による侵害、端末 OS、通知サービスアカウントの侵害は隔離対象外である。
@@ -73,7 +73,7 @@ PC は OS Secret Service/keyring を使い、利用できないときは認証�
 
 ## 保持と停止
 
-- 予定と関連通知は予定終了後30日、技術ログは14日、設定履歴は対象ごとに直近10版を保持する。画面内の変更通知は元の予定と同じ期限で削除する。
+- 予定と関連通知は予定終了後30日、技術ログは14日、設定履歴は対象ごとに直近10版を保持する。画面内の変更通知は元の予定と同じ期限で削除する。技術ログの14日は保持の方針である。アプリは標準出力に書くだけで、保持期間の管理と削除を実装していない。実際のクラスタのログ保持設定は未確認である（[運用ログ](logging.md#保持と確認の限界)）。
 - 過去の位置・PC 履歴を作らない。最新値は Go memory に限り、10分で通知判定の対象外、24時間で破棄する。DB・backup・tracing に記録しない。
 - Capture は本人が削除するまで保持する。削除 ID の tombstone は本文なしで本人の明示的な全データ初期化まで保持する。
 - DB backup は日次・7世代を設計目標とし、最大24時間の未backupデータ損失を明示する。古い backup の復元では削除済み Capture が戻り得るため、復元中は配送・同期・取込を止める。全端末を拒否し、本人の確認後に再開する。

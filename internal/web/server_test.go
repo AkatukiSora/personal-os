@@ -53,6 +53,13 @@ type fakeIDP struct {
 	authorization    url.Values
 	tokenRequests    int
 	pkceVerified     bool
+	// codeVerifier and idToken are what the token endpoint last received and
+	// issued, so a test can look for them in the log. exchangeError, when set,
+	// makes the endpoint refuse the code with that text as the OAuth error
+	// description.
+	codeVerifier  string
+	idToken       string
+	exchangeError string
 }
 
 func newFakeIDP(t *testing.T, redirect string, alter func(map[string]any)) *fakeIDP {
@@ -95,7 +102,17 @@ func newFakeIDP(t *testing.T, redirect string, alter func(map[string]any)) *fake
 		idp.tokenRequests++
 		challenge := authorization.Get("code_challenge")
 		method := authorization.Get("code_challenge_method")
+		idp.codeVerifier = r.Form.Get("code_verifier")
+		exchangeError := idp.exchangeError
 		idp.mu.Unlock()
+		if exchangeError != "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			if err := json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant", "error_description": exchangeError}); err != nil {
+				t.Errorf("encode token error response: %v", err)
+			}
+			return
+		}
 		verifierHash := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
 		verified := method == "S256" && challenge != "" && challenge == base64.RawURLEncoding.EncodeToString(verifierHash[:]) &&
 			r.Form.Get("redirect_uri") == idp.expectedRedirect && r.Form.Get("grant_type") == "authorization_code"
@@ -118,6 +135,9 @@ func newFakeIDP(t *testing.T, redirect string, alter func(map[string]any)) *fake
 			http.Error(w, "token signing failed", http.StatusInternalServerError)
 			return
 		}
+		idp.mu.Lock()
+		idp.idToken = token
+		idp.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(map[string]any{
 			"access_token": "test-access-token", "token_type": "Bearer", "expires_in": 3600, "id_token": token,

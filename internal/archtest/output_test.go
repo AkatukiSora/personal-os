@@ -5,10 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
-	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -141,46 +138,13 @@ func findDirectOutput(file *ast.File) []directOutput {
 // Why: Process output is safe only if every write goes through the typed diagnostics boundary.
 // Risk: One direct log.Printf, fmt.Println, or os.Stderr write can print an error that carries a secret or personal value.
 func TestProductionCodeWritesOnlyThroughDiagnostics(t *testing.T) {
-	root, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
 	found := map[outputScope][]string{}
-	err = filepath.WalkDir(root, func(file string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() {
-			if entry.Name() == ".git" {
-				return filepath.SkipDir
-			}
-			if _, err := os.Stat(filepath.Join(file, "go.mod")); err == nil && file != root {
-				return filepath.SkipDir // another module, such as an experiment
-			}
-			return nil
-		}
-		if !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
-			return nil
-		}
-		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
-		if err != nil {
-			t.Errorf("%s: parse: %v", file, err)
-			return nil
-		}
-		relative, err := filepath.Rel(root, file)
-		if err != nil {
-			return err
-		}
-		relative = filepath.ToSlash(relative)
+	walkProductionGo(t, func(relative string, parsed *ast.File) {
 		for _, violation := range findDirectOutput(parsed) {
 			scope := outputScope{relative, violation.function}
 			found[scope] = append(found[scope], violation.what)
 		}
-		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, problem := range outputMismatches(found, outputExceptions) {
 		t.Error(problem)
 	}

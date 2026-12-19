@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -61,20 +60,7 @@ type fakePlanning struct {
 // Why: serve builds every service through newApp, so this runs that same factory with Google Calendar off and no Google credential (an older configuration) and on, and checks that it builds in both (the web constructor refuses planning services that are only half supplied), that the planning routes are registered, that only the "on" case has a fetch loop, and that the loop starts and stops.
 // Risk: A wiring miss would leave the planning routes unregistered or fail start-up when Google is off, or leave the fetch loop un-started or un-stoppable when it is on, and no handler-level test would notice.
 func TestNewAppWiresPlanningAndTheFetchLoopForGoogleOffAndOn(t *testing.T) {
-	var provider *httptest.Server
-	provider = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/.well-known/openid-configuration" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"issuer": provider.URL, "authorization_endpoint": provider.URL + "/authorize",
-			"token_endpoint": provider.URL + "/token", "jwks_uri": provider.URL + "/jwks",
-			"id_token_signing_alg_values_supported": []string{"RS256"},
-		})
-	}))
-	defer provider.Close()
+	provider, _ := tlsDiscoveryProvider(t)
 	keyring, err := sourcedomain.NewKeyring("synthetic-key", map[string][32]byte{"synthetic-key": {1}})
 	if err != nil {
 		t.Fatal(err)
