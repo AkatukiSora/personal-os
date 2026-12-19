@@ -16,6 +16,7 @@ import (
 
 	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
 	"github.com/AkatukiSora/personal-os/internal/config"
+	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	sourceapplication "github.com/AkatukiSora/personal-os/internal/source/application"
 	sourcedomain "github.com/AkatukiSora/personal-os/internal/source/domain"
 	"github.com/alexedwards/scs/v2/memstore"
@@ -220,6 +221,9 @@ type sourceWebOAuth struct {
 	accountKey      string
 	exchangeStarted chan struct{}
 	exchangeRelease chan struct{}
+	exchangeErr     error
+	tokens          *sourceapplication.OAuthTokens
+	calendarErr     error
 }
 
 func (o *sourceWebOAuth) AuthorizationURL(state, verifier string) string {
@@ -236,10 +240,17 @@ func (o *sourceWebOAuth) Exchange(_ context.Context, code, verifier string) (sou
 	o.exchangeCalls++
 	o.code, o.verifier = code, verifier
 	started, release := o.exchangeStarted, o.exchangeRelease
+	exchangeErr, tokens := o.exchangeErr, o.tokens
 	o.mu.Unlock()
 	if started != nil {
 		started <- struct{}{}
 		<-release
+	}
+	if exchangeErr != nil {
+		return sourceapplication.OAuthTokens{}, exchangeErr
+	}
+	if tokens != nil {
+		return *tokens, nil
 	}
 	return sourceapplication.OAuthTokens{
 		AccessToken: "synthetic-access-token", RefreshToken: "synthetic-refresh-token",
@@ -248,6 +259,11 @@ func (o *sourceWebOAuth) Exchange(_ context.Context, code, verifier string) (sou
 }
 
 func (o *sourceWebOAuth) PrimaryCalendar(context.Context, string) (string, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.calendarErr != nil {
+		return "", o.calendarErr
+	}
 	return o.accountKey, nil
 }
 
@@ -299,7 +315,8 @@ func newSourceWebHarness(t *testing.T) *sourceWebHarness {
 		t.Fatal("create calendar screens")
 	}
 	captureRepo := newMemoryRepository()
-	handler := newHandlerWithConnections(cfg, captureRepo, provider, newSessionManager(memstore.New()), clock, connections, calendarScreens)
+	logs := &logBuffer{}
+	handler := newHandlerWithConnections(diagnostics.New(logs, diagnostics.LevelDebug), cfg, captureRepo, provider, newSessionManager(memstore.New()), clock, connections, calendarScreens)
 	app := httptest.NewTLSServer(handler)
 	t.Cleanup(app.Close)
 	jar, err := cookiejar.New(nil)
@@ -310,7 +327,7 @@ func newSourceWebHarness(t *testing.T) *sourceWebHarness {
 	client.Jar = jar
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &sourceWebHarness{
-		webHarness: &webHarness{app: app, idp: idp, client: client, clock: clock, repo: captureRepo},
+		webHarness: &webHarness{app: app, idp: idp, client: client, clock: clock, repo: captureRepo, logs: logs},
 		sourceRepo: sourceRepo, oauth: oauth, calendarRepo: calendarRepo,
 	}
 }
@@ -941,7 +958,7 @@ func TestNewHandlerStartsHTTPServerWithGoogleCalendarEnabled(t *testing.T) {
 	for i := range cfg.CSRFKey {
 		cfg.CSRFKey[i] = byte(i + 1)
 	}
-	handler, err := NewHandler(context.Background(), cfg, newMemoryRepository(), newSourceWebRepository(), newCalendarScreenTestRepository(time.Now()), idp.server.Client())
+	handler, err := NewHandler(context.Background(), diagnostics.New(&logBuffer{}, diagnostics.LevelInfo), cfg, newMemoryRepository(), newSourceWebRepository(), newCalendarScreenTestRepository(time.Now()), idp.server.Client())
 	if err != nil {
 		t.Fatalf("create Google-enabled handler: %v", err)
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	"github.com/AkatukiSora/personal-os/internal/source/application"
 	"golang.org/x/oauth2"
 )
@@ -145,4 +146,72 @@ func TestOAuthRefreshClassifiesInvalidGrantWithoutProviderDetails(t *testing.T) 
 			}
 		})
 	}
+}
+
+// Contract: a failed token exchange or primary-calendar lookup is reported by response status, OAuth error code, and failure kind, never by provider text.
+// Why: A rejected client, a missing Calendar API, and an unreachable Google all looked the same to the owner.
+// Risk: Parsing error text would misclassify and could carry a URL, token, or provider description into logs.
+func TestOAuthFailuresAreClassifiedFromTypesAndStatusOnly(t *testing.T) {
+	const marker = "marker-provider-text"
+	respond := func(status int, body string) func(*http.Request) (*http.Response, error) {
+		return func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}},
+				Body: io.NopCloser(strings.NewReader(body)), ContentLength: int64(len(body)),
+			}, nil
+		}
+	}
+	cases := []struct {
+		name     string
+		call     func(*OAuth) error
+		transp   func(*http.Request) (*http.Response, error)
+		expected diagnostics.CallbackResult
+	}{
+		{"client rejected", exchange, respond(401, `{"error":"invalid_client","error_description":"`+marker+`"}`),
+			diagnostics.CallbackResult{Reason: diagnostics.ReasonExchangeFailed, OAuthError: diagnostics.OAuthErrorInvalidClient, UpstreamStatus: 401}},
+		{"code already used", exchange, respond(400, `{"error":"invalid_grant","error_description":"`+marker+`"}`),
+			diagnostics.CallbackResult{Reason: diagnostics.ReasonExchangeFailed, OAuthError: diagnostics.OAuthErrorInvalidGrant, UpstreamStatus: 400}},
+		{"unknown error code", exchange, respond(400, `{"error":"`+marker+`"}`),
+			diagnostics.CallbackResult{Reason: diagnostics.ReasonExchangeFailed, OAuthError: diagnostics.OAuthErrorOther, UpstreamStatus: 400}},
+		{"no scope granted field", exchange, respond(200, `{"access_token":"a","token_type":"Bearer","refresh_token":"r"}`),
+			diagnostics.CallbackResult{Reason: diagnostics.ReasonScopeMissing}},
+		{"Google unreachable", exchange, func(*http.Request) (*http.Response, error) { return nil, errors.New(marker) },
+			diagnostics.CallbackResult{Reason: diagnostics.ReasonUpstreamUnavailable}},
+		{"Google timed out", exchange, func(*http.Request) (*http.Response, error) { return nil, context.DeadlineExceeded },
+			diagnostics.CallbackResult{Reason: diagnostics.ReasonTimeout}},
+		{"Calendar API refused", primary, respond(403, `{"error":{"message":"`+marker+`"}}`),
+			diagnostics.CallbackResult{Reason: diagnostics.ReasonCalendarVerificationFailed, UpstreamStatus: 403}},
+		{"Calendar response is not JSON", primary, respond(200, marker),
+			diagnostics.CallbackResult{Reason: diagnostics.ReasonInvalidResponse, UpstreamStatus: 200}},
+		{"Calendar response has no id", primary, respond(200, `{"id":""}`),
+			diagnostics.CallbackResult{Reason: diagnostics.ReasonInvalidResponse, UpstreamStatus: 200}},
+		{"Calendar unreachable", primary, func(*http.Request) (*http.Response, error) { return nil, errors.New(marker) },
+			diagnostics.CallbackResult{Reason: diagnostics.ReasonUpstreamUnavailable}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			oauth, err := NewOAuth("synthetic-client-id", "synthetic-client-secret", redirectURL, &http.Client{Transport: roundTripFunc(tc.transp)})
+			if err != nil {
+				t.Fatal("create OAuth client")
+			}
+			err = tc.call(oauth)
+			var failure *application.Failure
+			if !errors.As(err, &failure) || failure.CallbackResult != tc.expected {
+				t.Fatalf("failure = %+v, want %+v", failure, tc.expected)
+			}
+			if strings.Contains(err.Error(), marker) || strings.Contains(err.Error(), "googleapis") {
+				t.Fatal("failure text carries provider text or a URL")
+			}
+		})
+	}
+}
+
+func exchange(oauth *OAuth) error {
+	_, err := oauth.Exchange(context.Background(), "synthetic-code", oauth2.GenerateVerifier())
+	return err
+}
+
+func primary(oauth *OAuth) error {
+	_, err := oauth.PrimaryCalendar(context.Background(), "synthetic-access-token")
+	return err
 }

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	sourceapplication "github.com/AkatukiSora/personal-os/internal/source/application"
 	sourcedomain "github.com/AkatukiSora/personal-os/internal/source/domain"
 	"github.com/google/uuid"
@@ -204,6 +205,7 @@ func (s *server) createGoogleSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.beginGooglePending(r.Context(), source, state, verifier)
+	s.logger.GoogleAuthorizationStarted(observationFrom(r.Context()).request, diagnostics.OperationConnect)
 	http.Redirect(w, r, s.sources.AuthorizationURL(state, verifier), http.StatusSeeOther)
 }
 
@@ -238,6 +240,11 @@ func (s *server) connectGoogleSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.beginGooglePending(r.Context(), source, state, verifier)
+	operation := diagnostics.OperationReauthorize
+	if source.Connection == sourcedomain.ConnectionDisconnected {
+		operation = diagnostics.OperationConnect
+	}
+	s.logger.GoogleAuthorizationStarted(observationFrom(r.Context()).request, operation)
 	http.Redirect(w, r, s.sources.AuthorizationURL(state, verifier), http.StatusSeeOther)
 }
 
@@ -265,34 +272,59 @@ func (s *server) googleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		http.Error(w, "source connection rejected", http.StatusBadRequest)
+		s.rejectGoogleCallback(w, r, http.StatusBadRequest, "source connection rejected", diagnostics.PhasePending, diagnostics.ReasonInvalidParameters)
 		return
 	}
 	states, codes, providerErrors := query["state"], query["code"], query["error"]
-	if pending.state == "" || len(states) != 1 || !constantEqual(pending.state, states[0]) ||
-		pending.verifier == "" || pending.sourceID == (sourcedomain.ID{}) || pending.revision < 1 || pending.expiresAt == 0 ||
-		!s.clock.Now().Before(time.Unix(0, pending.expiresAt)) ||
-		pending.issuer != s.sessions.GetString(r.Context(), "issuer") || pending.subject != s.sessions.GetString(r.Context(), "subject") {
-		http.Error(w, "source connection rejected", http.StatusBadRequest)
+	var rejection diagnostics.Reason // zero (unknown) means the pending state is acceptable
+	switch {
+	case pending.state == "" || pending.verifier == "" || pending.sourceID == (sourcedomain.ID{}) || pending.revision < 1 || pending.expiresAt == 0:
+		rejection = diagnostics.ReasonPendingMissing
+	case len(states) != 1:
+		rejection = diagnostics.ReasonInvalidParameters
+	case !constantEqual(pending.state, states[0]):
+		rejection = diagnostics.ReasonStateMismatch
+	case !s.clock.Now().Before(time.Unix(0, pending.expiresAt)):
+		rejection = diagnostics.ReasonExpired
+	case pending.issuer != s.sessions.GetString(r.Context(), "issuer") || pending.subject != s.sessions.GetString(r.Context(), "subject"):
+		rejection = diagnostics.ReasonOwnerMismatch
+	}
+	if rejection != diagnostics.ReasonUnknown {
+		s.rejectGoogleCallback(w, r, http.StatusBadRequest, "source connection rejected", diagnostics.PhasePending, rejection)
 		return
 	}
 	if len(codes) > 1 || len(providerErrors) > 1 || (len(codes) == 1 && len(providerErrors) == 1) {
-		http.Error(w, "source connection rejected", http.StatusBadRequest)
+		s.rejectGoogleCallback(w, r, http.StatusBadRequest, "source connection rejected", diagnostics.PhasePending, diagnostics.ReasonInvalidParameters)
 		return
 	}
+	request := observationFrom(r.Context()).request
 	if len(providerErrors) == 1 && providerErrors[0] != "" {
+		s.logger.GoogleCallbackCompleted(request, diagnostics.CallbackResult{
+			Phase: diagnostics.PhaseAuthorization, Reason: diagnostics.ReasonProviderRejected, OAuthError: diagnostics.OAuthErrorFor(providerErrors[0]),
+		})
 		s.failGoogleConnection(w, r, "Google への接続は完了しませんでした。")
 		return
 	}
 	if len(codes) != 1 || codes[0] == "" {
-		http.Error(w, "source connection rejected", http.StatusUnauthorized)
+		s.rejectGoogleCallback(w, r, http.StatusUnauthorized, "source connection rejected", diagnostics.PhaseAuthorization, diagnostics.ReasonCodeMissing)
 		return
 	}
 	if s.sources == nil {
-		http.Error(w, "source management unavailable", http.StatusServiceUnavailable)
+		s.rejectGoogleCallback(w, r, http.StatusServiceUnavailable, "source management unavailable", diagnostics.PhaseSourceUpdate, diagnostics.ReasonSourceUnavailable)
 		return
 	}
 	if _, err := s.sources.Complete(r.Context(), pending.sourceID, pending.revision, pending.authEpoch, codes[0], pending.verifier); err != nil {
+		result := diagnostics.CallbackResult{Phase: diagnostics.PhaseSourceUpdate, Reason: diagnostics.ReasonSourceUnavailable}
+		var failure *sourceapplication.Failure
+		switch {
+		case errors.As(err, &failure):
+			result = failure.CallbackResult
+		case errors.Is(err, sourcedomain.ErrConflict):
+			result.Reason = diagnostics.ReasonRevisionConflict
+		case errors.Is(err, sourcedomain.ErrNotFound):
+			result.Reason = diagnostics.ReasonSourceNotFound
+		}
+		s.logger.GoogleCallbackCompleted(request, result)
 		switch {
 		case errors.Is(err, sourcedomain.ErrConflict), errors.Is(err, sourcedomain.ErrNotFound):
 			s.writeSourceError(w, err)
@@ -303,8 +335,16 @@ func (s *server) googleCallback(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	s.logger.GoogleCallbackCompleted(request, diagnostics.CallbackResult{Phase: diagnostics.PhaseComplete, Reason: diagnostics.ReasonSuccess})
 	s.sessions.Put(r.Context(), googleMessageKey, "Google Calendar を接続しました。取込は停止中です。")
 	http.Redirect(w, r, "/settings/sources", http.StatusSeeOther)
+}
+
+// rejectGoogleCallback writes the unchanged public response and records the
+// phase and fixed reason the callback ended with.
+func (s *server) rejectGoogleCallback(w http.ResponseWriter, r *http.Request, status int, message string, phase diagnostics.Phase, reason diagnostics.Reason) {
+	s.logger.GoogleCallbackCompleted(observationFrom(r.Context()).request, diagnostics.CallbackResult{Phase: phase, Reason: reason})
+	http.Error(w, message, status)
 }
 
 type googlePending struct {

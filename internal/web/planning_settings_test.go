@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/AkatukiSora/personal-os/internal/config"
+	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	planningapplication "github.com/AkatukiSora/personal-os/internal/planning/application"
 	planningdomain "github.com/AkatukiSora/personal-os/internal/planning/domain"
 	sourceapplication "github.com/AkatukiSora/personal-os/internal/source/application"
@@ -220,7 +221,8 @@ func newPlanningSettingsHarness(t *testing.T) *planningSettingsHarness {
 	if err != nil {
 		t.Fatalf("create calendar preferences service: %v", err)
 	}
-	handler := newHandlerWithSettings(cfg, newMemoryRepository(), provider, newSessionManager(memstore.New()), clock, planning, nil, calendarScreens)
+	logs := &logBuffer{}
+	handler := newHandlerWithSettings(diagnostics.New(logs, diagnostics.LevelDebug), cfg, newMemoryRepository(), provider, newSessionManager(memstore.New()), clock, planning, nil, calendarScreens)
 	app := httptest.NewTLSServer(handler)
 	t.Cleanup(app.Close)
 	jar, err := cookiejar.New(nil)
@@ -231,7 +233,7 @@ func newPlanningSettingsHarness(t *testing.T) *planningSettingsHarness {
 	client.Jar = jar
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &planningSettingsHarness{
-		webHarness: &webHarness{app: app, idp: idp, client: client, clock: clock, repo: newMemoryRepository()},
+		webHarness: &webHarness{app: app, idp: idp, client: client, clock: clock, repo: newMemoryRepository(), logs: logs},
 		repository: planningRepo, calendar: calendarRepo,
 	}
 }

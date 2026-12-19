@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	"github.com/AkatukiSora/personal-os/internal/source/domain"
 	"github.com/google/uuid"
 )
@@ -629,4 +631,100 @@ func TestRefreshAccessTokenRequiresReauthorizationOnlyForInvalidGrant(t *testing
 	if err != nil || unchanged.Connection != domain.ConnectionConnected || !unchanged.Enabled || unchanged.Revision != 3 {
 		t.Fatal("temporary provider failure changed the saved connection state")
 	}
+}
+
+type failingCompleteRepository struct {
+	*connectionRepositoryStub
+	err error
+}
+
+func (r failingCompleteRepository) CompleteConnection(context.Context, domain.ID, int64, int64, string, domain.Credential) (domain.Source, error) {
+	return domain.Source{}, r.err
+}
+
+// Contract: every way a Google connection can fail is reported with its own phase and reason, still matching the original sentinel.
+// Why: One generic "could not connect" message hid whether the code exchange, the granted scope, the refresh token, or the Calendar lookup failed.
+// Risk: Merged classifications send the owner to the wrong Google Cloud setting; keeping provider text or the cause would leak it into logs.
+func TestCompleteReportsEachConnectionFailureWithPhaseAndReason(t *testing.T) {
+	const providerText = "marker-provider-text"
+	scoped := func(o *googleOAuthStub) { o.exchange.Scopes = []string{GoogleCalendarScope} }
+	cases := []struct {
+		name   string
+		set    func(*googleOAuthStub)
+		kind   error
+		result diagnostics.CallbackResult
+	}{
+		{"code exchange rejected with an OAuth error", func(o *googleOAuthStub) {
+			o.exchangeErr = UpstreamFailure(diagnostics.ReasonExchangeFailed, diagnostics.OAuthErrorInvalidGrant, 400)
+		}, ErrAuthorizationRejected, diagnostics.CallbackResult{Phase: diagnostics.PhaseExchange, Reason: diagnostics.ReasonExchangeFailed, OAuthError: diagnostics.OAuthErrorInvalidGrant, UpstreamStatus: 400}},
+		{"code exchange failed without a response", func(o *googleOAuthStub) { o.exchangeErr = errors.New(providerText) },
+			ErrAuthorizationRejected, diagnostics.CallbackResult{Phase: diagnostics.PhaseExchange, Reason: diagnostics.ReasonExchangeFailed}},
+		{"adapter found no scope in the response", func(o *googleOAuthStub) {
+			o.exchangeErr = UpstreamFailure(diagnostics.ReasonScopeMissing, diagnostics.OAuthErrorNone, 0)
+		}, ErrAuthorizationRejected, diagnostics.CallbackResult{Phase: diagnostics.PhaseExchange, Reason: diagnostics.ReasonScopeMissing}},
+		{"no access token", func(o *googleOAuthStub) { scoped(o); o.exchange.AccessToken = "" },
+			ErrAuthorizationRejected, diagnostics.CallbackResult{Phase: diagnostics.PhaseExchange, Reason: diagnostics.ReasonAccessTokenMissing}},
+		{"empty scope", func(o *googleOAuthStub) { o.exchange.Scopes = nil },
+			ErrAuthorizationRejected, diagnostics.CallbackResult{Phase: diagnostics.PhaseExchange, Reason: diagnostics.ReasonScopeMissing}},
+		{"extra scope", func(o *googleOAuthStub) { o.exchange.Scopes = []string{GoogleCalendarScope, "profile"} },
+			ErrAuthorizationRejected, diagnostics.CallbackResult{Phase: diagnostics.PhaseExchange, Reason: diagnostics.ReasonScopeMismatch}},
+		{"no refresh token", func(o *googleOAuthStub) { scoped(o); o.exchange.RefreshToken = "" },
+			ErrAuthorizationRejected, diagnostics.CallbackResult{Phase: diagnostics.PhaseExchange, Reason: diagnostics.ReasonRefreshTokenMissing}},
+		{"primary calendar refused", func(o *googleOAuthStub) {
+			scoped(o)
+			o.primaryErr = UpstreamFailure(diagnostics.ReasonCalendarVerificationFailed, diagnostics.OAuthErrorNone, 403)
+		}, ErrCalendarVerification, diagnostics.CallbackResult{Phase: diagnostics.PhaseCalendarVerification, Reason: diagnostics.ReasonCalendarVerificationFailed, UpstreamStatus: 403}},
+		{"primary calendar response unusable", func(o *googleOAuthStub) { scoped(o); o.accountKey = "" },
+			ErrCalendarVerification, diagnostics.CallbackResult{Phase: diagnostics.PhaseCalendarVerification, Reason: diagnostics.ReasonInvalidResponse}},
+		{"different Google account", func(o *googleOAuthStub) { scoped(o); o.accountKey = "different-synthetic-account" },
+			domain.ErrConflict, diagnostics.CallbackResult{Phase: diagnostics.PhaseCalendarVerification, Reason: diagnostics.ReasonAccountMismatch}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repository, keyring, id := newConnectedSource(t, false)
+			oauth := &googleOAuthStub{
+				exchange:   OAuthTokens{AccessToken: "synthetic-access-token", RefreshToken: "synthetic-new-refresh-token"},
+				accountKey: "synthetic-calendar-account",
+			}
+			tc.set(oauth)
+			connections, err := NewConnections(repository, oauth, keyring)
+			if err != nil {
+				t.Fatal("create connection service")
+			}
+			_, err = connections.Complete(context.Background(), id, 3, 1, "synthetic-code", "synthetic-verifier")
+			var failure *Failure
+			if !errors.As(err, &failure) || failure.CallbackResult != tc.result {
+				t.Fatalf("failure = %+v, want %+v", failure, tc.result)
+			}
+			if !errors.Is(err, tc.kind) || strings.Contains(err.Error(), providerText) {
+				t.Fatal("failure lost its sentinel or carries provider text")
+			}
+		})
+	}
+
+	t.Run("credential not saved", func(t *testing.T) {
+		repository, keyring, id := newConnectedSource(t, false)
+		oauth := &googleOAuthStub{
+			exchange:   OAuthTokens{AccessToken: "synthetic-access-token", RefreshToken: "synthetic-new-refresh-token", Scopes: []string{GoogleCalendarScope}},
+			accountKey: "synthetic-calendar-account",
+		}
+		connections, err := NewConnections(failingCompleteRepository{repository, errors.New("marker-database-text")}, oauth, keyring)
+		if err != nil {
+			t.Fatal("create connection service")
+		}
+		_, err = connections.Complete(context.Background(), id, 3, 1, "synthetic-code", "synthetic-verifier")
+		var failure *Failure
+		if !errors.As(err, &failure) || failure.Phase != diagnostics.PhaseCredentialStorage || failure.Reason != diagnostics.ReasonCredentialSaveFailed ||
+			!errors.Is(err, ErrCredentialStorage) || strings.Contains(err.Error(), "marker") {
+			t.Fatal("a failed credential save was not reported as such without its cause")
+		}
+		conflicted, err := NewConnections(failingCompleteRepository{repository, domain.ErrConflict}, oauth, keyring)
+		if err != nil {
+			t.Fatal("create connection service")
+		}
+		_, err = conflicted.Complete(context.Background(), id, 3, 1, "synthetic-code", "synthetic-verifier")
+		if !errors.Is(err, domain.ErrConflict) || errors.As(err, &failure) {
+			t.Fatal("a revision conflict was not passed through for the caller to classify")
+		}
+	})
 }
