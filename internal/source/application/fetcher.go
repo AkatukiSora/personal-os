@@ -178,7 +178,6 @@ func (f *Fetcher) cycle(cycleCtx context.Context, run *cycleRun) error {
 				f.budgetInsufficient(cycleCtx, run)
 				return nil
 			}
-			run.totals.Sources++
 			run.sourceSlot++
 			id := uuid.UUID(source.ID)
 			if err := f.repository.AdvanceSchedulerCursor(cycleCtx, &id); err != nil {
@@ -387,6 +386,10 @@ func (f *Fetcher) fetchSource(ctx context.Context, run *cycleRun, source sourced
 	if source.Connection != sourcedomain.ConnectionConnected {
 		return nil
 	}
+	// Only a source whose fetch starts is counted, so a cycle that visits
+	// nothing but disconnected or reauthorization-waiting sources reports no
+	// sources fetched rather than a complete cycle.
+	run.totals.Sources++
 	sourceCtx, cancelSource := context.WithTimeout(ctx, fetchSourceBudget)
 	defer cancelSource()
 	catalogCtx, cancelCatalog := context.WithTimeout(sourceCtx, fetchPhaseBudget)

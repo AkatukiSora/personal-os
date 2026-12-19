@@ -374,7 +374,9 @@ LEFT JOIN public.source_calendars AS calendar
 WHERE source.id = $1`, uuid.UUID(sourceID), kind, calendarID).Scan(
 		&connection, &enabled, &currentRevision, &currentEpoch, &currentGeneration, &selected)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return r.conflict(ctx, diagnostics.ReasonGenerationConflict)
+		// BeginFetch stored the status row before this check, and the row is
+		// removed only with its source, so no row means the source was deleted.
+		return r.conflict(ctx, diagnostics.ReasonSourceNotFound)
 	}
 	if err != nil {
 		return persistenceError(err)

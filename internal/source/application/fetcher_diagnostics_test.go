@@ -124,6 +124,18 @@ func TestEveryCycleWritesOneFinalLineWithTheOutcomeItReached(t *testing.T) {
 			t.Fatalf("final line = %v", line)
 		}
 	})
+	t.Run("only a source that is waiting for reauthorization", func(t *testing.T) {
+		repository := newFetchRepositoryStub(true)
+		repository.source.Connection = sourcedomain.ConnectionReauth
+		fetcher, out := newObservedFetcher(t, repository, fetchAPIStub{})
+		if err := fetcher.Cycle(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		line := requireOneCycleLine(t, decodeLog(t, out))
+		if line["reason"] == "complete" || line["source_count"] != float64(0) {
+			t.Fatalf("final line = %v, want no source counted as fetched", line)
+		}
+	})
 	t.Run("a source with no selected calendar", func(t *testing.T) {
 		repository := newFetchRepositoryStub(true)
 		fetcher, out := newObservedFetcher(t, repository, fetchAPIStub{})
@@ -399,7 +411,10 @@ func TestRunReportsCleanupFailureWithoutDeletionAndNormalStop(t *testing.T) {
 		t.Fatal("the first cycle did not start")
 	}
 	select {
-	case <-done:
+	case err := <-done:
+		if err != nil {
+			t.Fatal("the fetch loop returned an error")
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the loop did not stop after its context was cancelled")
 	}
