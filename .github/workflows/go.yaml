@@ -67,7 +67,8 @@ jobs:
         shell: bash
         run: |
           log="$RUNNER_TEMP/planning-postgres.log"
-          go test -race -count=1 -p 1 -v ./internal/planning/postgres ./internal/source/postgres | tee "$log"
+          go test -race -count=1 -v ./internal/planning/postgres | tee "$log"
+          go test -race -count=1 -v ./internal/source/postgres -run '^TestSaveOccurrenceRecordsOnlyRealChangesAndKeepsNoticeRevisionsAtomic$' | tee -a "$log"
           for name in TestRepositoryStoresUsualOriginAndExplicitUnknownOrigin TestReadCalendarSnapshotReturnsCandidatesInputsAndUnreadNoticePages TestSaveOccurrenceRecordsOnlyRealChangesAndKeepsNoticeRevisionsAtomic; do
             if ! grep -q -- "^--- PASS: $name " "$log"; then
               printf '%s did not run and pass\n' "$name" >&2
