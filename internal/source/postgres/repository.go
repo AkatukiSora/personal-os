@@ -60,6 +60,7 @@ func (r *Repository) CheckSchema(ctx context.Context) error {
 		`SELECT source_id, calendar_id, occurrence_id, recurring_event_id, summary, location, time_zone, start_at, end_at, start_date, end_date, original_start_at, original_start_date, provider_status, provider_updated_at, end_time_unspecified, recurrence, attendees_omitted, self_response, confirmed_at, last_confirmed_at, last_attempt_at, last_confirmed_generation, last_generation, lookup_state, error_code FROM public.calendar_occurrences LIMIT 0`,
 		`SELECT singleton, display_timezone, revision, scheduler_source_cursor, updated_at FROM public.calendar_preferences LIMIT 0`,
 		`SELECT source_id, revision, label, enabled, target_calendar_ids, display_timezone, changed_at FROM public.source_settings_history LIMIT 0`,
+		`SELECT source_id, calendar_id, occurrence_id, before_snapshot, after_snapshot, notice_revision, acknowledged_revision, changed_at FROM public.planning_occurrence_changes LIMIT 0`,
 	}, []string{`SELECT 1 FROM public.calendar_preferences WHERE singleton`})
 }
 

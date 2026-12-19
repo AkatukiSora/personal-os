@@ -77,6 +77,30 @@ func TestOverrideValuesRejectContradictoryTravelFields(t *testing.T) {
 	}
 }
 
+// Contract: ADR-0097 / explicit-origin-unknown
+// Why: "Unknown origin" is its own choice; it cannot also name an origin or declare that no travel is needed.
+// Risk: A contradictory pair would store a value whose meaning depends on which field a later reader checks first.
+func TestOriginValuesRejectContradictoryAndInvalidInput(t *testing.T) {
+	noTravel, travel := false, true
+	for name, values := range map[string]OverrideValues{
+		"unknown with an alias":     {OriginUnknown: true, OriginAlias: stringPointer("Home")},
+		"unknown without any trip":  {OriginUnknown: true, TravelRequired: &noTravel},
+		"control character in name": {OriginAlias: stringPointer("Ho\nme")},
+	} {
+		if _, err := NewOverrideValues(values); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%s was accepted", name)
+		}
+	}
+	if _, err := NewOverrideValues(OverrideValues{OriginUnknown: true, TravelRequired: &travel}); err != nil {
+		t.Fatal("unknown origin for an event that needs travel was rejected")
+	}
+	for _, alias := range []string{"", strings.Repeat("a", 4097)} {
+		if _, err := NewPreferenceValues(PreferenceValues{OriginAlias: &alias}); !errors.Is(err, ErrInvalid) {
+			t.Fatal("an empty or oversized usual origin was accepted")
+		}
+	}
+}
+
 // Contract: ADR-0096 / override-confirmed-content
 // Why: Saving against changed occurrence content must not reuse an old confirmation.
 // Risk: A moved or retyped Calendar event can leave its saved override attached to content the owner did not review.

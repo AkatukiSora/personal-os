@@ -514,7 +514,7 @@ SELECT table_name,
        has_table_privilege(current_user, 'public.' || table_name, 'UPDATE'),
        has_table_privilege(current_user, 'public.' || table_name, 'DELETE'),
        has_table_privilege(current_user, 'public.' || table_name, 'TRUNCATE')
-FROM unnest(ARRAY['planning_preferences', 'planning_routes', 'planning_overrides', 'planning_settings_history']) AS tables(table_name)`)
+FROM unnest(ARRAY['planning_preferences', 'planning_routes', 'planning_overrides', 'planning_settings_history', 'planning_occurrence_changes']) AS tables(table_name)`)
 	if err != nil {
 		t.Fatalf("inspect planning table privileges: %v", err)
 	}
@@ -534,7 +534,7 @@ FROM unnest(ARRAY['planning_preferences', 'planning_routes', 'planning_overrides
 	if err := rows.Err(); err != nil {
 		t.Fatalf("iterate planning table privileges: %v", err)
 	}
-	if count != 4 {
+	if count != 5 {
 		t.Fatal("runtime privilege check did not cover all planning tables")
 	}
 	var captureSelect, captureInsert, captureUpdate, captureDelete bool

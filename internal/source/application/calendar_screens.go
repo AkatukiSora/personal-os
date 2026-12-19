@@ -102,17 +102,22 @@ func (s *CalendarScreens) Overview(ctx context.Context, now time.Time) (Calendar
 	if err != nil {
 		return CalendarOverview{}, err
 	}
-	for _, status := range overview.Statuses {
-		if status.StartedAt != nil && (overview.LatestAttemptAt == nil || status.StartedAt.After(*overview.LatestAttemptAt)) {
+	overview.SummarizeStatuses()
+	return overview, nil
+}
+
+// SummarizeStatuses sets the latest attempt and success times from the fetch statuses.
+func (o *CalendarOverview) SummarizeStatuses() {
+	for _, status := range o.Statuses {
+		if status.StartedAt != nil && (o.LatestAttemptAt == nil || status.StartedAt.After(*o.LatestAttemptAt)) {
 			value := *status.StartedAt
-			overview.LatestAttemptAt = &value
+			o.LatestAttemptAt = &value
 		}
-		if status.LastSuccessAt != nil && (overview.LastSuccessAt == nil || status.LastSuccessAt.After(*overview.LastSuccessAt)) {
+		if status.LastSuccessAt != nil && (o.LastSuccessAt == nil || status.LastSuccessAt.After(*o.LastSuccessAt)) {
 			value := *status.LastSuccessAt
-			overview.LastSuccessAt = &value
+			o.LastSuccessAt = &value
 		}
 	}
-	return overview, nil
 }
 
 func (s *CalendarScreens) Preferences(ctx context.Context) (calendardomain.Preferences, error) {
