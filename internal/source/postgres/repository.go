@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
+	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	"github.com/AkatukiSora/personal-os/internal/schemacheck"
 	"github.com/AkatukiSora/personal-os/internal/source/application"
 	sourcedomain "github.com/AkatukiSora/personal-os/internal/source/domain"
@@ -25,13 +26,23 @@ var _ application.Repository = (*Repository)(nil)
 var _ application.ConnectionRepository = (*Repository)(nil)
 
 type Repository struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	observer *diagnostics.Database
 }
 
 func Open(ctx context.Context, databaseURL string) (*Repository, error) {
+	return OpenObserved(ctx, databaseURL, nil)
+}
+
+// OpenObserved opens the pool with observer as its pgx tracer and as the
+// recorder of the repository's own conflicts. A nil observer records nothing.
+func OpenObserved(ctx context.Context, databaseURL string, observer *diagnostics.Database) (*Repository, error) {
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse PostgreSQL configuration: %w", err)
+	}
+	if observer != nil {
+		config.ConnConfig.Tracer = observer
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
@@ -41,7 +52,7 @@ func Open(ctx context.Context, databaseURL string) (*Repository, error) {
 		pool.Close()
 		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
 	}
-	return &Repository{pool: pool}, nil
+	return &Repository{pool: pool, observer: observer}, nil
 }
 
 func (r *Repository) Close() {
@@ -65,6 +76,7 @@ func (r *Repository) CheckSchema(ctx context.Context) error {
 }
 
 func (r *Repository) CreateSource(ctx context.Context, source sourcedomain.Source) (sourcedomain.Source, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceCreate)
 	if _, err := sourcedomain.NewGoogleCalendarSource(source.ID, source.Label); err != nil || source.Kind != sourcedomain.GoogleCalendar ||
 		source.Connection != sourcedomain.ConnectionDisconnected || source.Enabled || source.Revision != 1 || source.AuthEpoch != 0 || source.AccountKey != nil {
 		return sourcedomain.Source{}, sourcedomain.ErrInvalidSource
@@ -82,6 +94,7 @@ RETURNING id::text, kind, label, account_key, connection_state, enabled, revisio
 }
 
 func (r *Repository) ListSources(ctx context.Context, after *sourcedomain.ID, limit int) ([]sourcedomain.Source, bool, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceList)
 	if limit < 1 || limit > 20 || after != nil && *after == (sourcedomain.ID{}) {
 		return nil, false, sourcedomain.ErrInvalidSource
 	}
@@ -120,6 +133,7 @@ LIMIT $2`, afterID, limit+1)
 }
 
 func (r *Repository) GetSource(ctx context.Context, id sourcedomain.ID) (sourcedomain.Source, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceGet)
 	source, err := scanSource(r.pool.QueryRow(ctx, `
 SELECT id::text, kind, label, account_key, connection_state, enabled, revision, auth_epoch,
        catalog_page_token, catalog_sweep_started_at, catalog_sweep_ended_at, calendar_cursor,
@@ -135,6 +149,7 @@ FROM public.external_sources WHERE id = $1`, uuid.UUID(id)))
 }
 
 func (r *Repository) CompleteConnection(ctx context.Context, id sourcedomain.ID, expectedRevision, expectedAuthEpoch int64, accountKey string, credential sourcedomain.Credential) (sourcedomain.Source, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceCompleteConnection)
 	if id == (sourcedomain.ID{}) || expectedRevision < 1 || expectedRevision == math.MaxInt64 || expectedAuthEpoch < 0 || expectedAuthEpoch == math.MaxInt64 ||
 		accountKey == "" || len(accountKey) > 2048 || !utf8.ValidString(accountKey) || strings.ContainsRune(accountKey, 0) || credential.SourceID != id {
 		return sourcedomain.Source{}, sourcedomain.ErrInvalidSource
@@ -158,7 +173,7 @@ RETURNING id::text, kind, label, account_key, connection_state, enabled, revisio
           catalog_page_token, catalog_sweep_started_at, catalog_sweep_ended_at, calendar_cursor,
           created_at, updated_at`, uuid.UUID(id), expectedRevision, expectedAuthEpoch, accountKey))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return sourcedomain.Source{}, sourcedomain.ErrConflict
+		return sourcedomain.Source{}, r.conflict(ctx, diagnostics.ReasonRevisionConflict)
 	}
 	if err != nil {
 		return sourcedomain.Source{}, persistenceError(err)
@@ -180,6 +195,7 @@ SET key_id = EXCLUDED.key_id, ciphertext = EXCLUDED.ciphertext,
 }
 
 func (r *Repository) PauseSource(ctx context.Context, id sourcedomain.ID, expectedRevision int64) (sourcedomain.Source, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourcePause)
 	if id == (sourcedomain.ID{}) || expectedRevision < 1 || expectedRevision == math.MaxInt64 {
 		return sourcedomain.Source{}, sourcedomain.ErrInvalidSource
 	}
@@ -200,6 +216,7 @@ RETURNING id::text, kind, label, account_key, connection_state, enabled, revisio
 }
 
 func (r *Repository) ResumeSource(ctx context.Context, id sourcedomain.ID, expectedRevision int64) (sourcedomain.Source, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceResume)
 	if id == (sourcedomain.ID{}) || expectedRevision < 1 || expectedRevision == math.MaxInt64 {
 		return sourcedomain.Source{}, sourcedomain.ErrInvalidSource
 	}
@@ -229,6 +246,7 @@ RETURNING source.id::text, source.kind, source.label, source.account_key, source
 }
 
 func (r *Repository) DisconnectSource(ctx context.Context, id sourcedomain.ID, expectedRevision int64) (sourcedomain.Source, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceDisconnect)
 	if id == (sourcedomain.ID{}) || expectedRevision < 1 || expectedRevision == math.MaxInt64 {
 		return sourcedomain.Source{}, sourcedomain.ErrInvalidSource
 	}
@@ -261,6 +279,7 @@ RETURNING id::text, kind, label, account_key, connection_state, enabled, revisio
 }
 
 func (r *Repository) MarkReauthRequired(ctx context.Context, id sourcedomain.ID, expectedAuthEpoch int64) error {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceMarkReauthRequired)
 	if id == (sourcedomain.ID{}) || expectedAuthEpoch < 0 {
 		return sourcedomain.ErrInvalidSource
 	}
@@ -273,12 +292,13 @@ WHERE id = $1 AND auth_epoch = $2 AND connection_state = 'connected' AND revisio
 		return persistenceError(err)
 	}
 	if tag.RowsAffected() != 1 {
-		return sourcedomain.ErrConflict
+		return r.conflict(ctx, diagnostics.ReasonAuthEpochConflict)
 	}
 	return nil
 }
 
 func (r *Repository) SaveCredential(ctx context.Context, credential sourcedomain.Credential) error {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceSaveCredential)
 	credential.UpdatedAt = time.Now().UTC()
 	if _, err := sourcedomain.RestoreCredential(credential); err != nil {
 		return err
@@ -294,12 +314,13 @@ WHERE credential.source_id = $1 AND credential.auth_epoch = $5
 		return persistenceError(err)
 	}
 	if tag.RowsAffected() != 1 {
-		return sourcedomain.ErrConflict
+		return r.conflict(ctx, diagnostics.ReasonAuthEpochConflict)
 	}
 	return nil
 }
 
 func (r *Repository) GetCredential(ctx context.Context, id sourcedomain.ID) (sourcedomain.Credential, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceGetCredential)
 	credential, err := scanCredential(r.pool.QueryRow(ctx, `
 SELECT credential.source_id::text, credential.key_id, credential.ciphertext,
        credential.auth_epoch, credential.updated_at
@@ -317,6 +338,7 @@ WHERE credential.source_id = $1`, uuid.UUID(id)))
 }
 
 func (r *Repository) SaveCalendar(ctx context.Context, calendar calendardomain.Calendar, revision, authEpoch, generation int64) error {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceSaveCalendar)
 	calendar, err := calendardomain.RestoreCalendar(calendar)
 	if err != nil {
 		return err
@@ -340,7 +362,7 @@ FROM public.external_sources WHERE id = $1 FOR UPDATE`, calendar.SourceID).Scan(
 		return persistenceError(err)
 	}
 	if connection != string(sourcedomain.ConnectionConnected) || currentRevision != revision || currentEpoch != authEpoch {
-		return sourcedomain.ErrConflict
+		return r.conflict(ctx, staleReason(currentRevision, currentEpoch, revision, authEpoch))
 	}
 	var currentGeneration int64
 	if err := tx.QueryRow(ctx, `
@@ -348,12 +370,12 @@ SELECT generation FROM public.source_status
 WHERE source_id = $1 AND kind = 'catalog' AND calendar_id = '' AND revision = $2 AND auth_epoch = $3`,
 		calendar.SourceID, revision, authEpoch).Scan(&currentGeneration); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return sourcedomain.ErrConflict
+			return r.conflict(ctx, diagnostics.ReasonGenerationConflict)
 		}
 		return persistenceError(err)
 	}
 	if currentGeneration != generation {
-		return sourcedomain.ErrConflict
+		return r.conflict(ctx, diagnostics.ReasonGenerationConflict)
 	}
 	_, err = tx.Exec(ctx, `
 INSERT INTO public.source_calendars
@@ -375,6 +397,7 @@ SET name = EXCLUDED.name, time_zone = EXCLUDED.time_zone, access_role = EXCLUDED
 }
 
 func (r *Repository) GetPreferences(ctx context.Context) (calendardomain.Preferences, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceGetPreferences)
 	preferences, err := scanPreferences(r.pool.QueryRow(ctx, `
 SELECT display_timezone, revision, scheduler_source_cursor::text, updated_at
 FROM public.calendar_preferences WHERE singleton`))
@@ -388,6 +411,7 @@ FROM public.calendar_preferences WHERE singleton`))
 }
 
 func (r *Repository) UpdatePreferences(ctx context.Context, sourceID sourcedomain.ID, expectedSourceRevision, expectedPreferencesRevision int64, timezone string) (calendardomain.Preferences, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceUpdatePreferences)
 	if sourceID == (sourcedomain.ID{}) || expectedSourceRevision < 1 || expectedPreferencesRevision < 1 || expectedPreferencesRevision == math.MaxInt64 || !validTimezone(timezone) {
 		return calendardomain.Preferences{}, calendardomain.ErrCorruptCalendar
 	}
@@ -404,14 +428,14 @@ func (r *Repository) UpdatePreferences(ctx context.Context, sourceID sourcedomai
 		return calendardomain.Preferences{}, persistenceError(err)
 	}
 	if currentSourceRevision != expectedSourceRevision {
-		return calendardomain.Preferences{}, sourcedomain.ErrConflict
+		return calendardomain.Preferences{}, r.conflict(ctx, diagnostics.ReasonRevisionConflict)
 	}
 	preferences, err := scanPreferences(tx.QueryRow(ctx, `
 UPDATE public.calendar_preferences SET display_timezone = $1, revision = revision + 1, updated_at = now()
 WHERE singleton AND revision = $2
 RETURNING display_timezone, revision, scheduler_source_cursor::text, updated_at`, timezone, expectedPreferencesRevision))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return calendardomain.Preferences{}, sourcedomain.ErrConflict
+		return calendardomain.Preferences{}, r.conflict(ctx, diagnostics.ReasonRevisionConflict)
 	}
 	if err != nil {
 		return calendardomain.Preferences{}, persistenceError(err)
@@ -423,6 +447,7 @@ RETURNING display_timezone, revision, scheduler_source_cursor::text, updated_at`
 }
 
 func (r *Repository) UpdateDisplayTimezone(ctx context.Context, expectedPreferencesRevision int64, timezone string) (calendardomain.Preferences, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceUpdateDisplayTimezone)
 	if expectedPreferencesRevision < 1 || expectedPreferencesRevision == math.MaxInt64 || !validTimezone(timezone) {
 		return calendardomain.Preferences{}, calendardomain.ErrCorruptCalendar
 	}
@@ -439,7 +464,7 @@ RETURNING display_timezone, revision, scheduler_source_cursor::text, updated_at`
 		if !exists {
 			return calendardomain.Preferences{}, ErrCorruptData
 		}
-		return calendardomain.Preferences{}, sourcedomain.ErrConflict
+		return calendardomain.Preferences{}, r.conflict(ctx, diagnostics.ReasonRevisionConflict)
 	}
 	if err != nil {
 		return calendardomain.Preferences{}, persistenceError(err)
@@ -448,6 +473,7 @@ RETURNING display_timezone, revision, scheduler_source_cursor::text, updated_at`
 }
 
 func (r *Repository) AdvanceSchedulerCursor(ctx context.Context, sourceID *uuid.UUID) error {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceAdvanceSchedulerCursor)
 	var id any
 	if sourceID != nil {
 		if *sourceID == uuid.Nil {
@@ -509,6 +535,7 @@ func (r *Repository) DeleteSource(ctx context.Context, id sourcedomain.ID) error
 }
 
 func (r *Repository) DeleteSourceAtRevision(ctx context.Context, id sourcedomain.ID, expectedRevision int64) error {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceDeleteAtRevision)
 	if id == (sourcedomain.ID{}) || expectedRevision < 1 {
 		return sourcedomain.ErrInvalidSource
 	}
@@ -524,10 +551,11 @@ func (r *Repository) DeleteSourceAtRevision(ctx context.Context, id sourcedomain
 	} else if err != nil {
 		return err
 	}
-	return sourcedomain.ErrConflict
+	return r.conflict(ctx, diagnostics.ReasonRevisionConflict)
 }
 
 func (r *Repository) CleanupExpiredOccurrences(ctx context.Context, now time.Time) (int64, error) {
+	ctx = diagnostics.WithOperation(ctx, diagnostics.OperationSourceCleanupExpired)
 	if now.IsZero() {
 		return 0, calendardomain.ErrCorruptCalendar
 	}
@@ -632,7 +660,23 @@ func classifySourceRevision(ctx context.Context, repository *Repository, id sour
 	} else if err != nil {
 		return err
 	}
+	return repository.conflict(ctx, diagnostics.ReasonRevisionConflict)
+}
+
+// conflict records a stale or contradicted write at the point it is decided
+// and returns the domain error callers handle. It names no row.
+func (r *Repository) conflict(ctx context.Context, reason diagnostics.Reason) error {
+	r.observer.Conflict(ctx, reason)
 	return sourcedomain.ErrConflict
+}
+
+// staleReason says which stored token a write no longer matches: the source's
+// authorization epoch when only that changed, else its revision.
+func staleReason(currentRevision, currentEpoch, revision, authEpoch int64) diagnostics.Reason {
+	if currentRevision == revision && currentEpoch != authEpoch {
+		return diagnostics.ReasonAuthEpochConflict
+	}
+	return diagnostics.ReasonRevisionConflict
 }
 
 func persistenceError(err error) error {

@@ -34,6 +34,9 @@ type CalendarAPI interface {
 type ProviderError struct {
 	Code             sourcedomain.FetchError
 	InvalidPageToken bool
+	// Status is the HTTP status of the response that caused the error, or 0
+	// when no response was received. It is kept only for diagnostics.
+	Status int
 }
 
 func (ProviderError) Error() string { return "calendar provider request failed" }

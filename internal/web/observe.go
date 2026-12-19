@@ -86,6 +86,9 @@ func observe(logger *diagnostics.Logger, mux *http.ServeMux, next http.Handler) 
 				panic(http.ErrAbortHandler)
 			}
 		}()
-		next.ServeHTTP(recorder, r.WithContext(context.WithValue(r.Context(), observationKey{}, observed)))
+		// The request ID also goes into the context so database events caused by
+		// this request carry it.
+		requestCtx := diagnostics.WithRequest(context.WithValue(r.Context(), observationKey{}, observed), observed.request)
+		next.ServeHTTP(recorder, r.WithContext(requestCtx))
 	})
 }

@@ -12,12 +12,17 @@ const (
 	PhaseCredentialStorage
 	PhaseSourceUpdate
 	PhaseComplete
+	// Fetch phases of one cycle.
+	PhaseCatalog
+	PhaseEvents
+	PhaseRecheck
 )
 
 var phaseNames = [...]string{
 	PhaseUnknown: "unknown", PhasePending: "pending", PhaseAuthorization: "authorization", PhaseExchange: "exchange",
 	PhaseCalendarVerification: "calendar_verification", PhaseCredentialStorage: "credential_storage",
 	PhaseSourceUpdate: "source_update", PhaseComplete: "complete",
+	PhaseCatalog: "catalog", PhaseEvents: "events", PhaseRecheck: "recheck",
 }
 
 func (p Phase) name() string { return name(phaseNames[:], int(p)) }

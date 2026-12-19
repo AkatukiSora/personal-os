@@ -117,9 +117,13 @@ func (o *OAuth) Refresh(ctx context.Context, refreshToken string) (application.O
 	if err != nil {
 		var retrieveError *oauth2.RetrieveError
 		if errors.As(err, &retrieveError) && retrieveError.ErrorCode == "invalid_grant" {
-			return application.OAuthTokens{}, application.ErrReauthorizationRequired
+			status := 0
+			if retrieveError.Response != nil {
+				status = retrieveError.Response.StatusCode
+			}
+			return application.OAuthTokens{}, application.RefreshRejected(status)
 		}
-		return application.OAuthTokens{}, errors.New("calendar token refresh failed")
+		return application.OAuthTokens{}, upstreamFailure(err, diagnostics.ReasonRefreshFailed)
 	}
 	return application.OAuthTokens{AccessToken: token.AccessToken, RefreshToken: token.RefreshToken, ExpiresAt: token.Expiry}, nil
 }

@@ -59,6 +59,7 @@ type Connections struct {
 	tokensMu           sync.Mutex
 	accessTokens       map[domain.ID]cachedAccessToken
 	unauthorizedTokens map[unauthorizedTokenKey]unauthorizedAccessToken
+	logger             *diagnostics.Logger
 }
 
 type cachedAccessToken struct {
@@ -86,6 +87,11 @@ func NewConnections(repository ConnectionRepository, oauth GoogleOAuth, keyring 
 		accessTokens: make(map[domain.ID]cachedAccessToken), unauthorizedTokens: make(map[unauthorizedTokenKey]unauthorizedAccessToken),
 	}, nil
 }
+
+// Observe sends token refresh results to the log. It is called once while the
+// application is wired, before any request or fetch cycle; without it nothing
+// is logged.
+func (c *Connections) Observe(logger *diagnostics.Logger) { c.logger = logger }
 
 func (c *Connections) List(ctx context.Context, after *domain.ID) ([]domain.Source, bool, error) {
 	return c.repository.ListSources(ctx, after, 20)
@@ -267,19 +273,38 @@ func (c *Connections) refreshAccessToken(ctx context.Context, id domain.ID, allo
 	}
 	refreshToken, err := c.keyring.DecryptRefreshToken(credential)
 	if err != nil {
+		c.logger.GoogleTokenRefreshCompleted(ctx, diagnostics.RefreshResult{Reason: diagnostics.ReasonCredentialUnavailable})
 		return "", errors.New("calendar credential unavailable")
 	}
 	refreshCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	refreshStarted := time.Now()
 	tokens, err := c.oauth.Refresh(refreshCtx, refreshToken)
+	// What the token endpoint said, if it answered: an OAuth error code and a
+	// status, never its text.
+	refresh := diagnostics.RefreshResult{Elapsed: time.Since(refreshStarted)}
+	var upstream *Failure
+	if errors.As(err, &upstream) {
+		refresh.OAuthError, refresh.UpstreamStatus = upstream.OAuthError, upstream.UpstreamStatus
+	}
+	report := func(reason diagnostics.Reason) {
+		refresh.Reason = reason
+		c.logger.GoogleTokenRefreshCompleted(ctx, refresh)
+	}
 	if errors.Is(err, ErrReauthorizationRequired) {
 		if err := c.repository.MarkReauthRequired(ctx, id, source.AuthEpoch); err != nil {
+			// Google rejected the token, but the source was not stored as
+			// needing reauthorization, so that is not reported.
+			report(refreshStateFailure(err))
 			return "", err
 		}
+		report(diagnostics.ReasonInvalidGrant)
+		c.logger.GoogleReauthorizationRequired(ctx, diagnostics.ReasonInvalidGrant)
 		c.clearAccessToken(id)
 		return "", ErrReauthorizationRequired
 	}
 	if err != nil || tokens.AccessToken == "" {
+		report(diagnostics.ReasonRefreshFailed)
 		return "", errors.New("calendar token refresh failed")
 	}
 	rotatedRefreshToken := tokens.RefreshToken
@@ -289,21 +314,26 @@ func (c *Connections) refreshAccessToken(ctx context.Context, id domain.ID, allo
 	if rotatedRefreshToken != refreshToken || c.keyring.NeedsReencryption(credential) {
 		updatedCredential, err := c.keyring.EncryptRefreshToken(id, rotatedRefreshToken)
 		if err != nil {
+			report(diagnostics.ReasonCredentialUpdateFailed)
 			return "", errors.New("calendar credential update failed")
 		}
 		updatedCredential.AuthEpoch = credential.AuthEpoch
 		if err := c.repository.SaveCredential(ctx, updatedCredential); err != nil {
+			report(refreshStateFailure(err))
 			return "", errors.New("calendar credential update failed")
 		}
 	}
 	current, err := c.repository.GetSource(ctx, id)
 	if err != nil {
+		report(refreshStateFailure(err))
 		return "", err
 	}
 	if current.Revision != source.Revision || current.AuthEpoch != source.AuthEpoch || current.Connection != domain.ConnectionConnected ||
 		!allowPaused && !current.Enabled {
+		report(diagnostics.ReasonRevisionConflict)
 		return "", domain.ErrConflict
 	}
+	report(diagnostics.ReasonSuccess)
 	c.tokensMu.Lock()
 	for key, state := range c.unauthorizedTokens {
 		if key.sourceID == id && state.failed != "" {
@@ -337,6 +367,7 @@ func (c *Connections) InvalidateAccessToken(ctx context.Context, id domain.ID, k
 		if err := c.repository.MarkReauthRequired(ctx, id, source.AuthEpoch); err != nil {
 			return err
 		}
+		c.logger.GoogleReauthorizationRequired(ctx, diagnostics.ReasonAccessTokenRejected)
 		c.clearAccessToken(id)
 		return ErrReauthorizationRequired
 	}
@@ -393,6 +424,15 @@ func (c *Connections) refreshLock(id domain.ID) *sync.Mutex {
 		c.locks[id] = lock
 	}
 	return lock
+}
+
+// refreshStateFailure classifies a failure to store or re-read the source
+// after a token refresh: the source changed or went away, or the store failed.
+func refreshStateFailure(err error) diagnostics.Reason {
+	if errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrNotFound) {
+		return diagnostics.ReasonRevisionConflict
+	}
+	return diagnostics.ReasonCredentialUpdateFailed
 }
 
 func hasOnlyCalendarReadScope(scopes []string) bool {

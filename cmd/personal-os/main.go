@@ -60,11 +60,12 @@ type checkedRepository interface {
 	CheckSchema(context.Context) error
 }
 
-// openDatabase opens one PostgreSQL pool and probes its schema. On failure it
-// has already logged the reason and the caller only stops.
-func openDatabase[R checkedRepository](ctx context.Context, logger *diagnostics.Logger, operation diagnostics.Operation, open func(context.Context, string) (R, error), databaseURL string) (R, bool) {
+// openDatabase opens one PostgreSQL pool, observed by observer once started,
+// and probes its schema. On failure it has already logged the reason and the
+// caller only stops.
+func openDatabase[R checkedRepository](ctx context.Context, logger *diagnostics.Logger, operation diagnostics.Operation, open func(context.Context, string, *diagnostics.Database) (R, error), databaseURL string, observer *diagnostics.Database) (R, bool) {
 	var none R
-	repository, err := open(ctx, databaseURL)
+	repository, err := open(ctx, databaseURL, observer)
 	if err != nil {
 		logger.StartupDatabaseFailed(operation, diagnostics.ClassifyDatabase(err))
 		return none, false
@@ -126,13 +127,15 @@ func serve() (ok bool) {
 	ctx, cancel := context.WithCancel(signalCtx)
 	defer cancel()
 
-	repository, opened := openDatabase(ctx, logger, diagnostics.OperationCaptureDB, postgres.Open, cfg.DatabaseURL)
+	captureObserver := logger.Database(diagnostics.OperationCaptureDB)
+	repository, opened := openDatabase(ctx, logger, diagnostics.OperationCaptureDB, postgres.OpenObserved, cfg.DatabaseURL, captureObserver)
 	if !opened {
 		return false
 	}
 	defer repository.Close()
 
-	sourceRepository, opened := openDatabase(ctx, logger, diagnostics.OperationSourceDB, sourcepostgres.Open, cfg.DatabaseURL)
+	sourceObserver := logger.Database(diagnostics.OperationSourceDB)
+	sourceRepository, opened := openDatabase(ctx, logger, diagnostics.OperationSourceDB, sourcepostgres.OpenObserved, cfg.DatabaseURL, sourceObserver)
 	if !opened {
 		return false
 	}
@@ -142,11 +145,17 @@ func serve() (ok bool) {
 		logger.StartupFailed(diagnostics.OperationCalendarScreens, diagnostics.ReasonInitializationFailed)
 		return false
 	}
-	planningRepository, opened := openDatabase(ctx, logger, diagnostics.OperationPlanningDB, planningpostgres.Open, cfg.DatabaseURL)
+	planningObserver := logger.Database(diagnostics.OperationPlanningDB)
+	planningRepository, opened := openDatabase(ctx, logger, diagnostics.OperationPlanningDB, planningpostgres.OpenObserved, cfg.DatabaseURL, planningObserver)
 	if !opened {
 		return false
 	}
 	defer planningRepository.Close()
+	// Startup is reported by its own events; from here on a slow or failed
+	// statement and a lost connection are reported as database events.
+	captureObserver.Start()
+	sourceObserver.Start()
+	planningObserver.Start()
 	planning := planningapplication.NewPlanning(planningRepository)
 
 	var sourceConnections *application.Connections
@@ -162,7 +171,8 @@ func serve() (ok bool) {
 			logger.StartupFailed(diagnostics.OperationGoogleConnections, diagnostics.ReasonInitializationFailed)
 			return false
 		}
-		fetcher, err = application.NewFetcher(sourceRepository, sourceConnections, googlecalendar.NewCalendarClient(nil))
+		sourceConnections.Observe(logger)
+		fetcher, err = application.NewFetcher(sourceRepository, sourceConnections, googlecalendar.NewCalendarClient(nil), logger)
 		if err != nil {
 			logger.StartupFailed(diagnostics.OperationGoogleFetcher, diagnostics.ReasonInitializationFailed)
 			return false

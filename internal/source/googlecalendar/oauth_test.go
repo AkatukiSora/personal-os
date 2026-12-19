@@ -173,6 +173,10 @@ func TestOAuthFailuresAreClassifiedFromTypesAndStatusOnly(t *testing.T) {
 			diagnostics.CallbackResult{Reason: diagnostics.ReasonExchangeFailed, OAuthError: diagnostics.OAuthErrorInvalidGrant, UpstreamStatus: 400}},
 		{"unknown error code", exchange, respond(400, `{"error":"`+marker+`"}`),
 			diagnostics.CallbackResult{Reason: diagnostics.ReasonExchangeFailed, OAuthError: diagnostics.OAuthErrorOther, UpstreamStatus: 400}},
+		{"refresh rejected as invalid_grant", refresh, respond(400, `{"error":"invalid_grant","error_description":"`+marker+`"}`),
+			diagnostics.CallbackResult{Reason: diagnostics.ReasonInvalidGrant, OAuthError: diagnostics.OAuthErrorInvalidGrant, UpstreamStatus: 400}},
+		{"refresh during a Google outage", refresh, respond(503, `{"error":"temporarily_unavailable","error_description":"`+marker+`"}`),
+			diagnostics.CallbackResult{Reason: diagnostics.ReasonRefreshFailed, OAuthError: diagnostics.OAuthErrorTemporarilyUnavailable, UpstreamStatus: 503}},
 		{"no scope granted field", exchange, respond(200, `{"access_token":"a","token_type":"Bearer","refresh_token":"r"}`),
 			diagnostics.CallbackResult{Reason: diagnostics.ReasonScopeMissing}},
 		{"Google unreachable", exchange, func(*http.Request) (*http.Response, error) { return nil, errors.New(marker) },
@@ -208,6 +212,11 @@ func TestOAuthFailuresAreClassifiedFromTypesAndStatusOnly(t *testing.T) {
 
 func exchange(oauth *OAuth) error {
 	_, err := oauth.Exchange(context.Background(), "synthetic-code", oauth2.GenerateVerifier())
+	return err
+}
+
+func refresh(oauth *OAuth) error {
+	_, err := oauth.Refresh(context.Background(), "synthetic-refresh-token")
 	return err
 }
 

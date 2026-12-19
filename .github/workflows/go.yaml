@@ -93,6 +93,21 @@ jobs:
             exit 1
           fi
 
+      - name: Test database runtime diagnostics against PostgreSQL
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/database-diagnostics.log"
+          name=TestObservedPoolReportsConflictScanFailureAndSlowStatementWithoutValues
+          go test -race -count=1 -v ./internal/source/postgres -run "^${name}\$" | tee "$log"
+          if ! grep -q -- "^--- PASS: $name " "$log"; then
+            printf '%s did not run and pass\n' "$name" >&2
+            exit 1
+          fi
+          if grep -q -- '--- SKIP' "$log"; then
+            printf 'the database diagnostics test was skipped\n' >&2
+            exit 1
+          fi
+
       - name: Build web image and generate compliance artifacts
         id: image
         run: bash scripts/ci/build-image.sh personal-os:ci

@@ -4,14 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"testing"
 	"time"
 
 	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
+	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	sourcedomain "github.com/AkatukiSora/personal-os/internal/source/domain"
 	"github.com/google/uuid"
 )
+
+// newTestFetcher builds a fetcher whose log is discarded, for tests that do not read it.
+func newTestFetcher(repository FetchRepository, tokens AccessTokenProvider, api CalendarAPI) (*Fetcher, error) {
+	return NewFetcher(repository, tokens, api, diagnostics.New(io.Discard, diagnostics.LevelError))
+}
 
 type fetchRepositoryStub struct {
 	source              sourcedomain.Source
@@ -311,7 +318,7 @@ func TestFetcherUnknownCandidateKeepsPartialOutcomeAndPreviousSuccess(t *testing
 		CalendarID: calendar.ID, OccurrenceID: "unknown-without-time", ProviderStatus: calendardomain.ProviderConfirmed,
 		SelfResponse: calendardomain.ResponseUnknown, LookupState: calendardomain.LookupUnknown, Error: &invalid,
 	}
-	fetcher, err := NewFetcher(repository, fetchTokenStub{}, fetchAPIStub{
+	fetcher, err := newTestFetcher(repository, fetchTokenStub{}, fetchAPIStub{
 		catalog: CatalogPage{Calendars: []CalendarInfo{{ID: calendar.ID, AccessRole: calendardomain.RoleReader}}},
 		events: func(context.Context, string, string) (OccurrencePage, error) {
 			return OccurrencePage{Occurrences: []calendardomain.Occurrence{unknown}}, nil
@@ -320,7 +327,7 @@ func TestFetcherUnknownCandidateKeepsPartialOutcomeAndPreviousSuccess(t *testing
 	if err != nil {
 		t.Fatal("construct synthetic fetcher")
 	}
-	if err := fetcher.fetchSource(context.Background(), repository.source); err != nil {
+	if err := fetcher.fetchSource(context.Background(), &cycleRun{}, repository.source); err != nil {
 		t.Fatalf("fetch source containing an unknown candidate: %v", err)
 	}
 	status := repository.statuses[fetchStatusKey(sourcedomain.FetchEvents, calendar.ID)]
@@ -346,7 +353,7 @@ func TestFetcherCyclesSourcesAcrossCursorWrap(t *testing.T) {
 		visits:              map[sourcedomain.ID]int{},
 	}
 	var catalogCalls int
-	fetcher, err := NewFetcher(repository, fetchTokenStub{}, fetchAPIStub{catalogFunc: func(context.Context) (CatalogPage, error) {
+	fetcher, err := newTestFetcher(repository, fetchTokenStub{}, fetchAPIStub{catalogFunc: func(context.Context) (CatalogPage, error) {
 		catalogCalls++
 		return CatalogPage{}, nil
 	}})
@@ -393,7 +400,7 @@ func TestResumingConnectedSourceFetchesEventsOnNextCycle(t *testing.T) {
 		t.Fatalf("resume connected source = (%v, %v), want enabled source with advanced revision", resumed.Enabled, err)
 	}
 	var eventsCalls int
-	fetcher, err := NewFetcher(repository, fetchTokenStub{}, fetchAPIStub{
+	fetcher, err := newTestFetcher(repository, fetchTokenStub{}, fetchAPIStub{
 		catalog: CatalogPage{Calendars: []CalendarInfo{{ID: calendar.ID, AccessRole: calendardomain.RoleReader}}},
 		events: func(context.Context, string, string) (OccurrencePage, error) {
 			eventsCalls++
@@ -432,11 +439,11 @@ func TestFetcherPreservesEventsOnProviderFailureAndRotatesCalendar(t *testing.T)
 	api := fetchAPIStub{catalog: CatalogPage{Calendars: []CalendarInfo{{ID: "calendar-a", AccessRole: calendardomain.RoleReader}, {ID: "calendar-b", AccessRole: calendardomain.RoleReader}}}, events: func(context.Context, string, string) (OccurrencePage, error) {
 		return OccurrencePage{}, ProviderError{Code: sourcedomain.ErrorTimeout}
 	}}
-	fetcher, err := NewFetcher(repository, fetchTokenStub{}, api)
+	fetcher, err := newTestFetcher(repository, fetchTokenStub{}, api)
 	if err != nil {
 		t.Fatal("construct synthetic fetcher")
 	}
-	if err := fetcher.fetchSource(context.Background(), repository.source); err != nil {
+	if err := fetcher.fetchSource(context.Background(), &cycleRun{}, repository.source); err != nil {
 		t.Fatalf("run first synthetic source cycle: %v", err)
 	}
 	retained := repository.occurrences["calendar-a\x00event-existing"]
@@ -446,7 +453,7 @@ func TestFetcherPreservesEventsOnProviderFailureAndRotatesCalendar(t *testing.T)
 	if repository.statuses[fetchStatusKey(sourcedomain.FetchEvents, "calendar-a")].Outcome != sourcedomain.FetchFailed || repository.source.CalendarCursor == nil || *repository.source.CalendarCursor != "calendar-a" {
 		t.Fatal("failed calendar attempt was not recorded or its cursor was not advanced")
 	}
-	if err := fetcher.fetchSource(context.Background(), repository.source); err != nil {
+	if err := fetcher.fetchSource(context.Background(), &cycleRun{}, repository.source); err != nil {
 		t.Fatalf("run next synthetic source cycle: %v", err)
 	}
 	if repository.source.CalendarCursor == nil || *repository.source.CalendarCursor != "calendar-b" {
@@ -486,11 +493,11 @@ func TestFetcherMarksMoreThanTwentyCandidatesPartial(t *testing.T) {
 		}
 		return OccurrencePage{Occurrences: secondPage}, nil
 	}}
-	fetcher, err := NewFetcher(repository, fetchTokenStub{}, api)
+	fetcher, err := newTestFetcher(repository, fetchTokenStub{}, api)
 	if err != nil {
 		t.Fatal("construct synthetic fetcher")
 	}
-	if err := fetcher.fetchSource(context.Background(), repository.source); err != nil {
+	if err := fetcher.fetchSource(context.Background(), &cycleRun{}, repository.source); err != nil {
 		t.Fatalf("run synthetic source cycle: %v", err)
 	}
 	status := repository.statuses[fetchStatusKey(sourcedomain.FetchEvents, calendar.ID)]
@@ -516,7 +523,7 @@ func TestFetcherRunStopsWhenContextIsCancelled(t *testing.T) {
 		<-ctx.Done()
 		return CatalogPage{}, ctx.Err()
 	}}
-	fetcher, err := NewFetcher(repository, fetchTokenStub{}, api)
+	fetcher, err := newTestFetcher(repository, fetchTokenStub{}, api)
 	if err != nil {
 		t.Fatal("construct synthetic fetcher")
 	}
@@ -549,7 +556,7 @@ func TestFetcherRunRetriesOnNextCycleAfterRepositoryFailure(t *testing.T) {
 	ticks := make(chan time.Time, 1)
 	ticks <- time.Now()
 	catalogCalls := make(chan struct{}, 1)
-	fetcher, err := NewFetcher(repository, fetchTokenStub{}, fetchAPIStub{catalogFunc: func(context.Context) (CatalogPage, error) {
+	fetcher, err := newTestFetcher(repository, fetchTokenStub{}, fetchAPIStub{catalogFunc: func(context.Context) (CatalogPage, error) {
 		catalogCalls <- struct{}{}
 		return CatalogPage{}, nil
 	}})

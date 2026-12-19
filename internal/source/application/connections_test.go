@@ -728,3 +728,79 @@ func TestCompleteReportsEachConnectionFailureWithPhaseAndReason(t *testing.T) {
 		}
 	})
 }
+
+// Contract: logging-spec §5.2 / refresh-outcomes.
+// Why: A refresh Google rejected as invalid_grant, a transient provider failure, a rejection whose reauthorization state could not be stored, and a refresh that worked are four different situations for the owner, and a cached token is not a refresh at all.
+// Risk: Announcing reauthorization for a source that was not changed, or reporting invalid_grant as an ordinary failure, sends the owner to the wrong action; a token or provider text in the line would disclose a credential.
+func TestTokenRefreshIsReportedByWhatHappened(t *testing.T) {
+	const marker = "marker-access-token-9c41"
+	cases := []struct {
+		name            string
+		refreshErr      error
+		changeEpoch     bool
+		wantReason      string
+		wantLevel       string
+		wantOAuthError  string
+		wantStatus      float64
+		wantReauthEvent bool
+	}{
+		{"invalid_grant is stored as reauthorization", RefreshRejected(400), false, "invalid_grant", "WARN", "invalid_grant", 400, true},
+		{"a provider outage keeps the connection", UpstreamFailure(diagnostics.ReasonRefreshFailed, diagnostics.OAuthErrorTemporarilyUnavailable, 503), false, "refresh_failed", "WARN", "temporarily_unavailable", 503, false},
+		{"invalid_grant for a source that changed meanwhile", RefreshRejected(400), true, "revision_conflict", "WARN", "invalid_grant", 400, false},
+		{"success", nil, false, "success", "DEBUG", "", 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repository, keyring, id := newConnectedSource(t, true)
+			oauth := &googleOAuthStub{refresh: OAuthTokens{AccessToken: marker, ExpiresAt: time.Now().Add(time.Hour)}, refreshErr: tc.refreshErr}
+			if tc.changeEpoch {
+				oauth.refreshHook = func() { repository.source.AuthEpoch++ }
+			}
+			connections, err := NewConnections(repository, oauth, keyring)
+			if err != nil {
+				t.Fatal("create connection service")
+			}
+			var out bytes.Buffer
+			connections.Observe(diagnostics.New(&out, diagnostics.LevelDebug))
+			ctx := diagnostics.WithCycle(context.Background(), diagnostics.NewCycleID())
+			_, _ = connections.RefreshAccessToken(ctx, id)
+			_, _ = connections.RefreshAccessToken(ctx, id) // served from memory when the first succeeded
+
+			lines := decodeLog(t, &out)
+			refreshes := eventLines(lines, "google.token_refresh_completed")
+			if tc.refreshErr == nil && len(refreshes) != 1 {
+				t.Fatalf("wrote %d refresh lines for one refresh and one cached use, want 1", len(refreshes))
+			}
+			if len(refreshes) == 0 {
+				t.Fatal("the refresh was not reported")
+			}
+			line := refreshes[0]
+			if line["reason"] != tc.wantReason || line["level"] != tc.wantLevel || line["upstream_status"] != nilIfZero(tc.wantStatus) || line["oauth_error"] != nilIfEmpty(tc.wantOAuthError) {
+				t.Fatalf("refresh line = %v", line)
+			}
+			if _, ok := line["cycle_id"]; !ok {
+				t.Fatal("the refresh is not tied to the cycle that needed it")
+			}
+			if got := len(eventLines(lines, "google.reauthorization_required")) == 1; got != tc.wantReauthEvent {
+				t.Fatalf("reauthorization event written = %t, want %t", got, tc.wantReauthEvent)
+			}
+			if strings.Contains(out.String(), marker) {
+				t.Fatal("an access token reached the log")
+			}
+		})
+	}
+}
+
+func nilIfZero(value float64) any {
+	if value == 0 {
+		return nil
+	}
+	return value
+}
+
+func nilIfEmpty(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}

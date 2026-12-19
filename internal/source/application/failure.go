@@ -31,6 +31,15 @@ func UpstreamFailure(reason diagnostics.Reason, oauthError diagnostics.OAuthErro
 	return &Failure{CallbackResult: diagnostics.CallbackResult{Reason: reason, OAuthError: oauthError, UpstreamStatus: status}}
 }
 
+// RefreshRejected is what a token refresh that Google rejected with
+// invalid_grant returns. errors.Is matches ErrReauthorizationRequired, and the
+// status is that of the token endpoint response (0 if there was none).
+func RefreshRejected(status int) error {
+	return &Failure{CallbackResult: diagnostics.CallbackResult{
+		Reason: diagnostics.ReasonInvalidGrant, OAuthError: diagnostics.OAuthErrorInvalidGrant, UpstreamStatus: status,
+	}, kind: ErrReauthorizationRequired}
+}
+
 // connectionFailure places a failed step into a phase and sentinel. If cause
 // came from an adapter, its classification replaces the fallback reason.
 func connectionFailure(phase diagnostics.Phase, kind error, fallback diagnostics.Reason, cause error) *Failure {

@@ -176,8 +176,8 @@ func TestResponseErrorDistinguishesQuotaFromCalendarPermissions(t *testing.T) {
 	for _, test := range cases {
 		err := responseError(&http.Response{StatusCode: test.status, Body: io.NopCloser(strings.NewReader(test.body))})
 		var providerErr application.ProviderError
-		if !errors.As(err, &providerErr) || providerErr.Code != test.want {
-			t.Fatalf("HTTP %d reason response classified as %q, want %q", test.status, providerErr.Code, test.want)
+		if !errors.As(err, &providerErr) || providerErr.Code != test.want || providerErr.Status != test.status {
+			t.Fatalf("HTTP %d reason response classified as %q with status %d, want %q with that status", test.status, providerErr.Code, providerErr.Status, test.want)
 		}
 	}
 }
