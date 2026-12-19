@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
+	planningdomain "github.com/AkatukiSora/personal-os/internal/planning/domain"
 	sourcedomain "github.com/AkatukiSora/personal-os/internal/source/domain"
 	"github.com/google/uuid"
 	"github.com/gorilla/csrf"
@@ -39,6 +40,7 @@ type calendarTimezoneSource struct {
 
 type calendarEventRow struct {
 	Summary, Timing, CalendarName, SourceLabel, State, ConfirmedAt string
+	EditURL                                                        string
 }
 
 type calendarPageData struct {
@@ -79,7 +81,7 @@ var calendarPageTemplate = template.Must(template.New("calendar").Parse(`<!docty
 <label for="timezone-source">変更確認に使う予定ソース</label><select id="timezone-source" name="source" required>{{range .TimezoneSources}}<option value="{{.Value}}">{{.Label}}</option>{{end}}</select>
 <label for="display-timezone">表示 timezone (IANA)</label><input id="display-timezone" name="timezone" value="{{.DisplayTimezone}}" required>
 <button type="submit">表示 timezone を保存</button></form>{{else}}<p>予定ソースを接続すると表示 timezone を設定できます。</p>{{end}}
-{{if .Events}}<ol>{{range .Events}}<li><h2>{{.Summary}}</h2><p>{{.Timing}}</p><p>Calendar: {{.CalendarName}} / source: {{.SourceLabel}}</p><p>{{.State}}</p><p>最終確認: {{.ConfirmedAt}}</p></li>{{end}}</ol>
+{{if .Events}}<ol>{{range .Events}}<li><h2>{{.Summary}}</h2><p>{{.Timing}}</p><p>Calendar: {{.CalendarName}} / source: {{.SourceLabel}}</p><p>{{.State}}</p><p>最終確認: {{.ConfirmedAt}}</p>{{if .EditURL}}<p><a href="{{.EditURL}}">この予定の準備・移動の設定</a></p>{{end}}</li>{{end}}</ol>
 {{else}}<p>現在表示できる予定はありません。空き時間を示すものではありません。</p>{{end}}
 {{if .More}}<p>DB に21件以上の候補があります。ここでは開始時刻の早い20件だけを表示しています。</p>{{end}}
 <p><a href="/settings/sources">予定ソースの管理</a> / <a href="/captures">思考の退避</a></p>
@@ -411,10 +413,16 @@ func (s *server) calendar(w http.ResponseWriter, r *http.Request) {
 		if occurrence.Summary != nil && *occurrence.Summary != "" {
 			summary = *occurrence.Summary
 		}
+		editURL := ""
+		if s.planning != nil {
+			editURL = overrideURL("/calendar/override", planningdomain.OccurrenceKey{
+				SourceID: occurrence.SourceID, CalendarID: occurrence.CalendarID, OccurrenceID: occurrence.OccurrenceID,
+			})
+		}
 		data.Events = append(data.Events, calendarEventRow{
 			Summary: summary, Timing: formatOccurrenceTime(occurrence, location),
 			CalendarName: calendarName, SourceLabel: item.SourceLabel,
-			State: strings.Join(state, " / "), ConfirmedAt: confirmed,
+			State: strings.Join(state, " / "), ConfirmedAt: confirmed, EditURL: editURL,
 		})
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

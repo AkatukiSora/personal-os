@@ -20,15 +20,17 @@ var _ application.SnapshotRepository = (*Repository)(nil)
 // The occurrence SELECT and joins repeat the existing Calendar overview query, so
 // the candidate selection, ordering and per-row fetch quality are the same. They
 // must change together with calendar_views.go in the source package.
-const occurrenceSelect = `
-SELECT occurrence.source_id::text, occurrence.calendar_id, occurrence.occurrence_id,
+const occurrenceColumns = `occurrence.source_id::text, occurrence.calendar_id, occurrence.occurrence_id,
        occurrence.recurring_event_id, occurrence.summary, occurrence.location, occurrence.time_zone,
        occurrence.start_at, occurrence.end_at, occurrence.start_date::text, occurrence.end_date::text,
        occurrence.original_start_at, occurrence.original_start_date::text, occurrence.provider_status,
        occurrence.provider_updated_at, occurrence.end_time_unspecified, occurrence.recurrence,
        occurrence.attendees_omitted, occurrence.self_response, occurrence.confirmed_at,
        occurrence.last_confirmed_at, occurrence.last_attempt_at, occurrence.last_confirmed_generation,
-       occurrence.last_generation, occurrence.lookup_state, occurrence.error_code,
+       occurrence.last_generation, occurrence.lookup_state, occurrence.error_code`
+
+const occurrenceSelect = `
+SELECT ` + occurrenceColumns + `,
        source.label, calendar.name, source.connection_state, source.enabled,
        COALESCE(status.generation, 0), COALESCE(status.outcome, 'never'), status.error_code,
        status.started_at, status.completed_at, status.last_success_at,

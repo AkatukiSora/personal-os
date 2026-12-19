@@ -217,6 +217,47 @@ func RestoreOverride(override Override) (Override, error) {
 	return override, nil
 }
 
+// OverrideVersion is one revision of an override as the settings history kept
+// it. Confirmed is what the person saw when they saved that revision; it
+// explains the version and is never copied onto a restored override.
+type OverrideVersion struct {
+	Revision  int64
+	Values    OverrideValues
+	Confirmed OccurrenceSnapshot
+	ChangedAt time.Time
+}
+
+func RestoreOverrideVersion(version OverrideVersion) (OverrideVersion, error) {
+	if version.Revision < 1 || version.ChangedAt.IsZero() {
+		return OverrideVersion{}, ErrCorrupt
+	}
+	if _, err := NewOverrideValues(version.Values); err != nil {
+		return OverrideVersion{}, ErrCorrupt
+	}
+	confirmed, err := RestoreOccurrenceSnapshot(version.Confirmed)
+	if err != nil || confirmed.Kind != EventTimed {
+		return OverrideVersion{}, ErrCorrupt
+	}
+	version.Confirmed = confirmed
+	version.ChangedAt = version.ChangedAt.UTC()
+	return version, nil
+}
+
+// RouteVersion is one revision of a route as the settings history kept it.
+type RouteVersion struct {
+	Revision  int64
+	Values    RouteValues
+	ChangedAt time.Time
+}
+
+func RestoreRouteVersion(version RouteVersion) (RouteVersion, error) {
+	if _, err := NewRouteValues(version.Values); err != nil || version.Revision < 1 || version.ChangedAt.IsZero() {
+		return RouteVersion{}, ErrCorrupt
+	}
+	version.ChangedAt = version.ChangedAt.UTC()
+	return version, nil
+}
+
 func validOptionalMinutes(value *Minutes) bool {
 	return value == nil || validMinutes(*value)
 }

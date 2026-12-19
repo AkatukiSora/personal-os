@@ -69,7 +69,7 @@ jobs:
           log="$RUNNER_TEMP/planning-postgres.log"
           go test -race -count=1 -v ./internal/planning/postgres | tee "$log"
           go test -race -count=1 -v ./internal/source/postgres -run '^TestSaveOccurrenceRecordsOnlyRealChangesAndKeepsNoticeRevisionsAtomic$' | tee -a "$log"
-          for name in TestRepositoryStoresUsualOriginAndExplicitUnknownOrigin TestReadCalendarSnapshotReturnsCandidatesInputsAndUnreadNoticePages TestSaveOccurrenceRecordsOnlyRealChangesAndKeepsNoticeRevisionsAtomic; do
+          for name in TestRepositoryStoresUsualOriginAndExplicitUnknownOrigin TestReadCalendarSnapshotReturnsCandidatesInputsAndUnreadNoticePages TestSaveOccurrenceRecordsOnlyRealChangesAndKeepsNoticeRevisionsAtomic TestRestoreOverrideAddsARevisionFromStoredHistory TestRestoreOverrideRefusesWithoutChangingAnything TestRestoreRouteAddsARevisionAndRefusesCollisions TestAcknowledgeChangeClosesOnlyTheShownRevision; do
             if ! grep -q -- "^--- PASS: $name " "$log"; then
               printf '%s did not run and pass\n' "$name" >&2
               exit 1
