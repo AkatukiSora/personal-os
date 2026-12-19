@@ -758,7 +758,8 @@ func TestCalendarScreensPersistPageSelectionsAndLimitUpcomingOverview(t *testing
 		t.Fatalf("read enabled source: %v", err)
 	}
 
-	now := time.Now().UTC().Truncate(time.Microsecond)
+	// The overview takes its clock as an argument, so a fixed instant keeps the fixture independent of the CI wall clock.
+	now := time.Date(2026, time.December, 20, 12, 0, 0, 0, time.UTC)
 	catalog, err := repository.BeginFetch(ctx, source.ID, sourcedomain.FetchCatalog, "", source.Revision, source.AuthEpoch, now)
 	if err != nil {
 		t.Fatalf("begin synthetic catalog fetch: %v", err)
@@ -852,8 +853,19 @@ func TestCalendarScreensPersistPageSelectionsAndLimitUpcomingOverview(t *testing
 			t.Fatalf("save upcoming synthetic event: %v", err)
 		}
 	}
-	startDate := now.AddDate(0, 0, 1).Format("2006-01-02")
-	endDate := now.AddDate(0, 0, 2).Format("2006-01-02")
+	// All-day rows sort by local midnight in the display timezone, which is shared state that earlier tests change.
+	// Deriving the dates from that timezone keeps "tomorrow" within 24 hours of now, ahead of the later events.
+	preferences, err := repository.GetPreferences(ctx)
+	if err != nil {
+		t.Fatalf("read display timezone: %v", err)
+	}
+	displayLocation, err := time.LoadLocation(preferences.DisplayTimezone)
+	if err != nil {
+		t.Fatalf("load display timezone: %v", err)
+	}
+	localNow := now.In(displayLocation)
+	startDate := localNow.AddDate(0, 0, 1).Format("2006-01-02")
+	endDate := localNow.AddDate(0, 0, 2).Format("2006-01-02")
 	allDay := allDayOccurrence(source.ID, "calendar-00", "all-day", startDate, endDate, eventsFetch.Generation)
 	allDay.SelfResponse = calendardomain.ResponseAccepted
 	allDay.Summary = stringPointerForTest("Synthetic all-day")
