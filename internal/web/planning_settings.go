@@ -72,7 +72,8 @@ var planningSettingsTemplate = template.Must(template.New("planning-settings").P
 <label>出発地 alias<input name="origin" value="{{.Origin}}" required></label><label>目的地 alias<input name="destination" value="{{.Destination}}" required></label>
 <label>移動手段<select name="transport"><option value="walk" {{if eq .Transport "walk"}}selected{{end}}>walk</option><option value="bicycle" {{if eq .Transport "bicycle"}}selected{{end}}>bicycle</option><option value="transit" {{if eq .Transport "transit"}}selected{{end}}>transit</option><option value="car" {{if eq .Transport "car"}}selected{{end}}>car</option><option value="other" {{if eq .Transport "other"}}selected{{end}}>other</option></select></label>
 <label>移動時間（分）<input name="travel" inputmode="numeric" value="{{.Travel}}" required></label><button type="submit">更新</button></form>
-<form action="/settings/planning/routes/{{.ID}}/delete" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><label><input type="checkbox" name="confirm" value="yes" required>この経路を削除する</label><button type="submit">削除</button></form>
+<form action="/settings/planning/routes/{{.ID}}/delete" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><label><input type="checkbox" name="confirm" value="yes" required>この経路を削除する（この経路の履歴もすべて削除され、戻せなくなります）</label><button type="submit">削除</button></form>
+<p><a href="/settings/planning/routes/{{.ID}}">履歴・以前の版へ戻す</a></p>
 </li>{{end}}</ul>{{else}}<p>登録経路はありません。</p>{{end}}
 {{if .Next}}<p><a href="/settings/planning?after={{.Next}}">次の20件</a></p>{{end}}
 {{else}}<p role="alert">登録経路を読み込めませんでした。</p>{{end}}
@@ -498,4 +499,126 @@ func planningErrorResponse(err error) (int, string) {
 	default:
 		return http.StatusServiceUnavailable, "設定を保存できませんでした。入力内容は保持されています。"
 	}
+}
+
+type routeVersionView struct {
+	Revision            int64
+	Current, Restorable bool
+	ChangedAt           string
+	Rows                []diffRow
+}
+
+type routeHistoryPage struct {
+	CSRFField template.HTML
+	Message   string
+	ID        string
+	Revision  int64
+	Current   []valueRow
+	Versions  []routeVersionView
+}
+
+var routeHistoryTemplate = template.Must(template.New("route-history").Parse(`<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>登録経路の履歴</title></head><body><main>
+<h1>登録経路の履歴</h1>{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
+<section><h2>現在の経路（版 {{.Revision}}）</h2><ul>{{range .Current}}<li>{{.Label}}: {{.Text}}</li>{{end}}</ul></section>
+<p>戻せるのは、この経路の以前の版です。直近 10 版（現在の版を含む）が残り、戻した結果は現在の版の次の新しい版として保存されます。履歴は消えません。経路を戻すと、この経路を使うすべての予定の計算に影響します。予定別に移動時間を指定した予定では、経路より予定別の値が優先されます。</p>
+<ol>{{range .Versions}}<li class="route-version"><h2>版 {{.Revision}}{{if .Current}}（現在）{{end}}</h2><p>保存: {{.ChangedAt}}</p>
+<table><tr><th></th><th>現在</th><th>この版</th></tr>{{range .Rows}}<tr><th>{{.Label}}</th><td>{{.Current}}</td><td>{{.Version}}{{if .Changed}}（現在と異なる）{{end}}</td></tr>{{end}}</table>
+{{if .Restorable}}<form action="/settings/planning/routes/{{$.ID}}/restore" method="post">{{$.CSRFField}}<input type="hidden" name="expected_revision" value="{{$.Revision}}"><input type="hidden" name="target_revision" value="{{.Revision}}"><label><input type="checkbox" name="confirm" value="yes" required>この版の値を現在の経路に適用する</label><button type="submit">この版へ戻す</button></form>{{end}}</li>{{end}}</ol>
+<section><h2>経路の削除</h2><p>削除すると、この経路の履歴もすべて削除され、戻せなくなります。</p>
+<form action="/settings/planning/routes/{{.ID}}/delete" method="post">{{.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><label><input type="checkbox" name="confirm" value="yes" required>この経路とその履歴を削除する</label><button type="submit">削除</button></form></section>
+<p><a href="/settings/planning">本人設定・登録経路へ戻る</a></p>
+</main></body></html>`))
+
+func routeValueRows(values planningdomain.RouteValues) []valueRow {
+	return []valueRow{
+		{"出発地", values.OriginAlias}, {"目的地", values.DestinationAlias},
+		{"移動手段", string(values.Transport)}, {"移動時間", strconv.Itoa(int(values.TravelMinutes)) + " 分"},
+	}
+}
+
+// renderRouteHistory shows one route and its versions. A version that cannot
+// be read fails the whole page; nothing is dropped.
+func (s *server) renderRouteHistory(w http.ResponseWriter, r *http.Request, status int, message string, id uuid.UUID) {
+	history, err := s.planning.GetRouteHistory(r.Context(), id)
+	if errors.Is(err, planningdomain.ErrNotFound) {
+		http.Error(w, "route not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "route history unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	page := routeHistoryPage{
+		CSRFField: csrf.TemplateField(r), Message: message, ID: id.String(),
+		Revision: history.Route.Revision, Current: routeValueRows(history.Route.Values),
+	}
+	for _, version := range history.Versions {
+		isCurrent := version.Revision == history.Route.Revision
+		view := routeVersionView{
+			Revision: version.Revision, Current: isCurrent, Restorable: !isCurrent,
+			ChangedAt: version.ChangedAt.Format("2006-01-02 15:04 -07:00"),
+		}
+		for index, row := range routeValueRows(version.Values) {
+			view.Rows = append(view.Rows, diffRow{Label: row.Label, Current: page.Current[index].Text, Version: row.Text, Changed: row.Text != page.Current[index].Text})
+		}
+		page.Versions = append(page.Versions, view)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "same-origin")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_ = routeHistoryTemplate.Execute(w, page)
+}
+
+func (s *server) planningRouteHistory(w http.ResponseWriter, r *http.Request) {
+	if !s.requireOwner(w, r) {
+		return
+	}
+	if s.planning == nil {
+		http.Error(w, "planning settings unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	id, ok := planningRouteIDValue(w, r)
+	if !ok {
+		return
+	}
+	s.renderRouteHistory(w, r, http.StatusOK, "", id)
+}
+
+func (s *server) restorePlanningRoute(w http.ResponseWriter, r *http.Request) {
+	if !s.requireOwner(w, r) {
+		return
+	}
+	if s.planning == nil {
+		http.Error(w, "planning settings unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !planningFormFields(w, r, "expected_revision", "target_revision", "confirm") {
+		return
+	}
+	id, ok := planningRouteIDValue(w, r)
+	if !ok {
+		return
+	}
+	expectedText, okExpectedField := planningSingleField(r, "expected_revision", true)
+	targetText, okTargetField := planningSingleField(r, "target_revision", true)
+	confirmation, okConfirm := planningSingleField(r, "confirm", true)
+	expected, okExpected := revisionAtLeast(expectedText, 1)
+	target, okTarget := revisionAtLeast(targetText, 1)
+	if !okExpectedField || !okTargetField || !okConfirm || !okExpected || !okTarget || confirmation != "yes" {
+		s.renderRouteHistory(w, r, http.StatusBadRequest, "以前の版へ戻す確認が必要です。", id)
+		return
+	}
+	if _, err := s.planning.RestoreRoute(r.Context(), id, expected, target); err != nil {
+		if errors.Is(err, planningdomain.ErrNotFound) {
+			http.Error(w, "route or version not found", http.StatusNotFound)
+			return
+		}
+		status, message := planningErrorResponse(err)
+		s.renderRouteHistory(w, r, status, message, id)
+		return
+	}
+	http.Redirect(w, r, "/settings/planning/routes/"+id.String(), http.StatusSeeOther)
 }

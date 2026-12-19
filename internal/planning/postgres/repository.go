@@ -208,13 +208,7 @@ func (r *Repository) UpdateRoute(ctx context.Context, id uuid.UUID, expectedRevi
 		return domain.Route{}, persistenceError(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	route, err := scanRoute(tx.QueryRow(ctx, `
-UPDATE public.planning_routes
-SET origin_alias = $2, destination_alias = $3, transport = $4, travel_minutes = $5,
-    revision = revision + 1, updated_at = now()
-WHERE route_id = $1 AND revision = $6
-RETURNING route_id::text, origin_alias, destination_alias, transport, travel_minutes, revision, created_at, updated_at`,
-		id, values.OriginAlias, values.DestinationAlias, values.Transport, int32(values.TravelMinutes), expectedRevision))
+	route, err := updateRouteRow(ctx, tx, id, expectedRevision, values)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var revision int64
 		if err := tx.QueryRow(ctx, `SELECT revision FROM public.planning_routes WHERE route_id = $1`, id).Scan(&revision); errors.Is(err, pgx.ErrNoRows) {
@@ -230,19 +224,36 @@ RETURNING route_id::text, origin_alias, destination_alias, transport, travel_min
 	if err := recordHistory(ctx, tx, "route", nil, &id, nil, route.Revision, route.Values); err != nil {
 		return domain.Route{}, routePersistenceError(err)
 	}
-	if _, err := tx.Exec(ctx, `
-DELETE FROM public.planning_settings_history
-WHERE target_kind = 'route' AND route_id = $1 AND history_id NOT IN (
-    SELECT history_id FROM public.planning_settings_history
-    WHERE target_kind = 'route' AND route_id = $1
-    ORDER BY revision DESC LIMIT 10
-)`, id); err != nil {
+	if err := trimRouteHistory(ctx, tx, id); err != nil {
 		return domain.Route{}, routePersistenceError(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Route{}, routePersistenceError(err)
 	}
 	return route, nil
+}
+
+// updateRouteRow replaces a route's values at expectedRevision. pgx.ErrNoRows
+// means the revision did not match.
+func updateRouteRow(ctx context.Context, tx pgx.Tx, id uuid.UUID, expectedRevision int64, values domain.RouteValues) (domain.Route, error) {
+	return scanRoute(tx.QueryRow(ctx, `
+UPDATE public.planning_routes
+SET origin_alias = $2, destination_alias = $3, transport = $4, travel_minutes = $5,
+    revision = revision + 1, updated_at = now()
+WHERE route_id = $1 AND revision = $6
+RETURNING route_id::text, origin_alias, destination_alias, transport, travel_minutes, revision, created_at, updated_at`,
+		id, values.OriginAlias, values.DestinationAlias, values.Transport, int32(values.TravelMinutes), expectedRevision))
+}
+
+func trimRouteHistory(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	_, err := tx.Exec(ctx, `
+DELETE FROM public.planning_settings_history
+WHERE target_kind = 'route' AND route_id = $1 AND history_id NOT IN (
+    SELECT history_id FROM public.planning_settings_history
+    WHERE target_kind = 'route' AND route_id = $1
+    ORDER BY revision DESC LIMIT 10
+)`, id)
+	return err
 }
 
 func (r *Repository) DeleteRoute(ctx context.Context, id uuid.UUID, expectedRevision int64) error {
@@ -290,36 +301,9 @@ func (r *Repository) SaveOverride(ctx context.Context, key domain.OccurrenceKey,
 		return domain.Override{}, persistenceError(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var startAt, endAt sql.NullTime
-	var startDate, endDate sql.NullString
-	var location sql.NullString
-	var providerStatus, selfResponse string
-	var endTimeUnspecified bool
-	err = tx.QueryRow(ctx, `
-SELECT start_at, end_at, start_date::text, end_date::text, location,
-       provider_status, self_response, end_time_unspecified
-FROM public.calendar_occurrences
-WHERE source_id = $1 AND calendar_id = $2 AND occurrence_id = $3
-FOR UPDATE`, key.SourceID, key.CalendarID, key.OccurrenceID).Scan(
-		&startAt, &endAt, &startDate, &endDate, &location,
-		&providerStatus, &selfResponse, &endTimeUnspecified)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.Override{}, domain.ErrNotFound
-	}
-	if err != nil {
-		return domain.Override{}, persistenceError(err)
-	}
-	snapshot, err := occurrenceSnapshot(startAt, endAt, startDate, endDate, location)
-	if errors.Is(err, domain.ErrConflict) {
-		return domain.Override{}, domain.ErrConflict
-	}
+	snapshot, err := lockOverrideOccurrence(ctx, tx, key, expectedSnapshot)
 	if err != nil {
 		return domain.Override{}, err
-	}
-	if !domain.SameOccurrenceSnapshot(snapshot, expectedSnapshot) || snapshot.Kind != domain.EventTimed ||
-		providerStatus != "confirmed" || selfResponse != "accepted" && selfResponse != "organizer" ||
-		endTimeUnspecified || snapshot.EndAt == nil || !snapshot.EndAt.After(time.Now().UTC()) {
-		return domain.Override{}, domain.ErrConflict
 	}
 	var saved domain.Override
 	if expectedRevision == 0 {
@@ -340,19 +324,7 @@ RETURNING `+overrideColumns,
 			return domain.Override{}, domain.ErrConflict
 		}
 	} else {
-		saved, err = scanOverride(tx.QueryRow(ctx, `
-UPDATE public.planning_overrides
-SET preparation_minutes = $4, margin_minutes = $5, travel_minutes = $6, transport = $7,
-    origin_alias = $8, destination_alias = $9, travel_required = $10, arrival_advance_minutes = $11,
-    confirmed_kind = $12, confirmed_start_at = $13, confirmed_end_at = $14, confirmed_location = $15,
-    origin_unknown = $16, revision = revision + 1, updated_at = now()
-WHERE source_id = $1 AND calendar_id = $2 AND occurrence_id = $3 AND revision = $17
-RETURNING `+overrideColumns,
-			key.SourceID, key.CalendarID, key.OccurrenceID,
-			minutesArg(values.PreparationMinutes), minutesArg(values.MarginMinutes), minutesArg(values.TravelMinutes),
-			transportArg(values.Transport), values.OriginAlias, values.DestinationAlias, values.TravelRequired,
-			minutesArg(values.ArrivalAdvanceMinutes), snapshot.Kind, snapshot.StartAt, snapshot.EndAt, locationArg(snapshot.Location),
-			values.OriginUnknown, expectedRevision))
+		saved, err = updateOverrideRow(ctx, tx, key, expectedRevision, snapshot, values)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.Override{}, domain.ErrConflict
 		}
@@ -498,20 +470,82 @@ func scanOverride(row pgx.Row) (domain.Override, error) {
 	return override, nil
 }
 
-func occurrenceSnapshot(startAt, endAt sql.NullTime, startDate, endDate, location sql.NullString) (domain.OccurrenceSnapshot, error) {
-	snapshot := domain.OccurrenceSnapshot{Location: stringPointer(location)}
+func occurrenceSnapshot(startAt, endAt *time.Time, startDate, endDate, location *string) (domain.OccurrenceSnapshot, error) {
+	snapshot := domain.OccurrenceSnapshot{Location: location}
 	switch {
-	case startAt.Valid && endAt.Valid && !startDate.Valid && !endDate.Valid:
+	case startAt != nil && endAt != nil && startDate == nil && endDate == nil:
 		snapshot.Kind = domain.EventTimed
-		snapshot.StartAt, snapshot.EndAt = &startAt.Time, &endAt.Time
-	case !startAt.Valid && !endAt.Valid && startDate.Valid && endDate.Valid:
+		snapshot.StartAt, snapshot.EndAt = startAt, endAt
+	case startAt == nil && endAt == nil && startDate != nil && endDate != nil:
 		snapshot.Kind = domain.EventAllDay
-		start, end := startDate.String, endDate.String
-		snapshot.StartDate, snapshot.EndDate = &start, &end
+		snapshot.StartDate, snapshot.EndDate = startDate, endDate
 	default:
 		return domain.OccurrenceSnapshot{}, domain.ErrConflict
 	}
 	return domain.RestoreOccurrenceSnapshot(snapshot)
+}
+
+// overrideSavable says whether a new override or a restore is accepted for an
+// occurrence with this content: a confirmed timed event the person attends that
+// has not ended. Stale or unknown lookups do not matter.
+func overrideSavable(snapshot domain.OccurrenceSnapshot, providerStatus, selfResponse string, endTimeUnspecified bool, now time.Time) bool {
+	return snapshot.Kind == domain.EventTimed && providerStatus == "confirmed" &&
+		(selfResponse == "accepted" || selfResponse == "organizer") && !endTimeUnspecified &&
+		snapshot.EndAt != nil && snapshot.EndAt.After(now)
+}
+
+// lockOverrideOccurrence locks the stored occurrence and returns its content if
+// it is the one the person was shown and an override may be written for it. It
+// leaves the stored freshness and fetch state untouched.
+func lockOverrideOccurrence(ctx context.Context, tx pgx.Tx, key domain.OccurrenceKey, shown domain.OccurrenceSnapshot) (domain.OccurrenceSnapshot, error) {
+	var startAt, endAt *time.Time
+	var startDate, endDate, location *string
+	var providerStatus, selfResponse string
+	var endTimeUnspecified bool
+	err := tx.QueryRow(ctx, `
+SELECT start_at, end_at, start_date::text, end_date::text, location,
+       provider_status, self_response, end_time_unspecified
+FROM public.calendar_occurrences
+WHERE source_id = $1 AND calendar_id = $2 AND occurrence_id = $3
+FOR UPDATE`, key.SourceID, key.CalendarID, key.OccurrenceID).Scan(
+		&startAt, &endAt, &startDate, &endDate, &location,
+		&providerStatus, &selfResponse, &endTimeUnspecified)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.OccurrenceSnapshot{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.OccurrenceSnapshot{}, persistenceError(err)
+	}
+	snapshot, err := occurrenceSnapshot(startAt, endAt, startDate, endDate, location)
+	if errors.Is(err, domain.ErrConflict) {
+		return domain.OccurrenceSnapshot{}, domain.ErrConflict
+	}
+	if err != nil {
+		return domain.OccurrenceSnapshot{}, err
+	}
+	if !domain.SameOccurrenceSnapshot(snapshot, shown) || !overrideSavable(snapshot, providerStatus, selfResponse, endTimeUnspecified, time.Now().UTC()) {
+		return domain.OccurrenceSnapshot{}, domain.ErrConflict
+	}
+	return snapshot, nil
+}
+
+// updateOverrideRow replaces every value of the override at expectedRevision and
+// records the occurrence content the person confirmed it against. pgx.ErrNoRows
+// means the revision did not match.
+func updateOverrideRow(ctx context.Context, tx pgx.Tx, key domain.OccurrenceKey, expectedRevision int64, confirmed domain.OccurrenceSnapshot, values domain.OverrideValues) (domain.Override, error) {
+	return scanOverride(tx.QueryRow(ctx, `
+UPDATE public.planning_overrides
+SET preparation_minutes = $4, margin_minutes = $5, travel_minutes = $6, transport = $7,
+    origin_alias = $8, destination_alias = $9, travel_required = $10, arrival_advance_minutes = $11,
+    confirmed_kind = $12, confirmed_start_at = $13, confirmed_end_at = $14, confirmed_location = $15,
+    origin_unknown = $16, revision = revision + 1, updated_at = now()
+WHERE source_id = $1 AND calendar_id = $2 AND occurrence_id = $3 AND revision = $17
+RETURNING `+overrideColumns,
+		key.SourceID, key.CalendarID, key.OccurrenceID,
+		minutesArg(values.PreparationMinutes), minutesArg(values.MarginMinutes), minutesArg(values.TravelMinutes),
+		transportArg(values.Transport), values.OriginAlias, values.DestinationAlias, values.TravelRequired,
+		minutesArg(values.ArrivalAdvanceMinutes), confirmed.Kind, confirmed.StartAt, confirmed.EndAt, locationArg(confirmed.Location),
+		values.OriginUnknown, expectedRevision))
 }
 
 func recordHistory(ctx context.Context, tx pgx.Tx, kind string, preferences *bool, routeID *uuid.UUID, key *domain.OccurrenceKey, revision int64, settings any) error {
@@ -531,11 +565,15 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)`,
 	return err
 }
 
+// overrideSettings is the JSON the settings history keeps for each override
+// revision.
+type overrideSettings struct {
+	Values    domain.OverrideValues     `json:"values"`
+	Confirmed domain.OccurrenceSnapshot `json:"confirmed"`
+}
+
 func recordOverrideHistory(ctx context.Context, tx pgx.Tx, override domain.Override) error {
-	settings := struct {
-		Values    domain.OverrideValues     `json:"values"`
-		Confirmed domain.OccurrenceSnapshot `json:"confirmed"`
-	}{Values: override.Values, Confirmed: override.ConfirmedSnapshot}
+	settings := overrideSettings{Values: override.Values, Confirmed: override.ConfirmedSnapshot}
 	if err := recordHistory(ctx, tx, "override", nil, nil, &override.Key, override.Revision, settings); err != nil {
 		return err
 	}

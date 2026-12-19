@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
 	"github.com/AkatukiSora/personal-os/internal/config"
 	"github.com/AkatukiSora/personal-os/internal/diagnostics"
 	planningapplication "github.com/AkatukiSora/personal-os/internal/planning/application"
@@ -30,12 +31,25 @@ type planningSettingsRepository struct {
 	readFailure  error
 	writeFailure error
 	routeFailure error
+
+	// Override, history and change-notice state, used by the override tests.
+	occurrences      map[planningdomain.OccurrenceKey]calendardomain.Occurrence
+	overrides        map[planningdomain.OccurrenceKey]planningdomain.Override
+	overrideVersions map[planningdomain.OccurrenceKey][]planningdomain.OverrideVersion
+	routeVersions    map[uuid.UUID][]planningdomain.RouteVersion
+	changes          map[planningdomain.OccurrenceKey]*fakeChange
+	historyCorrupt   bool
 }
 
 func newPlanningSettingsRepository(now time.Time) *planningSettingsRepository {
 	return &planningSettingsRepository{
-		preferences: planningdomain.Preferences{Revision: 1, UpdatedAt: now.UTC()},
-		routes:      make(map[uuid.UUID]planningdomain.Route),
+		preferences:      planningdomain.Preferences{Revision: 1, UpdatedAt: now.UTC()},
+		routes:           make(map[uuid.UUID]planningdomain.Route),
+		occurrences:      make(map[planningdomain.OccurrenceKey]calendardomain.Occurrence),
+		overrides:        make(map[planningdomain.OccurrenceKey]planningdomain.Override),
+		overrideVersions: make(map[planningdomain.OccurrenceKey][]planningdomain.OverrideVersion),
+		routeVersions:    make(map[uuid.UUID][]planningdomain.RouteVersion),
+		changes:          make(map[planningdomain.OccurrenceKey]*fakeChange),
 	}
 }
 
@@ -119,6 +133,7 @@ func (r *planningSettingsRepository) CreateRoute(_ context.Context, id uuid.UUID
 	now := time.Now().UTC()
 	route := planningdomain.Route{ID: id, Values: validated, Revision: 1, CreatedAt: now, UpdatedAt: now}
 	r.routes[id] = route
+	r.recordRouteVersion(route)
 	return route, nil
 }
 
@@ -148,6 +163,7 @@ func (r *planningSettingsRepository) UpdateRoute(_ context.Context, id uuid.UUID
 	route.Revision++
 	route.UpdatedAt = time.Now().UTC()
 	r.routes[id] = route
+	r.recordRouteVersion(route)
 	return route, nil
 }
 
@@ -166,18 +182,6 @@ func (r *planningSettingsRepository) DeleteRoute(_ context.Context, id uuid.UUID
 	}
 	delete(r.routes, id)
 	return nil
-}
-
-func (*planningSettingsRepository) GetOverride(context.Context, planningdomain.OccurrenceKey) (planningdomain.Override, error) {
-	return planningdomain.Override{}, planningdomain.ErrNotFound
-}
-
-func (*planningSettingsRepository) SaveOverride(context.Context, planningdomain.OccurrenceKey, int64, planningdomain.OccurrenceSnapshot, planningdomain.OverrideValues) (planningdomain.Override, error) {
-	return planningdomain.Override{}, planningdomain.ErrNotFound
-}
-
-func (*planningSettingsRepository) DeleteOverride(context.Context, planningdomain.OccurrenceKey, int64) error {
-	return planningdomain.ErrNotFound
 }
 
 func (r *planningSettingsRepository) seedRoutes(t *testing.T, count int) {
