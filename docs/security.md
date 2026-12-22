@@ -33,6 +33,10 @@ DB のアクセス境界と保持期間を適用し、設定値、場所、予�
 
 設定・経路・予定別上書きの POST、変更通知の確認、設定の復元は既存 owner session と CSRF を要求する。
 HTTP body は form/CSRF middleware より外側で64 KiBに制限し、入力をHTTP境界で検証する。
+
+最上位routerはchiである。公開asset routeはsession・CSRFの外側に置き、注入されたasset handlerへだけ渡す。handler未接続時は404を返す。既存application ServeMuxはOAuth直列化→SCS→認証観測→CSRFのchainの内側に残す。chiが認識しないmethodは全path共通で501にし、保護chainと業務handlerへ渡さない。
+
+routerはchiのmatchに非空 `URL.RawPath` を優先する。encoded prefixやslashがpublic routeに一致しない場合も既存application chainを通す。pathのdecodeや書換えでasset routeへ振り替えない。`/assets/` の固定診断分類と未知methodの `unmatched` 分類は[運用ログ](logging.md)に従う。
 Calendar の場所文字列はデータとして表示し、HTML escape する。URL取得、住所補完、地図 API、外部経路探索へ渡さない。
 出発地、到着、移動、本人の参加を場所文字列から推定しない。普段の出発地は本人が置いた仮定であり、現在地や直前の予定から推定しない。
 

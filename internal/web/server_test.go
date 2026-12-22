@@ -283,6 +283,10 @@ type webHarness struct {
 }
 
 func newWebHarness(t *testing.T, alter func(map[string]any), store scs.Store) *webHarness {
+	return newWebHarnessWithAssetHandler(t, alter, store, nil)
+}
+
+func newWebHarnessWithAssetHandler(t *testing.T, alter func(map[string]any), store scs.Store, assetHandler http.Handler) *webHarness {
 	t.Helper()
 	idp := newFakeIDP(t, testRedirectURL, alter)
 	cfg := config.Runtime{
@@ -302,7 +306,7 @@ func newWebHarness(t *testing.T, alter func(map[string]any), store scs.Store) *w
 	}
 	repo := newMemoryRepository()
 	logs := &logBuffer{}
-	handler := newHandler(diagnostics.New(logs, diagnostics.LevelDebug), cfg, repo, provider, newSessionManager(store), clock)
+	handler := newHandlerWithAssetHandler(diagnostics.New(logs, diagnostics.LevelDebug), cfg, repo, provider, newSessionManager(store), clock, nil, nil, nil, nil, assetHandler)
 	app := httptest.NewTLSServer(handler)
 	t.Cleanup(app.Close)
 	jar, err := cookiejar.New(nil)

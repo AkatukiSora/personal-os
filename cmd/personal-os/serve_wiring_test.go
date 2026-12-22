@@ -91,7 +91,7 @@ func hostileRequests() []hostileRequest {
 		{sent: "GET", method: "GET", route: "GET /login", status: http.StatusFound, path: "/login?code=" + markerQueryCode},
 		{sent: "GET", method: "GET", route: "GET /auth/callback", status: http.StatusBadRequest,
 			path: "/auth/callback?state=" + markerCallback + "&code=" + markerQueryCode + "&error=" + markerProviderErr + "&error_description=" + markerProviderMsg},
-		{sent: markerMethod, method: "OTHER", route: "unmatched", status: http.StatusForbidden, path: "/" + markerPath + "?x=" + markerQueryCode},
+		{sent: markerMethod, method: "OTHER", route: "unmatched", status: http.StatusNotImplemented, path: "/" + markerPath + "?x=" + markerQueryCode},
 		{sent: "GET", method: "GET", route: "GET /", status: http.StatusOK, path: "/" + markerPath + "/deeper?x=" + markerQueryCode},
 	}
 }
@@ -195,11 +195,20 @@ func requireHostileRequestsLogged(t *testing.T, events []map[string]any, sent []
 	if len(rejected) != 1 || rejected[0]["reason"] != "session_missing" || rejected[0]["request_id"] != sent[0].requestID {
 		t.Errorf("the unauthenticated request was reported as %v", rejected)
 	}
-	// A method outside the standard set is not a safe method, so CSRF protection
-	// refuses it too; it is logged as OTHER on the unmatched route.
+	// The router rejects methods outside the standard set before session and
+	// CSRF middleware; the completion is ERROR on the unmatched route.
 	forged := eventsNamed(events, "http.csrf_rejected")
-	if len(forged) != 2 || forged[0]["request_id"] != sent[1].requestID || forged[1]["request_id"] != sent[4].requestID {
-		t.Errorf("the forged form and the made-up method were reported as %v", forged)
+	if len(forged) != 1 || forged[0]["request_id"] != sent[1].requestID {
+		t.Errorf("only the forged form should be reported as a CSRF rejection: %v", forged)
+	}
+	unknownMethod := eventsNamed(events, "http.completed")[4]
+	if unknownMethod["level"] != "ERROR" {
+		t.Errorf("unknown method completion = %v, want ERROR", unknownMethod)
+	}
+	for _, panicEvent := range eventsNamed(events, "http.panic") {
+		if panicEvent["request_id"] == sent[4].requestID {
+			t.Errorf("unknown method was reported as a panic: %v", panicEvent)
+		}
 	}
 	if started := eventsNamed(events, "auth.started"); len(started) != 1 || started[0]["request_id"] != sent[2].requestID {
 		t.Errorf("the login redirect was reported as %v", started)

@@ -148,6 +148,10 @@ func newHandler(logger *diagnostics.Logger, cfg config.Runtime, repo captureappl
 }
 
 func newHandlerWithSettings(logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, planning *planningapplication.Planning, planner *planningapplication.CalendarPlanner, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens) http.Handler {
+	return newHandlerWithAssetHandler(logger, cfg, repo, provider, sessions, clock, planning, planner, sources, calendarScreens, nil)
+}
+
+func newHandlerWithAssetHandler(logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, planning *planningapplication.Planning, planner *planningapplication.CalendarPlanner, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens, assetHandler http.Handler) http.Handler {
 	s := &server{logger: logger, captures: captureapplication.NewCaptures(repo), planning: planning, planner: planner, sources: sources, calendarScreens: calendarScreens, oidc: provider, sessions: sessions, clock: clock, issuer: cfg.Issuer, ownerSubject: cfg.OwnerSubject}
 	// SCS logs its store errors through the standard logger by default; send
 	// them to a fixed event and keep its 500 response.
@@ -228,7 +232,7 @@ func newHandlerWithSettings(logger *diagnostics.Logger, cfg config.Runtime, repo
 	// The body limit stays outside CSRF and form parsing. It is outermost so
 	// it still sees the server's own ResponseWriter, which net/http needs to
 	// close the connection after an oversized body.
-	return http.MaxBytesHandler(observe(logger, mux, serializedOAuthTransitions), 64*1024)
+	return newBoundaryHandler(logger, mux, serializedOAuthTransitions, assetHandler)
 }
 
 // csrfRejection maps gorilla/csrf's failure to a fixed reason.
