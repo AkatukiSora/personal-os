@@ -321,9 +321,39 @@ func TestPreferencesSaveRefusesAFormWithoutTheOriginAndKeepsWhatWasTyped(t *test
 	}
 }
 
+// Contract: an unread change is its own status axis beside provider, attendance and fetch certainty.
+// Why: A tentative or unverified occurrence can also change, and the change must not replace either fact.
+// Risk: Merging these axes hides either the event's uncertainty or the update the owner has not acknowledged.
+func TestUnreadChangeRendersChangedAlongsideOccurrenceStatuses(t *testing.T) {
+	h := newPlanningSettingsHarness(t)
+	h.loginOwner(t)
+	at := time.Now().UTC().Add(72 * time.Hour).Truncate(time.Hour)
+	h.seedChange(99, at.Add(-time.Hour), at, func(occurrence *calendardomain.Occurrence) {
+		occurrence.ProviderStatus = calendardomain.ProviderTentative
+		occurrence.SelfResponse = calendardomain.ResponseNeedsAction
+		occurrence.LookupState = calendardomain.LookupUnknown
+	})
+
+	status, body := h.page(t, "/calendar")
+	noticeStart := strings.Index(body, `class="calendar-change"`)
+	if status != http.StatusOK || noticeStart < 0 {
+		t.Fatalf("Calendar page status=%d did not render its unread notice", status)
+	}
+	end := strings.Index(body[noticeStart:], "</form></li>")
+	if end < 0 {
+		t.Fatal("unread notice did not keep its acknowledgement form")
+	}
+	notice := body[noticeStart : noticeStart+end]
+	for _, expected := range []string{`ui-status-changed`, `ui-status-tentative`, `ui-status-unknown`, "未確認の変更", "提供元で仮予定", "出欠未回答", "取得不明", `name="notice_revision"`} {
+		if !strings.Contains(notice, expected) {
+			t.Errorf("unread notice omitted independent status %q", expected)
+		}
+	}
+}
+
 // Contract: Issue #53 / planning-notices-paging-and-eligibility.
 // Why: Every unread change has to be reachable 20 at a time, including ones whose occurrence ended, became all-day or was cancelled, without a calculation being shown for an occurrence that no longer qualifies, and a read failure must say so.
-// Risk: A 21st notice with no link, or a notice dropped because its occurrence left the upcoming list, hides a schedule change the person has not seen; an empty page on a read failure reads as "nothing changed".
+// Risk: A 21st notice with no link, or a notice dropped because its occurrence left the upcoming list, hides a schedule change the owner has not seen; an empty page on a read failure reads as "nothing changed".
 func TestUnreadChangesPageByTwentyAndKeepOccurrencesThatNoLongerQualify(t *testing.T) {
 	h := newPlanningSettingsHarness(t)
 	h.loginOwner(t)

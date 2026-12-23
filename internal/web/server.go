@@ -41,10 +41,11 @@ type systemClock struct{}
 func (systemClock) Now() time.Time { return time.Now() }
 
 type pageData struct {
+	Shell             pageShell
 	Authenticated     bool
 	CaptureID         string
 	Body              string
-	Message           string
+	Alert             uiAlertData
 	Captures          []domain.Capture
 	SourcesAvailable  bool
 	CalendarAvailable bool
@@ -67,48 +68,6 @@ type server struct {
 	oauthSessionMu  sync.Mutex
 }
 
-var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
-<html lang="ja">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Personal OS — 思考の退避</title>
-</head>
-<body>
-<main>
-{{if .Authenticated}}
-<h1>思考の退避</h1>
-{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
-<form action="/captures" method="post">
-{{.CSRFField}}
-<input type="hidden" name="id" value="{{.CaptureID}}">
-<label for="capture-body">思考</label>
-<input id="capture-body" name="body" type="text" value="{{.Body}}" required autocomplete="off">
-<button type="submit">保存</button>
-<p>最大8,000文字。段階1では削除操作を提供しません。</p>
-</form>
-<form action="/logout" method="post">
-{{.CSRFField}}
-<button type="submit">ログアウト</button>
-</form>
-{{if .SourcesAvailable}}<p><a href="/settings/sources">予定ソースの管理</a></p>{{end}}
-{{if .CalendarAvailable}}<p><a href="/calendar">次の予定</a></p>{{end}}
-{{if .PlanningAvailable}}<p><a href="/settings/planning">本人設定・登録経路</a></p>{{end}}
-<h2>受信箱</h2>
-{{if .Captures}}
-<ul>
-{{range .Captures}}<li><time>{{.CreatedAt.Format "2006-01-02 15:04:05 MST"}}</time> — {{.Body}}</li>{{end}}
-</ul>
-{{else}}<p>まだ保存した内容はありません。</p>{{end}}
-{{else}}
-<h1>Personal OS</h1>
-<p>本人のアカウントでログインして、思考を安全に保存します。</p>
-<p><a href="/login">ログイン</a></p>
-{{end}}
-</main>
-</body>
-</html>`))
-
 // NewHandlerWithSettings builds the web handler. planning and planner are the
 // two halves of the planning screens and are supplied together or not at all.
 func NewHandlerWithSettings(ctx context.Context, logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, planning *planningapplication.Planning, planner *planningapplication.CalendarPlanner, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens, oidcClient *http.Client) (http.Handler, error) {
@@ -125,7 +84,7 @@ func NewHandlerWithSettings(ctx context.Context, logger *diagnostics.Logger, cfg
 	if !cfg.GoogleCalendarEnabled {
 		sources = nil
 	}
-	return newHandlerWithSettings(logger, cfg, repo, provider, newSessionManager(memstore.New()), systemClock{}, planning, planner, sources, calendarScreens), nil
+	return newHandlerWithAssetHandler(logger, cfg, repo, provider, newSessionManager(memstore.New()), systemClock{}, planning, planner, sources, calendarScreens, http.HandlerFunc(serveUIAsset)), nil
 }
 
 func newSessionManager(store scs.Store) *scs.SessionManager {
@@ -452,7 +411,7 @@ func (s *server) renderCaptures(w http.ResponseWriter, r *http.Request, status i
 		Authenticated:     true,
 		CaptureID:         id,
 		Body:              body,
-		Message:           message,
+		Alert:             uiResponseAlert(status, message),
 		Captures:          captures,
 		SourcesAvailable:  s.sources != nil,
 		CalendarAvailable: s.calendarScreens != nil,
@@ -462,12 +421,16 @@ func (s *server) renderCaptures(w http.ResponseWriter, r *http.Request, status i
 }
 
 func (s *server) render(w http.ResponseWriter, status int, data pageData) {
+	data.Shell = s.uiShell("Personal OS", "capture", data.Authenticated)
+	if data.Authenticated {
+		data.Shell.Title = "Personal OS — 思考の退避"
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	_ = pageTemplate.Execute(w, data)
+	_ = pageTemplate.ExecuteTemplate(w, "capture", data)
 }
 
 func freshCaptureID() string {

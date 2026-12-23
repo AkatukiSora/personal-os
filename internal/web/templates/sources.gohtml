@@ -1,0 +1,13 @@
+{{define "sources"}}{{template "ui.head" .Shell}}{{template "ui.start" .Shell}}
+<h1>予定ソース</h1>{{if .Alert.Text}}{{template "ui.alert" .Alert}}{{end}}
+<form action="/settings/sources/google" method="post">{{.CSRFField}}<label for="source-label">表示名</label><input class="input" id="source-label" name="label" maxlength="100" required>{{template "ui.action" (uiAction "Google Calendar を追加" true)}}</form>
+{{if .Sources}}<ul>{{range .Sources}}<li class="box"><h2>{{.Label}}</h2><p>接続: {{template "ui.status" .ConnectionStatus}} / 取込: {{template "ui.status" .ImportStatus}}</p>
+{{if .ShowConnect}}<form action="{{.ConnectPath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}">{{template "ui.action" (uiAction .ConnectLabel true)}}</form>{{end}}
+{{if .ShowPause}}<form action="{{.PausePath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}">{{template "ui.action" (uiAction "停止" false)}}</form>{{end}}
+{{if .ShowResume}}<form action="{{.ResumePath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}">{{template "ui.action" (uiAction "予定取込を開始" true)}}</form>{{else if .ShowResumeSetup}}<p>Calendar を選択し、表示 timezone を保存すると予定取込を開始できます。</p>{{end}}
+{{if .ShowDisconnect}}<form action="{{.DisconnectPath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}">{{template "ui.action" (uiAction "切断" false)}}</form>{{end}}
+<form action="{{.DeletePath}}" method="get">{{template "ui.action" (uiAction "削除" false)}}</form>
+{{if $.CalendarScreensAvailable}}<p><a href="{{.CalendarsPath}}">対象 Calendar を選択</a></p>{{end}}
+</li>{{end}}</ul>{{else}}<p>登録済みのソースはありません。</p>{{end}}
+{{if .Next}}<p><a href="/settings/sources?after={{.Next}}">次のソース</a></p>{{end}}
+{{template "ui.end" .Shell}}{{end}}

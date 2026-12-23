@@ -1,0 +1,15 @@
+{{define "selection"}}{{template "ui.head" .Shell}}{{template "ui.start" .Shell}}
+<h1>対象 Calendar</h1><p>{{.SourceLabel}} — {{template "ui.status" .ConnectionStatus}} — {{template "ui.status" .ImportStatus}}</p>
+{{if .Calendars}}
+<form action="/settings/sources/{{.SourceID}}/calendars{{if .After}}?after={{.After}}{{end}}" method="post">
+{{.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}">
+<ul>{{range .Calendars}}<li><div class="box"><input type="hidden" name="page" value="{{.ID}}">
+{{if .Selectable}}<label class="checkbox"><input type="checkbox" name="selected" value="{{.ID}}" {{if .Selected}}checked{{end}}>{{.Name}}</label>{{else}}<span>{{.Name}} — {{if eq .Access "freeBusyReader"}}読取権限が不足しています{{else}}一覧での存在が確認できないため新規選択できません{{end}}{{if .Selected}}。保存すると選択解除されます{{end}}</span>{{end}}
+<p>権限: {{.Access}}{{if .TimeZone}} / timezone: {{.TimeZone}}{{end}}{{if .State.Text}} / {{template "ui.status" .State}}{{end}}</p>
+</div></li>{{end}}</ul>
+{{if .CanSave}}{{template "ui.action" (uiAction "このページの選択を保存" true)}}{{else}}<p>接続済みになると対象を選択できます。</p>{{end}}
+</form>
+{{else}}<p>取得済みの Calendar はありません。接続と一覧取得後に、ここへ表示されます。</p>{{end}}
+{{if .Next}}<p><a href="/settings/sources/{{.SourceID}}/calendars?after={{.Next}}">次の20件</a></p>{{end}}
+<p><a href="/settings/sources">予定ソースへ戻る</a> / <a href="/calendar">次の予定</a></p>
+{{template "ui.end" .Shell}}{{end}}

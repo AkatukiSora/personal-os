@@ -357,16 +357,16 @@ func TestPlanningPreferencesRoundTripAndRetainInputOnHTTPFailures(t *testing.T) 
 	})
 	staleBody := readResponse(t, stale)
 	closeBody(t, stale.Body)
-	if stale.StatusCode != http.StatusConflict || !strings.Contains(staleBody, `name="preparation" value="12"`) {
-		t.Fatalf("stale preferences response status=%d did not retain input", stale.StatusCode)
+	if stale.StatusCode != http.StatusConflict || !strings.Contains(staleBody, `name="preparation" value="12"`) || !strings.Contains(staleBody, `ui-alert-warning" role="alert"`) {
+		t.Fatalf("stale preferences response status=%d did not retain input and render a conflict alert", stale.StatusCode)
 	}
 	invalid := h.post(t, "/settings/planning/preferences", url.Values{
 		"revision": {"2"}, "preparation": {"-2"}, "margin": {"15"}, "travel": {"45"}, "transport": {"transit"}, "origin": {"Home"}, csrfFormField: {token},
 	})
 	invalidBody := readResponse(t, invalid)
 	closeBody(t, invalid.Body)
-	if invalid.StatusCode != http.StatusBadRequest || !strings.Contains(invalidBody, `name="preparation" value="-2"`) {
-		t.Fatalf("invalid preferences response status=%d did not retain input", invalid.StatusCode)
+	if invalid.StatusCode != http.StatusBadRequest || !strings.Contains(invalidBody, `name="preparation" value="-2"`) || !strings.Contains(invalidBody, `ui-alert-warning" role="alert"`) {
+		t.Fatalf("invalid preferences response status=%d did not retain input and render a validation alert", invalid.StatusCode)
 	}
 	h.repository.mu.Lock()
 	h.repository.writeFailure = errors.New("synthetic storage failure")
@@ -376,8 +376,8 @@ func TestPlanningPreferencesRoundTripAndRetainInputOnHTTPFailures(t *testing.T) 
 	})
 	failedBody := readResponse(t, failed)
 	closeBody(t, failed.Body)
-	if failed.StatusCode != http.StatusServiceUnavailable || !strings.Contains(failedBody, `name="preparation" value="57"`) {
-		t.Fatalf("storage failure response status=%d did not retain input", failed.StatusCode)
+	if failed.StatusCode != http.StatusServiceUnavailable || !strings.Contains(failedBody, `name="preparation" value="57"`) || !strings.Contains(failedBody, `ui-alert-error" role="alert"`) {
+		t.Fatalf("storage failure response status=%d did not retain input and render an error alert", failed.StatusCode)
 	}
 }
 

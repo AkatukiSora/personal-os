@@ -1,0 +1,28 @@
+{{define "edit"}}{{template "ui.head" .Shell}}{{template "ui.start" .Shell}}
+<h1>予定別の設定</h1>{{if .Alert.Text}}{{template "ui.alert" .Alert}}{{end}}
+{{if .HasTarget}}<section class="override-target box">{{template "ui.section-title" (uiSection "対象の予定")}}<p>{{.Summary}}</p><p>{{.Timing}}</p><p>場所: {{.Location}}</p>
+<p>この設定はこのアプリの補助情報です。Google の予定は変更されません。</p></section>
+{{if .Change}}<section class="occurrence-change box"><h2>この予定は変更されました（未確認 {{.Change.Count}} 回）</h2>
+<p>変更前: {{.Change.Before}}</p><p>変更後: {{.Change.After}}</p><p>検出: {{.Change.ChangedAt}}</p>
+<p>保存済みの設定は変更後の予定にそのまま適用しています。変更前の場所などに合わせた値の可能性があります。</p>
+<form action="/calendar/changes/ack" method="post">{{.CSRFField}}{{template "key" .Key}}<input type="hidden" name="notice_revision" value="{{.Change.Revision}}">{{template "ui.action" (uiAction "確認したので閉じる" true)}}</form></section>{{end}}
+{{if .Current}}<section class="override-current box"><h2>現在保存されている設定（版 {{.CurrentRevision}}）</h2><ul>{{range .Current}}<li>{{.Label}}: {{.Text}}</li>{{end}}</ul></section>{{end}}
+{{if not .Savable}}<p>この予定は現在、逆算の対象外（取消・辞退・仮予定・出欠未確認・終日・終了済みのいずれか）のため、新しい設定を保存できません。{{if .HasOverride}}保存済みの設定は残り、対象に戻ると再び適用されます。{{end}}</p>{{end}}
+{{else}}{{template "ui.alert" (uiWarningAlert "予定を読み込めませんでした。入力内容は保持されています。")}}{{end}}
+{{if .ShowForm}}<form action="/calendar/override" method="post">{{.CSRFField}}{{template "key" .Key}}<input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="snapshot" value="{{.Snapshot}}">
+<p>空欄は継承（全体設定・登録経路・アプリ既定）です。0 は本人が指定した 0 分です。</p>
+<label>準備時間（分）<input class="input" name="preparation" value="{{.Form.Preparation}}" inputmode="numeric"></label>
+<label>余裕時間（分）<input class="input" name="margin" value="{{.Form.Margin}}" inputmode="numeric"></label>
+<label>移動時間（分）<input class="input" name="travel" value="{{.Form.Travel}}" inputmode="numeric"></label>
+<label>到着の前倒し（分）<input class="input" name="arrival_advance" value="{{.Form.ArrivalAdvance}}" inputmode="numeric"></label>
+<label>移動手段<div class="select"><select name="transport"><option value="">継承</option>{{range .Transports}}<option value="{{.}}" {{if eq . $.Form.Transport}}selected{{end}}>{{.}}</option>{{end}}</select></div></label>
+<label>目的地 alias（空欄は予定の場所）<input class="input" name="destination" value="{{.Form.Destination}}"></label>
+<fieldset><legend>出発地</legend>
+<label class="checkbox"><input type="radio" name="origin_mode" value="inherit" {{if eq .Form.OriginMode "inherit"}}checked{{end}}>普段の場所を使う{{if .UsualOrigin}}（本人設定の出発地を仮定: {{.UsualOrigin}}）{{else}}（未設定）{{end}}</label>
+<label class="checkbox"><input type="radio" name="origin_mode" value="alias" {{if eq .Form.OriginMode "alias"}}checked{{end}}>この予定の場所を指定</label><label>出発地 alias<input class="input" name="origin" value="{{.Form.Origin}}"></label>
+<label class="checkbox"><input type="radio" name="origin_mode" value="unknown" {{if eq .Form.OriginMode "unknown"}}checked{{end}}>不明</label></fieldset>
+<label>移動の要否<div class="select"><select name="travel_required"><option value="" {{if eq .Form.TravelRequired ""}}selected{{end}}>継承（移動あり扱い）</option><option value="required" {{if eq .Form.TravelRequired "required"}}selected{{end}}>移動あり</option><option value="not_required" {{if eq .Form.TravelRequired "not_required"}}selected{{end}}>移動不要</option></select></div></label>
+{{template "ui.action" (uiAction "保存" true)}}</form>{{end}}
+{{if .HasOverride}}<form action="/calendar/override/reset" method="post">{{.CSRFField}}{{template "key" .Key}}<input type="hidden" name="revision" value="{{.CurrentRevision}}"><label class="checkbox"><input type="checkbox" name="confirm" value="yes" required>この予定の設定をすべて継承に戻す（履歴には残ります）</label>{{template "ui.action" (uiAction "継承に戻す" false)}}</form>{{end}}
+<p><a href="{{.HistoryURL}}">履歴・以前の版へ戻す</a> / <a href="/calendar">次の予定へ戻る</a></p>
+{{template "ui.end" .Shell}}{{end}}

@@ -610,6 +610,9 @@ func TestCaptureSaveFailureRetainsInputAndRetryCommits(t *testing.T) {
 	if !strings.Contains(page, "入力は保持されています") {
 		t.Fatal("failed save response did not explain that the input remains available")
 	}
+	if !strings.Contains(page, `ui-alert-error" role="alert"`) {
+		t.Fatal("failed save response did not render its message as an error alert")
+	}
 	h.repo.mu.Lock()
 	h.repo.failure = nil
 	h.repo.mu.Unlock()
@@ -645,9 +648,13 @@ func TestCaptureConflictReturnsHTTP409WithoutReplacingSavedText(t *testing.T) {
 
 	_, retryToken := h.capturesPage(t)
 	conflict := h.postForm(t, url.Values{"id": []string{id}, "body": []string{"different thought"}, csrfFormField: []string{retryToken}})
+	conflictBody := readResponse(t, conflict)
 	closeBody(t, conflict.Body)
 	if conflict.StatusCode != http.StatusConflict {
 		t.Fatalf("different text with same send key status = %d, want 409", conflict.StatusCode)
+	}
+	if !strings.Contains(conflictBody, `ui-alert-warning" role="alert"`) || !strings.Contains(conflictBody, "この送信キーは別の内容") {
+		t.Fatal("conflicting save did not render its message as a warning alert")
 	}
 	captures, err := h.repo.List(context.Background())
 	if err != nil || len(captures) != 1 || captures[0].Body != "original thought" {

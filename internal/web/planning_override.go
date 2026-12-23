@@ -274,8 +274,9 @@ type changeView struct {
 }
 
 type overridePage struct {
+	Shell                     pageShell
 	CSRFField                 template.HTML
-	Message                   string
+	Alert                     uiAlertData
 	Key                       occurrenceKeyFields
 	EditURL, HistoryURL       string
 	HasTarget                 bool
@@ -304,8 +305,9 @@ type overrideVersionView struct {
 }
 
 type overrideHistoryPage struct {
+	Shell                     pageShell
 	CSRFField                 template.HTML
-	Message                   string
+	Alert                     uiAlertData
 	Key                       occurrenceKeyFields
 	EditURL                   string
 	Summary, Timing, Location string
@@ -314,52 +316,6 @@ type overrideHistoryPage struct {
 	CurrentRevision           int64
 	Versions                  []overrideVersionView
 }
-
-// occurrenceKeyTemplate renders the three fields that identify one occurrence.
-const occurrenceKeyTemplate = `{{define "key"}}<input type="hidden" name="source" value="{{.Source}}"><input type="hidden" name="calendar" value="{{.Calendar}}"><input type="hidden" name="occurrence" value="{{.Occurrence}}">{{end}}`
-
-var overrideTemplates = template.Must(template.New("override").Parse(occurrenceKeyTemplate + `
-{{define "edit"}}<!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>予定別の設定</title></head><body><main>
-<h1>予定別の設定</h1>{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
-{{if .HasTarget}}<section class="override-target"><h2>対象の予定</h2><p>{{.Summary}}</p><p>{{.Timing}}</p><p>場所: {{.Location}}</p>
-<p>この設定はこのアプリの補助情報です。Google の予定は変更されません。</p></section>
-{{if .Change}}<section class="occurrence-change"><h2>この予定は変更されました（未確認 {{.Change.Count}} 回）</h2>
-<p>変更前: {{.Change.Before}}</p><p>変更後: {{.Change.After}}</p><p>検出: {{.Change.ChangedAt}}</p>
-<p>保存済みの設定は変更後の予定にそのまま適用しています。変更前の場所などに合わせた値の可能性があります。</p>
-<form action="/calendar/changes/ack" method="post">{{.CSRFField}}{{template "key" .Key}}<input type="hidden" name="notice_revision" value="{{.Change.Revision}}"><button type="submit">確認したので閉じる</button></form></section>{{end}}
-{{if .Current}}<section class="override-current"><h2>現在保存されている設定（版 {{.CurrentRevision}}）</h2><ul>{{range .Current}}<li>{{.Label}}: {{.Text}}</li>{{end}}</ul></section>{{end}}
-{{if not .Savable}}<p>この予定は現在、逆算の対象外（取消・辞退・仮予定・出欠未確認・終日・終了済みのいずれか）のため、新しい設定を保存できません。{{if .HasOverride}}保存済みの設定は残り、対象に戻ると再び適用されます。{{end}}</p>{{end}}
-{{else}}<p role="alert">予定を読み込めませんでした。入力内容は保持されています。</p>{{end}}
-{{if .ShowForm}}<form action="/calendar/override" method="post">{{.CSRFField}}{{template "key" .Key}}<input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="snapshot" value="{{.Snapshot}}">
-<p>空欄は継承（全体設定・登録経路・アプリ既定）です。0 は本人が指定した 0 分です。</p>
-<label>準備時間（分）<input name="preparation" value="{{.Form.Preparation}}" inputmode="numeric"></label>
-<label>余裕時間（分）<input name="margin" value="{{.Form.Margin}}" inputmode="numeric"></label>
-<label>移動時間（分）<input name="travel" value="{{.Form.Travel}}" inputmode="numeric"></label>
-<label>到着の前倒し（分）<input name="arrival_advance" value="{{.Form.ArrivalAdvance}}" inputmode="numeric"></label>
-<label>移動手段<select name="transport"><option value="">継承</option>{{range .Transports}}<option value="{{.}}" {{if eq . $.Form.Transport}}selected{{end}}>{{.}}</option>{{end}}</select></label>
-<label>目的地 alias（空欄は予定の場所）<input name="destination" value="{{.Form.Destination}}"></label>
-<fieldset><legend>出発地</legend>
-<label><input type="radio" name="origin_mode" value="inherit" {{if eq .Form.OriginMode "inherit"}}checked{{end}}>普段の場所を使う{{if .UsualOrigin}}（本人設定の出発地を仮定: {{.UsualOrigin}}）{{else}}（未設定）{{end}}</label>
-<label><input type="radio" name="origin_mode" value="alias" {{if eq .Form.OriginMode "alias"}}checked{{end}}>この予定の場所を指定</label><label>出発地 alias<input name="origin" value="{{.Form.Origin}}"></label>
-<label><input type="radio" name="origin_mode" value="unknown" {{if eq .Form.OriginMode "unknown"}}checked{{end}}>不明</label></fieldset>
-<label>移動の要否<select name="travel_required"><option value="" {{if eq .Form.TravelRequired ""}}selected{{end}}>継承（移動あり扱い）</option><option value="required" {{if eq .Form.TravelRequired "required"}}selected{{end}}>移動あり</option><option value="not_required" {{if eq .Form.TravelRequired "not_required"}}selected{{end}}>移動不要</option></select></label>
-<button type="submit">保存</button></form>{{end}}
-{{if .HasOverride}}<form action="/calendar/override/reset" method="post">{{.CSRFField}}{{template "key" .Key}}<input type="hidden" name="revision" value="{{.CurrentRevision}}"><label><input type="checkbox" name="confirm" value="yes" required>この予定の設定をすべて継承に戻す（履歴には残ります）</label><button type="submit">継承に戻す</button></form>{{end}}
-<p><a href="{{.HistoryURL}}">履歴・以前の版へ戻す</a> / <a href="/calendar">次の予定へ戻る</a></p>
-</main></body></html>{{end}}
-{{define "history"}}<!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>予定別設定の履歴</title></head><body><main>
-<h1>予定別設定の履歴</h1>{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
-<section class="override-target"><h2>対象の予定</h2><p>{{.Summary}}</p><p>{{.Timing}}</p><p>場所: {{.Location}}</p></section>
-<p>戻せるのは、このアプリに保存した設定の以前の版です。Google の予定の日時・場所・取消は戻せません。直近 10 版（現在の版を含む）が残り、戻した結果は現在の版の次の新しい版として保存されます。履歴は消えません。保存当時の予定の内容は説明用で、戻しても現在の予定の内容が使われます。</p>
-{{if not .Savable}}<p>この予定は現在、逆算の対象外のため、以前の版へは戻せません。</p>{{end}}
-{{if .Versions}}<ol>{{range .Versions}}<li class="override-version"><h2>版 {{.Revision}}{{if .Current}}（現在）{{end}}</h2><p>保存: {{.ChangedAt}}</p><p>保存当時の予定: {{.Confirmed}}</p>
-<table><tr><th></th><th>現在</th><th>この版</th></tr>{{range .Rows}}<tr><th>{{.Label}}</th><td>{{.Current}}</td><td>{{.Version}}{{if .Changed}}（現在と異なる）{{end}}</td></tr>{{end}}</table>
-{{if .Restorable}}<form action="/calendar/override/restore" method="post">{{$.CSRFField}}{{template "key" $.Key}}<input type="hidden" name="expected_revision" value="{{$.CurrentRevision}}"><input type="hidden" name="target_revision" value="{{.Revision}}"><input type="hidden" name="snapshot" value="{{$.Snapshot}}"><label><input type="checkbox" name="confirm" value="yes" required>この版の値を現在の予定に適用する</label><button type="submit">この版へ戻す</button></form>{{end}}</li>{{end}}</ol>
-{{else}}<p>この予定に保存された設定の履歴はありません。</p>{{end}}
-<p><a href="{{.EditURL}}">予定別の設定へ戻る</a></p>
-</main></body></html>{{end}}`))
 
 func (s *server) writeOverridePage(w http.ResponseWriter, status int, name string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -393,7 +349,8 @@ func overrideErrorResponse(err error) (int, string) {
 // stored values are shown beside them; nil means a plain read.
 func (s *server) renderOverride(w http.ResponseWriter, r *http.Request, status int, message string, key planningdomain.OccurrenceKey, posted *overridePost) {
 	page := overridePage{
-		CSRFField: csrf.TemplateField(r), Message: message, Key: keyFieldsOf(key),
+		Shell:     s.uiShell("予定別の設定", "calendar", true),
+		CSRFField: csrf.TemplateField(r), Alert: uiResponseAlert(status, message), Key: keyFieldsOf(key),
 		EditURL: overrideURL("/calendar/override", key), HistoryURL: overrideURL("/calendar/override/history", key),
 		Transports: planningTransports, ShowForm: posted != nil,
 	}
@@ -552,7 +509,8 @@ func (s *server) renderOverrideHistory(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	page := overrideHistoryPage{
-		CSRFField: csrf.TemplateField(r), Message: message, Key: keyFieldsOf(key), EditURL: overrideURL("/calendar/override", key),
+		Shell:     s.uiShell("予定別設定の履歴", "calendar", true),
+		CSRFField: csrf.TemplateField(r), Alert: uiResponseAlert(status, message), Key: keyFieldsOf(key), EditURL: overrideURL("/calendar/override", key),
 		Summary: occurrenceSummary(history.Occurrence), Timing: describeOccurrence(history.Occurrence, location),
 		Location: locationText(history.Occurrence.Location), Savable: history.Savable,
 	}
