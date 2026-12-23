@@ -1,1 +1,38 @@
-/* Screen-specific CSS owned by the Override history lane. */
+/* Screen-specific layout for per-event setting history. */
+.override-history-page { min-width: 0; }
+.override-history-page .override-target p:last-child { margin-block-end: 0; }
+.override-history-page .override-current, .override-history-page .override-history, .override-history-page .override-version, .override-history-page .override-version-content, .override-history-page .override-diff { min-width: 0; }
+.override-history-page .override-current { margin-block: var(--ui-space-4); }
+.override-history-page .override-values { display: grid; gap: var(--ui-space-2); margin: 0; }
+.override-history-page .override-values > div { min-width: 0; padding-block: var(--ui-space-2); border-block-end: 1px solid var(--ui-border); }
+.override-history-page .override-values dt { font-weight: 700; }
+.override-history-page .override-values dd { margin: 0; }
+.override-history-page .override-value-source, .override-history-page .override-version-state, .override-history-page .override-diff-changed { display: inline-block; max-width: 100%; padding: .125rem .5rem; border: 1px solid var(--ui-border); border-radius: var(--ui-radius); font-weight: 700; overflow-wrap: anywhere; }
+.override-history-page .override-unavailable { border-style: dashed; }
+.override-history-page .override-history ol { padding-inline-start: 1.5rem; }
+.override-history-page .override-version { margin-block: var(--ui-space-4); }
+.override-history-page .override-version-content { padding: var(--ui-space-4); border: 1px solid var(--ui-border); border-radius: var(--ui-radius); }
+.override-history-page .override-version-content h3 { font-size: 1.125rem; line-height: 1.5; }
+.override-history-page .override-diff { margin: 0; }
+.override-history-page .override-diff > div { min-width: 0; padding-block: var(--ui-space-2); border-block-start: 1px solid var(--ui-border); }
+.override-history-page .override-diff > div > dt { font-weight: 700; }
+.override-history-page .override-diff > div > dd { margin: 0; }
+.override-history-page .override-diff dl { display: grid; gap: var(--ui-space-2); margin: 0; }
+.override-history-page .override-diff dl > div { min-width: 0; }
+.override-history-page .override-diff dl dt { color: var(--ui-muted); font-weight: 700; }
+.override-history-page .override-diff dl dd { margin: 0; }
+.override-history-page .override-version-content form { margin-block-start: var(--ui-space-4); }
+.override-history-page .override-version-content .checkbox { display: flex; align-items: flex-start; gap: var(--ui-space-2); }
+.override-history-page .override-version-content .checkbox input { flex: 0 0 auto; margin-block-start: .35rem; }
+@media (max-width: 47.999rem) {
+  .override-history-page .override-version-content { padding: var(--ui-space-2); }
+  .override-history-page .override-version-content .checkbox { flex-direction: column; }
+  .override-history-page .override-value-source, .override-history-page .override-version-state, .override-history-page .override-diff-changed { padding-inline: .25rem; }
+}
+@media (min-width: 48rem) {
+  .override-history-page .override-values > div { display: grid; grid-template-columns: minmax(9rem, .55fr) minmax(0, 1fr); gap: var(--ui-space-4); }
+  .override-history-page .override-diff dl { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-space-4); }
+}
+@media (forced-colors: active) {
+  .override-history-page .override-value-source, .override-history-page .override-version-state, .override-history-page .override-diff-changed { border-color: CanvasText; color: CanvasText; }
+}

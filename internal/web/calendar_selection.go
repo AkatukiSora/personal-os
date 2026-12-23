@@ -15,15 +15,21 @@ import (
 )
 
 type calendarSelectionRow struct {
-	ID, Name, Access, TimeZone string
-	State                      uiStatusData
-	Selected, Selectable       bool
+	ID, Name, AccessLabel, TimeZone string
+	TimeZoneKnown                   bool
+	AccessInsufficient              bool
+	AccessStatus                    uiStatusData
+	TimeZoneStatus                  uiStatusData
+	SelectionStatus                 uiStatusData
+	State                           uiStatusData
+	Selected, Selectable            bool
 }
 
 type calendarSelectionPageData struct {
 	Shell                              pageShell
 	SourceID, SourceLabel, After, Next string
 	ConnectionStatus, ImportStatus     uiStatusData
+	Alert                              uiAlertData
 	Revision                           int64
 	Calendars                          []calendarSelectionRow
 	CanSave                            bool
@@ -67,22 +73,45 @@ func (s *server) calendarSelection(w http.ResponseWriter, r *http.Request) {
 	if source.Enabled {
 		data.ImportStatus = uiStatus(uiStatusConfirmed, "取込有効")
 	}
+	if !data.CanSave {
+		data.Alert = uiAlert(uiAlertWarning, "接続済みになるまで選択内容は保存できません。")
+	}
 	if after != nil {
 		data.After = url.QueryEscape(*after)
 	}
 	for _, calendar := range calendars {
 		confirmed := calendardomain.ConfirmedInCatalog(calendar, source.CatalogSweepStartedAt, source.CatalogSweepEndedAt)
+		accessLabel := "権限を確認できません"
+		accessStatus := uiStatus(uiStatusUnknown, "権限を確認できません")
+		switch calendar.AccessRole {
+		case calendardomain.RoleOwner:
+			accessLabel, accessStatus = "所有者", uiStatusData{}
+		case calendardomain.RoleWriter:
+			accessLabel, accessStatus = "編集可能", uiStatusData{}
+		case calendardomain.RoleReader:
+			accessLabel, accessStatus = "閲覧可能", uiStatusData{}
+		case calendardomain.RoleFreeBusyReader:
+			accessLabel, accessStatus = "予定の有無のみ", uiStatus(uiStatusUnknown, "権限不足")
+		}
 		row := calendarSelectionRow{
-			ID: calendar.ID, Name: "名称不明", Access: string(calendar.AccessRole),
-			State:      uiStatus(uiStatusConfirmed, "一覧で確認済み"),
-			Selected:   calendar.Selected,
-			Selectable: calendar.AccessRole != calendardomain.RoleFreeBusyReader && (calendar.Selected || confirmed),
+			ID: calendar.ID, Name: "名称不明", AccessLabel: accessLabel,
+			State:              uiStatus(uiStatusConfirmed, "一覧で確認済み"),
+			SelectionStatus:    uiNeutralStatus("未選択"),
+			AccessInsufficient: calendar.AccessRole == calendardomain.RoleFreeBusyReader,
+			AccessStatus:       accessStatus,
+			TimeZoneStatus:     uiStatus(uiStatusUnknown, "不明"),
+			Selected:           calendar.Selected,
+			Selectable:         calendar.AccessRole != calendardomain.RoleFreeBusyReader && (calendar.Selected || confirmed),
+		}
+		if calendar.Selected {
+			row.SelectionStatus = uiStatus(uiStatusConfirmed, "選択済み")
 		}
 		if calendar.Name != nil && *calendar.Name != "" {
 			row.Name = *calendar.Name
 		}
-		if calendar.TimeZone != nil {
-			row.TimeZone = *calendar.TimeZone
+		if calendar.TimeZone != nil && *calendar.TimeZone != "" {
+			row.TimeZone, row.TimeZoneKnown = *calendar.TimeZone, true
+			row.TimeZoneStatus = uiStatusData{}
 		}
 		if !confirmed {
 			row.State = uiStatus(uiStatusUnknown, "一覧での存在をまだ確認できていません")

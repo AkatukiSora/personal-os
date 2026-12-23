@@ -1,1 +1,76 @@
 /* Screen-specific CSS owned by the Capture lane. */
+.screen-capture {
+  display: grid;
+  gap: var(--ui-space-4);
+}
+.capture-heading h1,
+.capture-intro h1 {
+  margin-block: 0 var(--ui-space-2);
+}
+.capture-heading p,
+.capture-intro p {
+  max-width: 65ch;
+  margin-block: 0;
+}
+.capture-compose {
+  min-width: 0;
+  margin: 0;
+}
+.capture-compose form {
+  display: grid;
+  gap: var(--ui-space-4);
+}
+.capture-compose .field {
+  margin: 0;
+}
+.capture-compose .textarea {
+  min-height: 12rem;
+  overflow-x: hidden;
+  resize: vertical;
+}
+.capture-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+}
+.capture-actions .ui-action {
+  min-width: min(9rem, 100%);
+}
+.capture-inbox {
+  min-width: 0;
+}
+.capture-inbox > ul {
+  display: grid;
+  gap: var(--ui-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.capture-inbox > ul > .capture-item {
+  min-width: 0;
+  margin: 0;
+}
+.capture-item time {
+  display: block;
+  font-weight: 700;
+}
+.capture-item p {
+  margin-block: var(--ui-space-2) 0;
+  white-space: pre-wrap;
+}
+.capture-logout {
+  justify-self: start;
+}
+.capture-intro {
+  display: grid;
+  gap: var(--ui-space-4);
+  margin: 0;
+}
+@media (min-width: 48rem) {
+  .screen-capture {
+    gap: var(--ui-space-6);
+  }
+  .capture-compose {
+    padding: var(--ui-space-6);
+  }
+}

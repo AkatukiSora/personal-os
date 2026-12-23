@@ -46,6 +46,8 @@ type pageData struct {
 	CaptureID         string
 	Body              string
 	Alert             uiAlertData
+	InboxAlert        uiAlertData
+	InboxReadable     bool
 	Captures          []domain.Capture
 	SourcesAvailable  bool
 	CalendarAvailable bool
@@ -395,13 +397,16 @@ func (s *server) sessionRejection(r *http.Request) (diagnostics.Reason, bool) {
 
 func (s *server) renderCaptures(w http.ResponseWriter, r *http.Request, status int, body, id, message string) {
 	captures, err := s.captures.List(r.Context())
+	var inboxAlert uiAlertData
 	if err != nil {
 		captures = nil
 		if status < http.StatusInternalServerError {
 			status = http.StatusServiceUnavailable
 		}
 		if message == "" {
-			message = "内容を読み込めませんでした。"
+			message = "受信箱を読み込めませんでした。保存済みの内容はここでは確認できません。"
+		} else {
+			inboxAlert = uiResponseAlert(http.StatusServiceUnavailable, "受信箱を読み込めませんでした。保存済みの内容はここでは確認できません。")
 		}
 	}
 	if id == "" {
@@ -412,6 +417,8 @@ func (s *server) renderCaptures(w http.ResponseWriter, r *http.Request, status i
 		CaptureID:         id,
 		Body:              body,
 		Alert:             uiResponseAlert(status, message),
+		InboxAlert:        inboxAlert,
+		InboxReadable:     err == nil,
 		Captures:          captures,
 		SourcesAvailable:  s.sources != nil,
 		CalendarAvailable: s.calendarScreens != nil,

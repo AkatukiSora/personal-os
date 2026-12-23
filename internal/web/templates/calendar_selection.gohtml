@@ -1,15 +1,35 @@
 {{define "selection"}}{{template "ui.head" .Shell}}{{template "ui.start" .Shell}}
-<h1>対象 Calendar</h1><p>{{.SourceLabel}} — {{template "ui.status" .ConnectionStatus}} — {{template "ui.status" .ImportStatus}}</p>
+<div class="screen-calendar-selection">
+<h1>対象 Calendar</h1>
+<p class="ui-selection-source"><span>対象ソース: {{.SourceLabel}}</span><span>接続: {{template "ui.status" .ConnectionStatus}}</span><span>予定の取込: {{template "ui.status" .ImportStatus}}</span></p>
+{{if .Alert.Text}}{{template "ui.alert" .Alert}}{{end}}
 {{if .Calendars}}
 <form action="/settings/sources/{{.SourceID}}/calendars{{if .After}}?after={{.After}}{{end}}" method="post">
 {{.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}">
-<ul>{{range .Calendars}}<li><div class="box"><input type="hidden" name="page" value="{{.ID}}">
-{{if .Selectable}}<label class="checkbox"><input type="checkbox" name="selected" value="{{.ID}}" {{if .Selected}}checked{{end}}>{{.Name}}</label>{{else}}<span>{{.Name}} — {{if eq .Access "freeBusyReader"}}読取権限が不足しています{{else}}一覧での存在が確認できないため新規選択できません{{end}}{{if .Selected}}。保存すると選択解除されます{{end}}</span>{{end}}
-<p>権限: {{.Access}}{{if .TimeZone}} / timezone: {{.TimeZone}}{{end}}{{if .State.Text}} / {{template "ui.status" .State}}{{end}}</p>
-</div></li>{{end}}</ul>
-{{if .CanSave}}{{template "ui.action" (uiAction "このページの選択を保存" true)}}{{else}}<p>接続済みになると対象を選択できます。</p>{{end}}
+<fieldset class="ui-selection-scope">
+<legend>このページ内のCalendar</legend>
+<p>このページに表示された{{len .Calendars}}件だけを保存します。</p>
+<p>ほかのページの選択は変わりません。チェック変更は保存するまで反映されません。</p>
+<ul class="ui-selection-list">{{range .Calendars}}<li>
+<input type="hidden" name="page" value="{{.ID}}">
+<article class="box ui-calendar-card">
+<div class="ui-calendar-choice-row">
+{{if .Selectable}}<label class="checkbox ui-calendar-choice"><input type="checkbox" name="selected" value="{{.ID}}" {{if .Selected}}checked{{end}}><span>{{.Name}}</span></label>{{else}}<h2 class="ui-calendar-name">{{.Name}}</h2>{{end}}
+{{template "ui.status" .SelectionStatus}}
+</div>
+{{if .AccessStatus.Text}}<p class="ui-calendar-warning">{{template "ui.status" .AccessStatus}}</p>{{end}}
+{{if not .Selectable}}{{if .AccessInsufficient}}<p>予定の時間と詳細を確認できる権限がありません。</p>{{else}}<p>一覧での存在を確認できていないため、新たに選択できません。</p>{{end}}{{if .Selected}}<p>現在は選択済みです。保存すると選択解除されます。</p>{{end}}{{end}}
+<dl class="ui-calendar-facts"><div><dt>権限</dt><dd>{{.AccessLabel}}</dd></div><div><dt>タイムゾーン</dt><dd>{{if .TimeZoneKnown}}{{.TimeZone}}{{else}}{{template "ui.status" .TimeZoneStatus}}{{end}}</dd></div><div><dt>一覧</dt><dd>{{template "ui.status" .State}}</dd></div></dl>
+</article>
+</li>{{end}}</ul>
+<div class="ui-selection-save"><p>保存すると、このページの選択状態だけが更新されます。</p>
+{{if .CanSave}}{{template "ui.action" (uiAction "このページの選択を保存" true)}}{{end}}</div>
+</fieldset>
 </form>
-{{else}}<p>取得済みの Calendar はありません。接続と一覧取得後に、ここへ表示されます。</p>{{end}}
-{{if .Next}}<p><a href="/settings/sources/{{.SourceID}}/calendars?after={{.Next}}">次の20件</a></p>{{end}}
-<p><a href="/settings/sources">予定ソースへ戻る</a> / <a href="/calendar">次の予定</a></p>
+{{else}}
+<section class="box ui-selection-empty"><h2>Calendar一覧</h2>{{if .CanSave}}<p>このページに表示できる Calendar はありません。</p>{{else}}<p>接続済みになるまで一覧が確認できません。Calendarがない状態とは判断できません。</p>{{end}}</section>
+{{end}}
+{{if .Next}}<section class="ui-selection-next"><h2>続きのCalendar</h2><p>次の20件は別ページで選択します。このページの保存では変更されません。</p><p><a href="/settings/sources/{{.SourceID}}/calendars?after={{.Next}}">次の20件を表示</a></p></section>{{end}}
+<p class="ui-selection-back"><a href="/settings/sources">予定ソースへ戻る</a> / <a href="/calendar">次の予定</a></p>
+</div>
 {{template "ui.end" .Shell}}{{end}}

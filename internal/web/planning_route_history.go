@@ -19,13 +19,14 @@ type routeVersionView struct {
 }
 
 type routeHistoryPage struct {
-	Shell     pageShell
-	CSRFField template.HTML
-	Alert     uiAlertData
-	ID        string
-	Revision  int64
-	Current   []valueRow
-	Versions  []routeVersionView
+	Shell       pageShell
+	CSRFField   template.HTML
+	Alert       uiAlertData
+	Unavailable bool
+	ID          string
+	Revision    int64
+	Current     []valueRow
+	Versions    []routeVersionView
 }
 
 func routeValueRows(values planningdomain.RouteValues) []valueRow {
@@ -48,8 +49,8 @@ func (s *server) renderRouteHistory(w http.ResponseWriter, r *http.Request, stat
 		return
 	}
 	page := routeHistoryPage{
-		Shell:     s.uiShell("登録経路の履歴", "planning", true),
-		CSRFField: csrf.TemplateField(r), Alert: uiResponseAlert(status, message), ID: id.String(),
+		Shell: s.uiShell("登録経路の履歴", "planning", true), CSRFField: csrf.TemplateField(r),
+		Alert: uiResponseAlert(status, message), ID: id.String(),
 		Revision: history.Route.Revision, Current: routeValueRows(history.Route.Values),
 	}
 	for _, version := range history.Versions {

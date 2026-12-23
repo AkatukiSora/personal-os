@@ -29,7 +29,7 @@ type calendarEventRow struct {
 	Summary, Timing, CalendarName, SourceLabel, ConfirmedAt string
 	EditURL, HistoryURL                                     string
 	Statuses                                                []uiStatusData
-	Plan                                                    planView
+	Plan                                                    *planView
 }
 
 // calendarChangeRow is an unread change notice with the occurrence as it is
@@ -46,7 +46,8 @@ type calendarChangeRow struct {
 
 type calendarPageData struct {
 	Shell                                       pageShell
-	Events                                      []calendarEventRow
+	NextEvent                                   *calendarEventRow
+	LaterEvents                                 []calendarEventRow
 	Changes                                     []calendarChangeRow
 	Notices                                     []calendarNotice
 	TimezoneSources                             []calendarTimezoneSource
@@ -195,7 +196,12 @@ func (s *server) calendar(w http.ResponseWriter, r *http.Request) {
 		data.Notices = append(data.Notices, calendarNotice{Title: "Calendar の鮮度", Detail: text})
 	}
 	for _, planned := range view.Occurrences {
-		data.Events = append(data.Events, calendarEvent(planned, now, location))
+		event := calendarEvent(planned, now, location)
+		if data.NextEvent == nil {
+			data.NextEvent = &event
+			continue
+		}
+		data.LaterEvents = append(data.LaterEvents, event)
 	}
 	for _, notice := range view.Notices {
 		occurrence := notice.Occurrence.Occurrence
@@ -318,12 +324,18 @@ func calendarEvent(planned planningapplication.PlannedOccurrence, now time.Time,
 	}
 	key := planningdomain.OccurrenceKey{SourceID: occurrence.SourceID, CalendarID: occurrence.CalendarID, OccurrenceID: occurrence.OccurrenceID}
 	editURL := overrideURL("/calendar/override", key)
+	var plan *planView
+	switch planned.Calculation.Status {
+	case planningdomain.CalculationReady, planningdomain.CalculationNeedsInput, planningdomain.CalculationIneligible:
+		view := describePlan(planned, editURL)
+		plan = &view
+	}
 	return calendarEventRow{
 		Summary: summary, Timing: formatOccurrenceTime(occurrence, location),
 		CalendarName: calendarName, SourceLabel: item.SourceLabel,
 		Statuses: statuses, ConfirmedAt: confirmed,
 		EditURL: editURL, HistoryURL: overrideURL("/calendar/override/history", key),
-		Plan: describePlan(planned, editURL),
+		Plan: plan,
 	}
 }
 

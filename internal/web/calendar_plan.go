@@ -179,17 +179,17 @@ func describePlan(planned planningapplication.PlannedOccurrence, editURL string)
 	if result.EventStart.Before(result.CalculatedAt) {
 		started = "（開始済み）"
 	}
-	view.Times = []valueRow{
-		{Label: "予定の開始", Text: result.EventStart.Format(offsetLayout) + started},
-		{Label: "到着目標", Text: instantText(result.ArrivalTarget, result.CalculatedAt)},
-		{Label: "準備開始", Text: instantText(result.PreparationStart, result.CalculatedAt)},
-	}
 	departure := "なし（本人指定：移動不要）"
 	if result.TravelRequired {
 		departure = instantText(result.Departure, result.CalculatedAt)
 	}
-	view.Times = append(view.Times, valueRow{Label: "出発", Text: departure})
-	view.Times = append(view.Times, valueRow{Label: "計算時刻", Text: result.CalculatedAt.Format(offsetLayout) + "（表示 timezone: " + result.DisplayTimezone + "）"})
+	view.Times = []valueRow{
+		{Label: "準備開始", Text: instantText(result.PreparationStart, result.CalculatedAt)},
+		{Label: "出発", Text: departure},
+		{Label: "到着目標", Text: instantText(result.ArrivalTarget, result.CalculatedAt)},
+		{Label: "予定の開始", Text: result.EventStart.Format(offsetLayout) + started},
+		{Label: "計算時刻", Text: result.CalculatedAt.Format(offsetLayout) + "（表示 timezone: " + result.DisplayTimezone + "）"},
+	}
 	view.Basis = planBasis(result)
 	return view
 }

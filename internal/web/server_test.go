@@ -237,9 +237,10 @@ func (s *expiringTestStore) Delete(token string) error {
 }
 
 type memoryRepository struct {
-	mu      sync.Mutex
-	items   map[domain.ID]domain.Capture
-	failure error
+	mu          sync.Mutex
+	items       map[domain.ID]domain.Capture
+	failure     error
+	listFailure error
 }
 
 func newMemoryRepository() *memoryRepository {
@@ -266,6 +267,9 @@ func (r *memoryRepository) Save(_ context.Context, capture domain.Capture) (doma
 func (r *memoryRepository) List(_ context.Context) ([]domain.Capture, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.listFailure != nil {
+		return nil, r.listFailure
+	}
 	items := make([]domain.Capture, 0, len(r.items))
 	for _, capture := range r.items {
 		items = append(items, capture)
@@ -566,6 +570,69 @@ func TestCallbackRejectsIDTokenSignedByUnpublishedKey(t *testing.T) {
 	}
 }
 
+// Contract: the public root exposes only login and authenticated root remains the Capture destination.
+// Why: the Capture screen is the intended entry point, not a dashboard with protected links.
+// Risk: stale navigation can reveal protected routes before authentication or redirect users elsewhere.
+func TestCaptureEntryKeepsProtectedNavigationScopedAndRootOnCapture(t *testing.T) {
+	h := newWebHarness(t, nil, nil)
+	response, err := h.client.Get(h.app.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := readResponse(t, response)
+	closeBody(t, response.Body)
+	if response.StatusCode != http.StatusOK || !strings.Contains(entry, `href="/login"`) {
+		t.Fatalf("unauthenticated root status=%d or login link missing", response.StatusCode)
+	}
+	for _, protected := range []string{`href="/calendar"`, `href="/settings/planning"`, `href="/settings/sources"`} {
+		if strings.Contains(entry, protected) {
+			t.Fatalf("unauthenticated root exposed protected navigation %s", protected)
+		}
+	}
+	if strings.Contains(entry, `id="navigation-end"`) {
+		t.Fatal("unauthenticated root rendered the protected footer navigation")
+	}
+
+	login := h.login(t)
+	if login.Header.Get("Location") != "/captures" {
+		closeBody(t, login.Body)
+		t.Fatalf("login destination = %q, want /captures", login.Header.Get("Location"))
+	}
+	closeBody(t, login.Body)
+	response, err = h.client.Get(h.app.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := readResponse(t, response)
+	closeBody(t, response.Body)
+	if response.StatusCode != http.StatusOK || !strings.Contains(root, `<textarea class="textarea" id="capture-body"`) || !strings.Contains(root, "まだ保存した内容はありません。") {
+		t.Fatalf("authenticated root did not show the Capture form and truthful empty inbox (status=%d)", response.StatusCode)
+	}
+}
+
+// Contract: Capture read failures are distinct from a successfully empty inbox.
+// Why: A storage outage must not imply that saved personal content does not exist.
+// Risk: A false empty state can cause the owner to lose trust or repeat a save.
+func TestCaptureListFailureIsNotPresentedAsEmptyInbox(t *testing.T) {
+	h := newWebHarness(t, nil, nil)
+	closeBody(t, h.login(t).Body)
+	h.repo.mu.Lock()
+	h.repo.listFailure = errors.New("synthetic list failure")
+	h.repo.mu.Unlock()
+	response, err := h.client.Get(h.app.URL + "/captures")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := readResponse(t, response)
+	closeBody(t, response.Body)
+	if response.StatusCode != http.StatusServiceUnavailable || !strings.Contains(page, `ui-alert-error" role="alert"`) || !strings.Contains(page, "受信箱を読み込めませんでした") {
+		t.Fatalf("list failure status=%d was not rendered as a typed unavailable alert", response.StatusCode)
+	}
+	if strings.Contains(page, "まだ保存した内容はありません。") {
+		t.Fatal("list failure was presented as an empty inbox")
+	}
+}
+
 // Contract: only an authenticated owner with a valid CSRF token can submit a Capture.
 // Why: Saved thoughts are private and cross-site forms must not write to the owner's inbox.
 // Risk: Missing either boundary permits unauthorized reads or forged writes.
@@ -604,8 +671,9 @@ func TestCaptureSaveFailureRetainsInputAndRetryCommits(t *testing.T) {
 	})
 	page := readResponse(t, response)
 	closeBody(t, response.Body)
-	if response.StatusCode != http.StatusServiceUnavailable || !strings.Contains(page, "value=\"resume &lt;this &amp; that&gt;\"") {
-		t.Fatalf("failed save response status=%d retained_text=%t", response.StatusCode, strings.Contains(page, "resume &lt;this &amp; that&gt;"))
+	retained := strings.Contains(page, `resume &lt;this &amp; that&gt;</textarea>`)
+	if response.StatusCode != http.StatusServiceUnavailable || !retained {
+		t.Fatalf("failed save response status=%d retained_text=%t", response.StatusCode, retained)
 	}
 	if !strings.Contains(page, "入力は保持されています") {
 		t.Fatal("failed save response did not explain that the input remains available")
@@ -653,8 +721,8 @@ func TestCaptureConflictReturnsHTTP409WithoutReplacingSavedText(t *testing.T) {
 	if conflict.StatusCode != http.StatusConflict {
 		t.Fatalf("different text with same send key status = %d, want 409", conflict.StatusCode)
 	}
-	if !strings.Contains(conflictBody, `ui-alert-warning" role="alert"`) || !strings.Contains(conflictBody, "この送信キーは別の内容") {
-		t.Fatal("conflicting save did not render its message as a warning alert")
+	if !strings.Contains(conflictBody, `ui-alert-warning" role="alert"`) || !strings.Contains(conflictBody, "この送信キーは別の内容") || !strings.Contains(conflictBody, `different thought</textarea>`) {
+		t.Fatal("conflicting save did not retain its text and render its message as a warning alert")
 	}
 	captures, err := h.repo.List(context.Background())
 	if err != nil || len(captures) != 1 || captures[0].Body != "original thought" {

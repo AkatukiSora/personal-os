@@ -1,11 +1,23 @@
 {{define "route-history"}}{{template "ui.head" .Shell}}{{template "ui.start" .Shell}}
+<div class="screen-route-history">
 <h1>登録経路の履歴</h1>{{if .Alert.Text}}{{template "ui.alert" .Alert}}{{end}}
-<section class="box">{{template "ui.section-title" (uiSection (printf "現在の経路（版 %d）" .Revision))}}<ul>{{range .Current}}<li>{{.Label}}: {{.Text}}</li>{{end}}</ul></section>
+{{if not .Unavailable}}
+<section class="box route-current">{{template "ui.section-title" (uiSection (printf "現在の経路（版 %d）" .Revision))}}<dl class="route-current-values">{{range .Current}}<div><dt>{{.Label}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl></section>
 <p>戻せるのは、この経路の以前の版です。直近 10 版（現在の版を含む）が残り、戻した結果は現在の版の次の新しい版として保存されます。履歴は消えません。経路を戻すと、この経路を使うすべての予定の計算に影響します。予定別に移動時間を指定した予定では、経路より予定別の値が優先されます。</p>
-<ol>{{range .Versions}}<li class="route-version"><div class="box"><h2>版 {{.Revision}}{{if .Current}}（現在）{{end}}</h2><p>保存: {{.ChangedAt}}</p>
-<table><tr><th></th><th>現在</th><th>この版</th></tr>{{range .Rows}}<tr><th>{{.Label}}</th><td>{{.Current}}</td><td>{{.Version}}{{if .Changed}}（現在と異なる）{{end}}</td></tr>{{end}}</table>
-{{if .Restorable}}<form action="/settings/planning/routes/{{$.ID}}/restore" method="post">{{$.CSRFField}}<input type="hidden" name="expected_revision" value="{{$.Revision}}"><input type="hidden" name="target_revision" value="{{.Revision}}"><label class="checkbox"><input type="checkbox" name="confirm" value="yes" required>この版の値を現在の経路に適用する</label>{{template "ui.action" (uiAction "この版へ戻す" true)}}</form>{{end}}</div></li>{{end}}</ol>
+<ol class="route-versions">{{range .Versions}}<li class="route-version"><section class="box route-version-card {{if .Current}}route-version-current{{else}}route-version-candidate{{end}}">
+{{template "ui.section-title" (uiSection (printf "版 %d" .Revision))}}
+<p class="route-version-kind">{{if .Current}}現在版{{else}}過去版・復元候補{{end}}</p><p>保存: {{.ChangedAt}}</p>
+<dl class="route-comparison" aria-label="現在の経路とこの版の比較">{{range .Rows}}<div class="route-comparison-row">
+<dt>{{.Label}}</dt>
+<dd><span class="route-side-label">現在の値</span><span>{{.Current}}</span></dd>
+<dd><span class="route-side-label">この版の値</span><span>{{.Version}}</span></dd>
+<dd class="route-diff {{if .Changed}}route-diff-changed{{else}}route-diff-unchanged{{end}}"><span class="route-side-label">差分</span><span class="route-diff-value">{{if .Changed}}あり{{else}}なし{{end}}</span></dd>
+</div>{{end}}</dl>
+{{if .Restorable}}<form action="/settings/planning/routes/{{$.ID}}/restore" method="post">{{$.CSRFField}}<input type="hidden" name="expected_revision" value="{{$.Revision}}"><input type="hidden" name="target_revision" value="{{.Revision}}"><label class="checkbox"><input type="checkbox" name="confirm" value="yes" required>この版の値を現在の経路に適用する</label>{{template "ui.action" (uiAction "この版へ戻す" true)}}</form>{{end}}
+</section></li>{{end}}</ol>
 <section class="box">{{template "ui.section-title" (uiSection "経路の削除")}}<p>削除すると、この経路の履歴もすべて削除され、戻せなくなります。</p>
 <form action="/settings/planning/routes/{{.ID}}/delete" method="post">{{.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><label class="checkbox"><input type="checkbox" name="confirm" value="yes" required>この経路とその履歴を削除する</label>{{template "ui.action" (uiAction "削除" false)}}</form></section>
+{{end}}
 <p><a href="/settings/planning">本人設定・登録経路へ戻る</a></p>
+</div>
 {{template "ui.end" .Shell}}{{end}}

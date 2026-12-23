@@ -1,13 +1,33 @@
 {{define "sources"}}{{template "ui.head" .Shell}}{{template "ui.start" .Shell}}
 <h1>予定ソース</h1>{{if .Alert.Text}}{{template "ui.alert" .Alert}}{{end}}
-<form action="/settings/sources/google" method="post">{{.CSRFField}}<label for="source-label">表示名</label><input class="input" id="source-label" name="label" maxlength="100" required>{{template "ui.action" (uiAction "Google Calendar を追加" true)}}</form>
-{{if .Sources}}<ul>{{range .Sources}}<li class="box"><h2>{{.Label}}</h2><p>接続: {{template "ui.status" .ConnectionStatus}} / 取込: {{template "ui.status" .ImportStatus}}</p>
+{{if .Sources}}
+<section class="source-list-section">
+{{template "ui.section-title" (uiSection "登録済みの予定ソース")}}
+<ul class="source-list">{{range .Sources}}
+<li class="box source-card">
+<h3>{{.Label}}</h3>
+<div class="source-statuses"><p><strong>接続:</strong> {{template "ui.status" .ConnectionStatus}}</p><p><strong>予定の取込:</strong> {{template "ui.status" .ImportStatus}}</p></div>
+<div class="source-next"><h4>次の操作</h4><p>{{.NextOperation}}</p></div>
+<div class="source-actions">
+<section class="source-action-group"><h4>接続</h4>
 {{if .ShowConnect}}<form action="{{.ConnectPath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}">{{template "ui.action" (uiAction .ConnectLabel true)}}</form>{{end}}
-{{if .ShowPause}}<form action="{{.PausePath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}">{{template "ui.action" (uiAction "停止" false)}}</form>{{end}}
-{{if .ShowResume}}<form action="{{.ResumePath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}">{{template "ui.action" (uiAction "予定取込を開始" true)}}</form>{{else if .ShowResumeSetup}}<p>Calendar を選択し、表示 timezone を保存すると予定取込を開始できます。</p>{{end}}
-{{if .ShowDisconnect}}<form action="{{.DisconnectPath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}">{{template "ui.action" (uiAction "切断" false)}}</form>{{end}}
-<form action="{{.DeletePath}}" method="get">{{template "ui.action" (uiAction "削除" false)}}</form>
-{{if $.CalendarScreensAvailable}}<p><a href="{{.CalendarsPath}}">対象 Calendar を選択</a></p>{{end}}
-</li>{{end}}</ul>{{else}}<p>登録済みのソースはありません。</p>{{end}}
-{{if .Next}}<p><a href="/settings/sources?after={{.Next}}">次のソース</a></p>{{end}}
+{{if .ShowDisconnect}}<form action="{{.DisconnectPath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}">{{template "ui.action" (uiAction "Google 接続を切断" false)}}</form>{{end}}
+</section>
+{{if or .ShowPause .ShowResume .ShowResumeSetup .CalendarsPath}}<section class="source-action-group"><h4>予定の取込</h4>
+{{if .ShowPause}}<form action="{{.PausePath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}">{{template "ui.action" (uiAction "予定の取込を停止" false)}}</form>{{end}}
+{{if .ShowResume}}<form action="{{.ResumePath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}">{{template "ui.action" (uiAction "予定取込を開始" true)}}</form>{{else if .ShowResumeSetup}}{{template "ui.action" (uiLinkAction "対象 Calendar と表示 timezone を設定" .CalendarsPath true)}}{{end}}
+{{if and (not .ShowResumeSetup) .CalendarsPath}}{{template "ui.action" (uiLinkAction "対象 Calendar を確認" .CalendarsPath false)}}{{end}}
+</section>{{end}}
+<section class="source-action-group"><h4>削除</h4>{{template "ui.action" (uiLinkAction "削除の確認を開く" .DeletePath false)}}</section>
+</div>
+</li>{{end}}</ul>
+</section>
+{{else}}
+<section class="source-empty"><p>{{template "ui.status" (uiNeutralStatus "未登録")}}</p><p>Google Calendar を追加して接続すると、予定の取込を設定できます。</p></section>
+{{end}}
+{{if .Next}}<p class="source-next-page"><a href="/settings/sources?after={{.Next}}">次のソース</a></p>{{end}}
+<section class="source-add">
+{{template "ui.section-title" (uiSection "Google Calendar を追加")}}
+<form class="source-add-form" action="/settings/sources/google" method="post">{{.CSRFField}}<label for="source-label">表示名</label><input class="input" id="source-label" name="label" maxlength="100" required>{{template "ui.action" (uiAction "Google Calendar を追加" true)}}</form>
+</section>
 {{template "ui.end" .Shell}}{{end}}

@@ -1,1 +1,112 @@
 /* Screen-specific CSS owned by the Planning settings lane. */
+.ui-main > .planning-settings__section,
+.ui-main > .planning-settings__destructive {
+  padding-inline: var(--ui-space-2);
+}
+.planning-settings__scope {
+  margin-block: var(--ui-space-4);
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border-inline-start: var(--ui-status-width) solid var(--ui-accent);
+  background: var(--ui-bg);
+  font-weight: 700;
+}
+.planning-settings__hint {
+  color: var(--ui-muted);
+}
+.planning-settings__section form,
+.planning-settings__destructive form {
+  display: grid;
+  gap: var(--ui-space-4);
+  min-width: 0;
+}
+.planning-settings__fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-3);
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--ui-space-2) 0;
+  border: var(--ui-border-width) solid var(--ui-border);
+  border-radius: var(--ui-radius);
+}
+.planning-settings__fields legend {
+  padding-inline: var(--ui-space-2);
+  font-weight: 700;
+}
+.planning-settings__field {
+  display: grid;
+  align-content: start;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+.planning-settings__field .input,
+.planning-settings__field .select,
+.planning-settings__field .select select {
+  width: 100%;
+  min-width: 0;
+}
+.planning-settings__section form > .ui-action,
+.planning-settings__destructive form > .ui-action {
+  width: min(14rem, 100%);
+}
+.planning-settings__route-list,
+.planning-settings__delete-list {
+  min-width: 0;
+  margin-block: var(--ui-space-4);
+  padding-inline-start: 0;
+  list-style: none;
+}
+.planning-settings__route {
+  display: grid;
+  gap: var(--ui-space-3);
+  min-width: 0;
+  margin-block: var(--ui-space-4);
+  padding: var(--ui-space-4);
+  border: var(--ui-border-width) solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+}
+.planning-settings__route h3,
+.planning-settings__route p {
+  margin-block: 0;
+}
+.planning-settings__delete-list > li {
+  min-width: 0;
+  margin-block: var(--ui-space-3);
+}
+.planning-settings__destructive form {
+  min-width: 0;
+  padding: var(--ui-space-2);
+  border: var(--ui-border-width) solid var(--ui-border);
+  border-radius: var(--ui-radius);
+}
+.planning-settings__destructive form > p {
+  margin-block: 0;
+}
+.planning-settings__delete-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ui-space-3);
+  min-width: 0;
+  white-space: normal;
+}
+.planning-settings__delete-confirm input {
+  flex: 0 0 auto;
+  margin-block-start: .45em;
+}
+.planning-settings__pagination {
+  margin-block: var(--ui-space-4);
+}
+@media (max-width: 47.999rem) {
+  .planning-settings__delete-confirm {
+    flex-direction: column;
+  }
+}
+@media (min-width: 48rem) {
+  .planning-settings__fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-inline: var(--ui-space-2);
+  }
+}

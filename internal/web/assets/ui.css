@@ -83,7 +83,7 @@ input[type="checkbox"], input[type="radio"] { min-width: 1.25rem; min-height: 1.
 details > summary { min-height: 3rem; cursor: pointer; }
 .ui-footer { min-width: 0; padding: var(--ui-space-4); color: var(--ui-muted); }
 .ui-main p a { text-decoration: underline; text-underline-offset: .15em; }
-:focus-visible { outline: 3px solid var(--ui-accent); outline-offset: 3px; }
+:root :focus-visible { outline: 3px solid var(--ui-accent); outline-offset: 3px; }
 @media (min-width: 48rem) {
   .ui-header, .ui-main, .ui-footer { padding: var(--ui-space-6); }
   .ui-nav-end { display: none; }

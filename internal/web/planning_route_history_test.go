@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -41,6 +42,11 @@ func TestRouteHistoryRestoresAsANewRevisionFromTheSettingsScreen(t *testing.T) {
 	if status != http.StatusOK || strings.Count(body, "class=\"route-version\"") != 3 || len(formsOf(t, body, routePath+"/restore", "")) != 2 {
 		t.Fatalf("route history status = %d; want three versions and a restore form for the two older ones", status)
 	}
+	for _, text := range []string{"現在の値", "過去版", "0 分", "30 分", "差分", "あり"} {
+		if !strings.Contains(body, text) {
+			t.Fatalf("route history comparison is missing %q", text)
+		}
+	}
 	if !strings.Contains(body, "この経路の履歴もすべて削除され") || !strings.Contains(body, "予定別の値が優先されます") {
 		t.Fatal("the route page did not warn that deleting removes its history and that per-event travel times win")
 	}
@@ -62,6 +68,17 @@ func TestRouteHistoryRestoresAsANewRevisionFromTheSettingsScreen(t *testing.T) {
 	current.Set("target_revision", "3")
 	if status, _, _ := h.submit(t, routePath+"/restore", current); status != http.StatusBadRequest {
 		t.Fatalf("restoring the current version status = %d, want 400", status)
+	}
+	missing := url.Values{}
+	for key, values := range restore {
+		missing[key] = values
+	}
+	missing.Set("target_revision", "99")
+	missingResponse := h.post(t, routePath+"/restore", missing)
+	missingBody := readResponse(t, missingResponse)
+	closeBody(t, missingResponse.Body)
+	if missingResponse.StatusCode != http.StatusNotFound || missingResponse.Header.Get("Content-Type") != "text/plain; charset=utf-8" || missingBody != "route or version not found\n" {
+		t.Fatalf("missing version response = %d, %q, %q; want plain-text 404 contract", missingResponse.StatusCode, missingResponse.Header.Get("Content-Type"), missingBody)
 	}
 	if status, _, location := h.submit(t, routePath+"/restore", restore); status != http.StatusSeeOther || location != routePath {
 		t.Fatalf("restore status = %d, location %q", status, location)
@@ -96,5 +113,41 @@ func TestRouteHistoryRestoresAsANewRevisionFromTheSettingsScreen(t *testing.T) {
 	}
 	if got := strconv.FormatInt(h.repository.routes[route.ID].Revision, 10); got != "5" {
 		t.Fatalf("route revision = %s after refused restores, want 5", got)
+	}
+}
+
+// Why: Missing routes and unreadable history keep the existing plain-text HTTP contract.
+// Risk: Changing status, body or content type can break clients that distinguish missing data from storage failure.
+// Contract: Issue #53 / planning-route-history-http.
+func TestRouteHistoryReadFailuresUsePlainTextHTTPContract(t *testing.T) {
+	h := newPlanningSettingsHarness(t)
+	h.loginOwner(t)
+	route, err := planningapplication.NewPlanning(h.repository).CreateRoute(context.Background(), planningdomain.RouteValues{
+		OriginAlias: "Home", DestinationAlias: "Office", Transport: planningdomain.TransportWalk, TravelMinutes: 0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	missingPath := "/settings/planning/routes/" + uuid.NewString()
+	response, err := h.client.Get(h.app.URL + missingPath)
+	if err != nil {
+		t.Fatal("load unknown route history")
+	}
+	missingBody := readResponse(t, response)
+	closeBody(t, response.Body)
+	if response.StatusCode != http.StatusNotFound || response.Header.Get("Content-Type") != "text/plain; charset=utf-8" || missingBody != "route not found\n" {
+		t.Fatalf("unknown route response = %d, %q, %q; want plain-text 404 contract", response.StatusCode, response.Header.Get("Content-Type"), missingBody)
+	}
+
+	h.repository.readFailure = errors.New("synthetic storage failure")
+	response, err = h.client.Get(h.app.URL + "/settings/planning/routes/" + route.ID.String())
+	if err != nil {
+		t.Fatal("load unreadable route history")
+	}
+	failureBody := readResponse(t, response)
+	closeBody(t, response.Body)
+	if response.StatusCode != http.StatusServiceUnavailable || response.Header.Get("Content-Type") != "text/plain; charset=utf-8" || failureBody != "route history unavailable\n" {
+		t.Fatalf("history failure response = %d, %q, %q; want plain-text 503 contract", response.StatusCode, response.Header.Get("Content-Type"), failureBody)
 	}
 }

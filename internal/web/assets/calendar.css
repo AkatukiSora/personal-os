@@ -1,4 +1,24 @@
 /* Screen-specific CSS owned by the Calendar lane. */
+.calendar-quality, .calendar-changes, .calendar-next, .calendar-later, .calendar-support {
+  margin-block: var(--ui-space-6);
+}
+.calendar-notice {
+  margin-block: var(--ui-space-4);
+  padding: var(--ui-space-3);
+  border-inline-start: var(--ui-status-width) solid var(--ui-warning);
+  background: var(--ui-surface);
+}
+.calendar-notice h3 { margin-block: 0 var(--ui-space-2); }
+.calendar-event {
+  margin-block: var(--ui-space-4);
+  padding: var(--ui-space-4);
+  border: var(--ui-border-width) solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+}
+.calendar-event-next { border-inline-start: var(--ui-status-width) solid var(--ui-accent); }
+.calendar-event-timing { font-size: var(--ui-text-section); line-height: 1.4; }
+.calendar-event-next .calendar-event-timing { font-size: var(--ui-text-time); font-weight: 700; line-height: 1.3; }
 .calendar-change {
   margin-block: var(--ui-space-4);
   padding: var(--ui-space-4);
@@ -7,3 +27,17 @@
   border-radius: var(--ui-radius);
   background: var(--ui-surface);
 }
+.calendar-plan {
+  margin-block: var(--ui-space-4);
+  padding-block-start: var(--ui-space-3);
+  border-block-start: var(--ui-border-width) solid var(--ui-border);
+}
+.calendar-plan-times { display: grid; gap: var(--ui-space-3); padding-inline-start: var(--ui-space-6); }
+.calendar-plan-times li { padding-inline-start: var(--ui-space-2); }
+.calendar-time-label, .calendar-time-value { display: block; }
+.calendar-time-label { font-weight: 700; }
+.calendar-time-value { font-size: var(--ui-text-body); }
+.calendar-plan-status { font-weight: 700; }
+.calendar-support .input { box-sizing: border-box; }
+.calendar-support .select { display: block; min-width: 0; width: 100%; }
+.calendar-support .select select { box-sizing: border-box; min-width: 0; max-width: 100%; }
