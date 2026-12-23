@@ -1,7 +1,7 @@
 # Bulma 1.0.4 の配布情報
 
-- 配布元: https://registry.npmjs.org/bulma/-/bulma-1.0.4.tgz
-- Git tag: https://github.com/jgthms/bulma/tree/1.0.4
+- 配布元: <https://registry.npmjs.org/bulma/-/bulma-1.0.4.tgz>
+- Git tag: <https://github.com/jgthms/bulma/tree/1.0.4>
 - tarball SHA-256: `4a3669880f72a69d13c34eafc294073ca106927e3ca8c534f56828a837b99105`
 - `bulma.min.css` SHA-256: `67fa26df1ca9e95d8f2adc7c04fa1b15fa3d24257470ebc10cc68b9aab914bee`
 - `LICENSE` SHA-256: `fbe7d8ec18b72eded15d79ca73da5eef9e8e258f5f1aff83e4e993e69752279c`
