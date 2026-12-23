@@ -143,10 +143,6 @@ func newSessionManager(store scs.Store) *scs.SessionManager {
 	return sessions
 }
 
-func newHandler(logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock) http.Handler {
-	return newHandlerWithSettings(logger, cfg, repo, provider, sessions, clock, nil, nil, nil, nil)
-}
-
 func newHandlerWithSettings(logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, planning *planningapplication.Planning, planner *planningapplication.CalendarPlanner, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens) http.Handler {
 	return newHandlerWithAssetHandler(logger, cfg, repo, provider, sessions, clock, planning, planner, sources, calendarScreens, nil)
 }
