@@ -13,4 +13,5 @@ instance/
 node_modules/
 coverage.out
 third_party_notices.json
+/.artifacts/ui/
 .DS_Store

@@ -20,10 +20,11 @@ type planReason struct {
 // planView is how one calculation is shown: the times it produced, why it
 // could not produce them, and the basis.
 type planView struct {
-	Status  string
-	Times   []valueRow
-	Reasons []planReason
-	Basis   []string
+	Status        string
+	StatusDisplay uiStatusData
+	Times         []valueRow
+	Reasons       []planReason
+	Basis         []string
 }
 
 func valueSourceText(source planningdomain.ValueSource) string {
@@ -146,6 +147,7 @@ func describePlan(planned planningapplication.PlannedOccurrence, editURL string)
 	var view planView
 	if result.Status == planningdomain.CalculationIneligible {
 		view.Status = "逆算の対象外です"
+		view.StatusDisplay = uiStatus(uiStatusExcluded, view.Status)
 		for _, reason := range result.Reasons {
 			view.Reasons = append(view.Reasons, planReason{Text: calculationReasonText(reason)})
 		}
@@ -165,6 +167,14 @@ func describePlan(planned planningapplication.PlannedOccurrence, editURL string)
 			view.Reasons = append(view.Reasons, entered)
 		}
 	}
+	kind := uiStatusUnknown
+	switch result.Status {
+	case planningdomain.CalculationReady:
+		kind = uiStatusConfirmed
+	case planningdomain.CalculationNeedsInput:
+		kind = uiStatusUnknown
+	}
+	view.StatusDisplay = uiStatus(kind, view.Status)
 	started := ""
 	if result.EventStart.Before(result.CalculatedAt) {
 		started = "（開始済み）"

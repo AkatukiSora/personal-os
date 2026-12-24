@@ -1,0 +1,37 @@
+{{define "ui.head"}}<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+{{template "ui.styles"}}
+</head>{{end}}
+
+{{define "ui.nav"}}<nav id="{{uiNavID .Position}}" class="ui-nav ui-nav-{{uiNavClass .Position}}" aria-label="{{uiNavLabel .Position}}">
+{{if .Shell.Authenticated}}
+<a href="/" {{if eq .Shell.ActiveNav "capture"}}aria-current="page"{{end}}>思考の退避</a>
+{{if .Shell.CalendarAvailable}}<a href="/calendar" {{if eq .Shell.ActiveNav "calendar"}}aria-current="page"{{end}}>次の予定</a>{{end}}
+{{if .Shell.PlanningAvailable}}<a href="/settings/planning" {{if eq .Shell.ActiveNav "planning"}}aria-current="page"{{end}}>本人設定・登録経路</a>{{end}}
+{{if .Shell.SourcesAvailable}}<a href="/settings/sources" {{if eq .Shell.ActiveNav "sources"}}aria-current="page"{{end}}>予定ソース</a>{{end}}
+{{else}}<a href="/login">ログイン</a>{{end}}
+</nav>{{end}}
+
+{{define "ui.start"}}<body>
+<a class="ui-skip-link" href="#main-content">本文へ移動</a>
+<div class="ui-layout">
+<header class="ui-header">
+<a class="ui-brand" href="/">Personal OS</a>
+{{template "ui.nav" (uiNav . uiNavTop)}}
+</header>
+<main id="main-content" class="ui-main">{{end}}
+
+{{define "ui.end"}}</main>
+<footer class="ui-footer"><p>Personal OS</p>{{if .Authenticated}}{{template "ui.nav" (uiNav . uiNavEnd)}}{{end}}</footer>
+</div>
+</body>
+</html>{{end}}
+
+{{define "ui.alert"}}<div class="message ui-alert ui-alert-{{uiAlertClass .Kind}}" role="{{uiAlertRole .Kind}}"><div class="message-body">{{.Text}}</div></div>{{end}}
+{{define "ui.status"}}<span class="tag ui-status ui-status-{{uiStatusClass .Kind}}">{{if uiStatusHasMarker .Kind}}<span aria-hidden="true">?</span> {{end}}{{.Text}}</span>{{end}}
+{{define "ui.section-title"}}<h2 class="title is-4 ui-section-title">{{.Title}}</h2>{{end}}
+{{define "ui.action"}}{{if eq .Kind 1}}{{if .Disabled}}<span class="button ui-action ui-action-{{uiActionClass .}}" aria-disabled="true">{{.Label}}</span>{{else}}<a class="button ui-action ui-action-{{uiActionClass .}}" href="{{.Href}}">{{.Label}}</a>{{end}}{{else}}<button class="button {{if .Primary}}is-link{{end}} ui-action" type="submit" {{if .Name}}name="{{.Name}}"{{end}} {{if .Value}}value="{{.Value}}"{{end}} {{if .Disabled}}disabled{{end}}>{{.Label}}</button>{{end}}{{end}}

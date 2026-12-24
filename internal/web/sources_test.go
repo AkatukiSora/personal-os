@@ -680,6 +680,15 @@ func TestGoogleCallbackUsesSeparatePKCEAndRejectsReplay(t *testing.T) {
 		response.Header.Get("Cache-Control") != "no-store" || response.Header.Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("successful callback response status=%d location=%q", response.StatusCode, response.Header.Get("Location"))
 	}
+	sourcePage, err := h.client.Get(h.app.URL + "/settings/sources")
+	if err != nil {
+		t.Fatal("load source page after a successful callback")
+	}
+	sourcePageBody := readResponse(t, sourcePage)
+	closeBody(t, sourcePage.Body)
+	if !strings.Contains(sourcePageBody, `ui-alert-success" role="status"`) || !strings.Contains(sourcePageBody, "Google Calendar を接続しました") {
+		t.Fatal("a successful Google callback did not render its flash as a status")
+	}
 	calls, code, verifier := h.oauth.exchanges()
 	if calls != 1 || code != "synthetic-code" || oauth2.S256ChallengeFromVerifier(verifier) != authorization.Get("code_challenge") {
 		t.Fatal("Google token exchange did not use the one-time code and matching verifier")
@@ -711,6 +720,32 @@ func TestGoogleCallbackUsesSeparatePKCEAndRejectsReplay(t *testing.T) {
 	}
 	if calls, _, _ := h.oauth.exchanges(); calls != 1 {
 		t.Fatal("replayed callback reached the token exchange")
+	}
+}
+
+// Contract: a denied Google callback is announced as a failure, not as routine status.
+// Why: OAuth errors return through a flash so the owner can act on the result after the redirect.
+// Risk: A failed connection announced as a status can be missed as a normal update.
+func TestGoogleCallbackFailureRendersFlashAsAlert(t *testing.T) {
+	h := newSourceWebHarness(t)
+	closeBody(t, h.login(t).Body)
+	_, authorization := h.addSource(t)
+	response, err := h.client.Get(callbackURL(h.app.URL, url.Values{"state": {authorization.Get("state")}, "error": {"access_denied"}}))
+	if err != nil {
+		t.Fatal("complete denied Google callback")
+	}
+	closeBody(t, response.Body)
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/settings/sources" {
+		t.Fatalf("denied callback status=%d location=%q", response.StatusCode, response.Header.Get("Location"))
+	}
+	sourcePage, err := h.client.Get(h.app.URL + "/settings/sources")
+	if err != nil {
+		t.Fatal("load source page after a denied callback")
+	}
+	body := readResponse(t, sourcePage)
+	closeBody(t, sourcePage.Body)
+	if !strings.Contains(body, `ui-alert-error" role="alert"`) || !strings.Contains(body, "Google への接続は完了しませんでした") {
+		t.Fatal("a denied Google callback did not render its flash as an alert")
 	}
 }
 

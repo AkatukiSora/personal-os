@@ -1,0 +1,31 @@
+{{define "capture"}}{{template "ui.head" .Shell}}{{template "ui.start" .Shell}}
+{{if .Authenticated}}
+<h1>思考の退避</h1>
+{{if .Alert.Text}}{{template "ui.alert" .Alert}}{{end}}
+<form action="/captures" method="post">
+{{.CSRFField}}
+<input type="hidden" name="id" value="{{.CaptureID}}">
+<label for="capture-body">思考</label>
+<input class="input" id="capture-body" name="body" type="text" value="{{.Body}}" required autocomplete="off">
+{{template "ui.action" (uiAction "保存" true)}}
+<p>最大8,000文字。段階1では削除操作を提供しません。</p>
+</form>
+<form action="/logout" method="post">
+{{.CSRFField}}
+{{template "ui.action" (uiAction "ログアウト" false)}}
+</form>
+{{if .SourcesAvailable}}<p><a href="/settings/sources">予定ソースの管理</a></p>{{end}}
+{{if .CalendarAvailable}}<p><a href="/calendar">次の予定</a></p>{{end}}
+{{if .PlanningAvailable}}<p><a href="/settings/planning">本人設定・登録経路</a></p>{{end}}
+{{template "ui.section-title" (uiSection "受信箱")}}
+{{if .Captures}}
+<ul>
+{{range .Captures}}<li><time>{{.CreatedAt.Format "2006-01-02 15:04:05 MST"}}</time> — {{.Body}}</li>{{end}}
+</ul>
+{{else}}<p>まだ保存した内容はありません。</p>{{end}}
+{{else}}
+<h1>Personal OS</h1>
+<p>本人のアカウントでログインして、思考を安全に保存します。</p>
+<p><a href="/login">ログイン</a></p>
+{{end}}
+{{template "ui.end" .Shell}}{{end}}

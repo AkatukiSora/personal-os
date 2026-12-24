@@ -20,27 +20,31 @@ import (
 const googlePendingLifetime = 5 * time.Minute
 
 const (
-	googleStateKey     = "google_pending_state"
-	googleVerifierKey  = "google_pending_verifier"
-	googleSourceIDKey  = "google_pending_source_id"
-	googleRevisionKey  = "google_pending_revision"
-	googleAuthEpochKey = "google_pending_auth_epoch"
-	googleIssuerKey    = "google_pending_issuer"
-	googleSubjectKey   = "google_pending_subject"
-	googleExpiresKey   = "google_pending_expires_at"
-	googleMessageKey   = "google_pending_message"
+	googleStateKey       = "google_pending_state"
+	googleVerifierKey    = "google_pending_verifier"
+	googleSourceIDKey    = "google_pending_source_id"
+	googleRevisionKey    = "google_pending_revision"
+	googleAuthEpochKey   = "google_pending_auth_epoch"
+	googleIssuerKey      = "google_pending_issuer"
+	googleSubjectKey     = "google_pending_subject"
+	googleExpiresKey     = "google_pending_expires_at"
+	googleMessageKey     = "google_pending_message"
+	googleMessageKindKey = "google_pending_message_kind"
+	googleMessageSuccess = "success"
+	googleMessageError   = "error"
 )
 
 type sourceRow struct {
-	ID, Label, Connection, ConnectLabel                                           string
-	Enabled                                                                       bool
+	ID, Label, ConnectLabel                                                       string
+	ConnectionStatus, ImportStatus                                                uiStatusData
 	Revision                                                                      int64
 	ShowConnect, ShowPause, ShowResume, ShowResumeSetup, ShowDisconnect           bool
 	ConnectPath, PausePath, ResumePath, DisconnectPath, DeletePath, CalendarsPath string
 }
 
 type sourcePageData struct {
-	Message                  string
+	Shell                    pageShell
+	Alert                    uiAlertData
 	Sources                  []sourceRow
 	Next                     string
 	CSRFField                template.HTML
@@ -48,33 +52,12 @@ type sourcePageData struct {
 }
 
 type deletePageData struct {
+	Shell     pageShell
 	ID        string
 	Label     string
 	Revision  int64
 	CSRFField template.HTML
 }
-
-var sourcePageTemplate = template.Must(template.New("sources").Parse(`<!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>予定ソース</title></head><body><main>
-<h1>予定ソース</h1>{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
-<form action="/settings/sources/google" method="post">{{.CSRFField}}<label for="source-label">表示名</label><input id="source-label" name="label" maxlength="100" required><button type="submit">Google Calendar を追加</button></form>
-{{if .Sources}}<ul>{{range .Sources}}<li><h2>{{.Label}}</h2><p>接続: {{.Connection}} / 取込: {{if .Enabled}}有効{{else}}停止中{{end}}</p>
-{{if .ShowConnect}}<form action="{{.ConnectPath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><button type="submit">{{.ConnectLabel}}</button></form>{{end}}
-{{if .ShowPause}}<form action="{{.PausePath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><button type="submit">停止</button></form>{{end}}
-{{if .ShowResume}}<form action="{{.ResumePath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><button type="submit">予定取込を開始</button></form>{{else if .ShowResumeSetup}}<p>Calendar を選択し、表示 timezone を保存すると予定取込を開始できます。</p>{{end}}
-{{if .ShowDisconnect}}<form action="{{.DisconnectPath}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><button type="submit">切断</button></form>{{end}}
-<form action="{{.DeletePath}}" method="get"><button type="submit">削除</button></form>
-{{if $.CalendarScreensAvailable}}<p><a href="{{.CalendarsPath}}">対象 Calendar を選択</a></p>{{end}}
-</li>{{end}}</ul>{{else}}<p>登録済みのソースはありません。</p>{{end}}
-{{if .Next}}<p><a href="/settings/sources?after={{.Next}}">次のソース</a></p>{{end}}
-</main></body></html>`))
-
-var sourceDeleteTemplate = template.Must(template.New("source-delete").Parse(`<!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ソース削除の確認</title></head><body><main>
-<h1>ソース削除の確認</h1><p>{{.Label}} と保存済みの予定を削除します。この操作は取り消せません。</p>
-<form action="/settings/sources/{{.ID}}/delete" method="post">{{.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><label><input type="checkbox" name="confirm" value="yes" required>このソースと保存済みの予定を削除する</label><button type="submit">削除する</button></form>
-<p>削除・切断は Personal OS 内の資格情報を消します。Google 側の許可は解除しません。解除する場合は <a href="https://myaccount.google.com/connections" rel="noreferrer">Google アカウントの接続管理</a>を開いてください。</p><p><a href="/settings/sources">戻る</a></p>
-</main></body></html>`))
 
 func (s *server) sourceList(w http.ResponseWriter, r *http.Request) {
 	if !s.requireOwner(w, r) {
@@ -121,28 +104,38 @@ func (s *server) sourceList(w http.ResponseWriter, r *http.Request) {
 			needsResumeSetup = !canResume
 		}
 		rows = append(rows, sourceRow{
-			ID:              id,
-			Label:           source.Label,
-			Connection:      sourceConnectionLabel(source.Connection),
-			Enabled:         source.Enabled,
-			Revision:        source.Revision,
-			ConnectLabel:    sourceConnectLabel(source),
-			ShowConnect:     source.Connection != sourcedomain.ConnectionConnected || !source.Enabled,
-			ShowPause:       source.Enabled && (source.Connection == sourcedomain.ConnectionConnected || source.Connection == sourcedomain.ConnectionReauth),
-			ShowResume:      canResume,
-			ShowResumeSetup: needsResumeSetup,
-			ShowDisconnect:  source.Connection != sourcedomain.ConnectionDisconnected,
-			ConnectPath:     "/settings/sources/" + id + "/connect",
-			PausePath:       "/settings/sources/" + id + "/pause",
-			ResumePath:      "/settings/sources/" + id + "/resume",
-			DisconnectPath:  "/settings/sources/" + id + "/disconnect",
-			DeletePath:      "/settings/sources/" + id + "/delete",
-			CalendarsPath:   "/settings/sources/" + id + "/calendars",
+			ID:               id,
+			Label:            source.Label,
+			ConnectionStatus: sourceConnectionStatus(source.Connection),
+			ImportStatus:     sourceImportStatus(source.Enabled),
+			Revision:         source.Revision,
+			ConnectLabel:     sourceConnectLabel(source),
+			ShowConnect:      source.Connection != sourcedomain.ConnectionConnected || !source.Enabled,
+			ShowPause:        source.Enabled && (source.Connection == sourcedomain.ConnectionConnected || source.Connection == sourcedomain.ConnectionReauth),
+			ShowResume:       canResume,
+			ShowResumeSetup:  needsResumeSetup,
+			ShowDisconnect:   source.Connection != sourcedomain.ConnectionDisconnected,
+			ConnectPath:      "/settings/sources/" + id + "/connect",
+			PausePath:        "/settings/sources/" + id + "/pause",
+			ResumePath:       "/settings/sources/" + id + "/resume",
+			DisconnectPath:   "/settings/sources/" + id + "/disconnect",
+			DeletePath:       "/settings/sources/" + id + "/delete",
+			CalendarsPath:    "/settings/sources/" + id + "/calendars",
 		})
 	}
+	message := s.sessions.PopString(r.Context(), googleMessageKey)
+	messageKind := s.sessions.PopString(r.Context(), googleMessageKindKey)
 	data := sourcePageData{
-		Sources: rows, CSRFField: csrf.TemplateField(r), Message: s.sessions.PopString(r.Context(), googleMessageKey),
+		Shell:   s.uiShell("予定ソース", "sources", true),
+		Sources: rows, CSRFField: csrf.TemplateField(r),
 		CalendarScreensAvailable: s.calendarScreens != nil,
+	}
+	if message != "" {
+		if messageKind == googleMessageSuccess {
+			data.Alert = uiAlert(uiAlertSuccess, message)
+		} else {
+			data.Alert = uiAlert(uiAlertError, message)
+		}
 	}
 	if hasMore && len(sources) > 0 {
 		data.Next = uuid.UUID(sources[len(sources)-1].ID).String()
@@ -154,15 +147,24 @@ func (s *server) sourceList(w http.ResponseWriter, r *http.Request) {
 	_ = sourcePageTemplate.Execute(w, data)
 }
 
-func sourceConnectionLabel(connection sourcedomain.ConnectionState) string {
+func sourceConnectionStatus(connection sourcedomain.ConnectionState) uiStatusData {
 	switch connection {
 	case sourcedomain.ConnectionConnected:
-		return "接続済み"
+		return uiStatus(uiStatusConfirmed, "接続済み")
 	case sourcedomain.ConnectionReauth:
-		return "再同意が必要"
+		return uiStatus(uiStatusUnknown, "再同意が必要")
+	case sourcedomain.ConnectionDisconnected:
+		return uiStatus(uiStatusUnknown, "未接続")
 	default:
-		return "未接続"
+		return uiStatus(uiStatusUnknown, "接続状態不明")
 	}
+}
+
+func sourceImportStatus(enabled bool) uiStatusData {
+	if enabled {
+		return uiStatus(uiStatusConfirmed, "取込有効")
+	}
+	return uiStatus(uiStatusNeutral, "取込停止中")
 }
 
 func sourceConnectLabel(source sourcedomain.Source) string {
@@ -337,6 +339,7 @@ func (s *server) googleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logger.GoogleCallbackCompleted(request, diagnostics.CallbackResult{Phase: diagnostics.PhaseComplete, Reason: diagnostics.ReasonSuccess})
 	s.sessions.Put(r.Context(), googleMessageKey, "Google Calendar を接続しました。取込は停止中です。")
+	s.sessions.Put(r.Context(), googleMessageKindKey, googleMessageSuccess)
 	http.Redirect(w, r, "/settings/sources", http.StatusSeeOther)
 }
 
@@ -372,6 +375,7 @@ func (s *server) consumeGooglePending(ctx context.Context) googlePending {
 
 func (s *server) failGoogleConnection(w http.ResponseWriter, r *http.Request, message string) {
 	s.sessions.Put(r.Context(), googleMessageKey, message)
+	s.sessions.Put(r.Context(), googleMessageKindKey, googleMessageError)
 	http.Redirect(w, r, "/settings/sources", http.StatusSeeOther)
 }
 
@@ -442,7 +446,10 @@ func (s *server) confirmSourceDelete(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "same-origin")
-	_ = sourceDeleteTemplate.Execute(w, deletePageData{ID: uuid.UUID(source.ID).String(), Label: source.Label, Revision: source.Revision, CSRFField: csrf.TemplateField(r)})
+	_ = sourceDeleteTemplate.Execute(w, deletePageData{
+		Shell: s.uiShell("ソース削除の確認", "sources", true), ID: uuid.UUID(source.ID).String(), Label: source.Label,
+		Revision: source.Revision, CSRFField: csrf.TemplateField(r),
+	})
 }
 
 func (s *server) deleteSource(w http.ResponseWriter, r *http.Request) {
