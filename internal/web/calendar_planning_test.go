@@ -185,8 +185,9 @@ func TestOwnerReachesOriginOverrideNoticeAndHistoryFromOrdinaryScreens(t *testin
 	}
 
 	_, calendar := h.page(t, followLink(t, settings, "/calendar"))
+	calendarText := html.UnescapeString(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(calendar, ""))
 	if !strings.Contains(calendar, "本人設定の出発地を仮定") || !strings.Contains(calendar, "Home &lt;1&gt;") || strings.Contains(calendar, "入力が足りない") ||
-		!strings.Contains(html.UnescapeString(calendar), "準備開始: "+offsetPattern(start.Add(-55*time.Minute), "Asia/Tokyo")) {
+		!strings.Contains(calendarText, "準備開始: "+offsetPattern(start.Add(-55*time.Minute), "Asia/Tokyo")) {
 		t.Fatalf("the Calendar row did not calculate from the usual origin, say it is an assumption, and show the preparation start with its UTC offset: %s", calendar)
 	}
 
@@ -240,9 +241,10 @@ func TestOwnerReachesOriginOverrideNoticeAndHistoryFromOrdinaryScreens(t *testin
 	h.repository.recordChange(key, calendardomain.NewChangeSnapshot(&start, &oldEnd, nil, nil, &location), calendardomain.NewChangeSnapshot(&moved, &movedEnd, nil, nil, &location))
 	_, noticed := h.page(t, "/calendar")
 	shown := html.UnescapeString(noticed)
-	if !strings.Contains(shown, `class="calendar-change"`) || !strings.Contains(shown, "変更前: "+offsetPattern(start, "Asia/Tokyo")) || !strings.Contains(shown, "変更後: "+offsetPattern(moved, "Asia/Tokyo")) ||
-		!strings.Contains(shown, "準備時間）を変更後の予定にそのまま適用しています") || !strings.Contains(shown, "変更前の場所などに合わせた値の可能性があります") ||
-		strings.Count(shown, "準備開始: "+offsetPattern(moved.Add(-35*time.Minute), "Asia/Tokyo")) != 2 {
+	shownText := regexp.MustCompile(`<[^>]+>`).ReplaceAllString(shown, "")
+	if !strings.Contains(shown, `class="calendar-change"`) || !strings.Contains(shownText, "変更前: "+offsetPattern(start, "Asia/Tokyo")) || !strings.Contains(shownText, "変更後: "+offsetPattern(moved, "Asia/Tokyo")) ||
+		!strings.Contains(shownText, "準備時間）を変更後の予定にそのまま適用しています") || !strings.Contains(shownText, "変更前の場所などに合わせた値の可能性があります") ||
+		strings.Count(shownText, "準備開始: "+offsetPattern(moved.Add(-35*time.Minute), "Asia/Tokyo")) != 2 {
 		t.Fatal("the notice did not show before and after, the warning about the kept preparation time, and the calculation from the new time together with the row")
 	}
 	if got := h.storedOverride(key).Revision; got != 4 {
@@ -267,8 +269,41 @@ func TestOwnerReachesOriginOverrideNoticeAndHistoryFromOrdinaryScreens(t *testin
 		t.Fatalf("closing the notice status = %d, location %q", status, location)
 	}
 	_, closed := h.page(t, "/calendar")
-	if strings.Contains(closed, `class="calendar-change"`) || strings.Count(html.UnescapeString(closed), "準備開始: "+offsetPattern(moved.Add(-35*time.Minute), "Asia/Tokyo")) != 1 {
+	closedText := html.UnescapeString(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(closed, ""))
+	if strings.Contains(closed, `class="calendar-change"`) || strings.Count(closedText, "準備開始: "+offsetPattern(moved.Add(-35*time.Minute), "Asia/Tokyo")) != 1 {
 		t.Fatal("the closed notice stayed, or the row's calculation went away with it")
+	}
+}
+
+// Contract: acquisition quality, unread changes, the leading candidate and later events follow priority order.
+// Why: A changed occurrence and an incomplete fetch need attention before the person scans the stored candidate list.
+// Risk: Hiding a warning below a list makes stale or changed plans look current.
+func TestCalendarPageOrdersChangesBeforeLeadingAndLaterCandidates(t *testing.T) {
+	h := newPlanningSettingsHarness(t)
+	h.seedOccurrence("Office")
+	h.loginOwner(t)
+	start := time.Now().UTC().Add(72 * time.Hour).Truncate(time.Hour)
+	h.seedChange(98, start.Add(-time.Hour), start, nil)
+
+	_, body := h.page(t, "/calendar")
+	body = html.UnescapeString(body)
+	sections := []string{
+		`<h2 class="title is-4 ui-section-title">取得状態</h2>`,
+		`<h2 class="title is-4 ui-section-title">未確認の予定の変更</h2>`,
+		`<h2 class="title is-4 ui-section-title">取得済み候補の先頭</h2>`,
+		"Synthetic <review> & planning",
+		`<h2 class="title is-4 ui-section-title">その後の予定</h2>`,
+	}
+	previous := -1
+	for _, section := range sections {
+		position := strings.Index(body, section)
+		if position <= previous {
+			t.Fatalf("Calendar priority order is missing or reversed at %q", section)
+		}
+		previous = position
+	}
+	if !strings.Contains(body[previous:], "Synthetic change 98") {
+		t.Fatal("the later-candidate section omitted the following occurrence")
 	}
 }
 
@@ -423,11 +458,24 @@ func TestCalendarRowsShowTimesBasisAndWhatIsMissing(t *testing.T) {
 	start := *h.storedOccurrence(key).StartAt
 
 	_, raw := h.page(t, "/calendar")
-	body := html.UnescapeString(raw)
+	body := html.UnescapeString(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(raw, ""))
 	if !strings.Contains(body, "入力が足りないため") || !strings.Contains(body, "移動時間が不明です") || !strings.Contains(body, "出発地が不明です") ||
 		!strings.Contains(body, "準備開始: 未確定") || !strings.Contains(body, "到着目標: "+offsetPattern(start, "America/New_York")) ||
-		!strings.Contains(body, "移動: 不明") || !strings.Contains(body, `href="/settings/planning">普段の出発地`) {
+		!strings.Contains(body, "移動: 不明") || !strings.Contains(body, "普段の出発地を設定") ||
+		!strings.Contains(raw, `href="/settings/planning">普段の出発地`) {
 		t.Fatal("a row without travel time or origin did not show the arrival target, the unknown values and where to enter them")
+	}
+	sequence := []string{
+		"準備開始: 未確定", "出発: 未確定", "到着目標: " + offsetPattern(start, "America/New_York"),
+		"予定の開始: " + offsetPattern(start, "America/New_York"),
+	}
+	previous := -1
+	for _, item := range sequence {
+		position := strings.Index(body, item)
+		if position <= previous {
+			t.Fatalf("plan times are not shown in preparation-to-event order at %q", item)
+		}
+		previous = position
 	}
 
 	_, edit := h.page(t, followLink(t, raw, "/calendar/override?"))
@@ -437,7 +485,7 @@ func TestCalendarRowsShowTimesBasisAndWhatIsMissing(t *testing.T) {
 		t.Fatalf("saving no-travel status = %d", status)
 	}
 	_, raw = h.page(t, "/calendar")
-	body = html.UnescapeString(raw)
+	body = html.UnescapeString(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(raw, ""))
 	preparation := offsetPattern(start.Add(-45*time.Minute), "America/New_York")
 	if !strings.Contains(body, "準備開始: "+preparation) || !strings.Contains(body, "出発: なし（本人指定：移動不要）") || !strings.Contains(body, "準備 30 分（アプリ既定）") || strings.Contains(body, "出発 0 分") {
 		t.Fatal("a no-travel row did not show the preparation start with its offset, no departure, and the application defaults as the source")

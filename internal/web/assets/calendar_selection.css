@@ -1,1 +1,118 @@
-/* Screen-specific CSS owned by the Calendar selection lane. */
+/* Calendar selection layout, page scope, and states. */
+.screen-calendar-selection .ui-selection-source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2) var(--ui-space-4);
+}
+.screen-calendar-selection .ui-selection-source span {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+.screen-calendar-selection .ui-selection-scope {
+  min-width: 0;
+  margin: 0;
+  padding: var(--ui-space-4);
+  border: var(--ui-border-width) solid var(--ui-border);
+  border-radius: var(--ui-radius);
+}
+.screen-calendar-selection .ui-selection-scope legend {
+  padding-inline: var(--ui-space-2);
+  font-weight: 700;
+}
+.screen-calendar-selection .ui-selection-list {
+  display: grid;
+  gap: var(--ui-space-4);
+  margin: var(--ui-space-4) 0;
+  padding: 0;
+  list-style: none;
+}
+.screen-calendar-selection .ui-selection-list li,
+.screen-calendar-selection .ui-calendar-card,
+.screen-calendar-selection .ui-calendar-choice,
+.screen-calendar-selection .ui-calendar-facts div {
+  min-width: 0;
+}
+.screen-calendar-selection .ui-calendar-card {
+  margin: 0;
+  padding: var(--ui-space-4);
+}
+.screen-calendar-selection .ui-calendar-choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2) var(--ui-space-4);
+}
+.screen-calendar-selection .ui-calendar-choice {
+  display: flex;
+  flex: 1 1 12rem;
+  align-items: flex-start;
+  gap: var(--ui-space-3);
+  min-height: 3rem;
+  padding-block: var(--ui-space-2);
+  font-weight: 700;
+}
+.screen-calendar-selection .ui-calendar-choice input {
+  flex: 0 0 auto;
+  margin-block-start: .35rem;
+}
+.screen-calendar-selection .ui-calendar-choice span,
+.screen-calendar-selection .ui-calendar-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.screen-calendar-selection .ui-calendar-name {
+  flex: 1 1 12rem;
+  margin: 0;
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+.screen-calendar-selection .ui-calendar-warning {
+  margin-block: var(--ui-space-2);
+}
+.screen-calendar-selection .ui-calendar-facts {
+  display: grid;
+  gap: var(--ui-space-3);
+  margin-block: var(--ui-space-4) 0;
+}
+.screen-calendar-selection .ui-calendar-facts dt {
+  font-weight: 700;
+}
+.screen-calendar-selection .ui-calendar-facts dd {
+  margin: 0;
+}
+.screen-calendar-selection .ui-selection-save {
+  display: grid;
+  gap: var(--ui-space-3);
+  padding-block-start: var(--ui-space-4);
+  border-block-start: var(--ui-border-width) solid var(--ui-border);
+}
+.screen-calendar-selection .ui-selection-save p,
+.screen-calendar-selection .ui-selection-next p,
+.screen-calendar-selection .ui-selection-back {
+  margin-block: 0;
+}
+.screen-calendar-selection .ui-selection-next {
+  margin-block-start: var(--ui-space-6);
+  padding-block-start: var(--ui-space-4);
+  border-block-start: var(--ui-border-width) solid var(--ui-border);
+}
+.screen-calendar-selection .ui-selection-next h2 {
+  margin-block-start: 0;
+}
+.screen-calendar-selection .ui-selection-next p + p {
+  margin-block-start: var(--ui-space-3);
+}
+.screen-calendar-selection .ui-selection-back {
+  margin-block-start: var(--ui-space-6);
+}
+@media (min-width: 48rem) {
+  .screen-calendar-selection .ui-selection-scope {
+    padding: var(--ui-space-6);
+  }
+  .screen-calendar-selection .ui-calendar-facts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

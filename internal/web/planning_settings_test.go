@@ -25,12 +25,14 @@ import (
 )
 
 type planningSettingsRepository struct {
-	mu           sync.Mutex
-	preferences  planningdomain.Preferences
-	routes       map[uuid.UUID]planningdomain.Route
-	readFailure  error
-	writeFailure error
-	routeFailure error
+	mu                     sync.Mutex
+	preferences            planningdomain.Preferences
+	routes                 map[uuid.UUID]planningdomain.Route
+	readFailure            error
+	preferencesReadFailure error
+	routesReadFailure      error
+	writeFailure           error
+	routeFailure           error
 
 	// snapshotFailure fails the Calendar snapshot read; calendar supplies the fetch states and display timezone.
 	snapshotFailure error
@@ -60,6 +62,9 @@ func newPlanningSettingsRepository(now time.Time) *planningSettingsRepository {
 func (r *planningSettingsRepository) GetPreferences(context.Context) (planningdomain.Preferences, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.preferencesReadFailure != nil {
+		return planningdomain.Preferences{}, r.preferencesReadFailure
+	}
 	if r.readFailure != nil {
 		return planningdomain.Preferences{}, r.readFailure
 	}
@@ -98,6 +103,9 @@ func (r *planningSettingsRepository) GetRoute(_ context.Context, id uuid.UUID) (
 func (r *planningSettingsRepository) ListRoutes(_ context.Context, after *uuid.UUID, limit int) ([]planningdomain.Route, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.routesReadFailure != nil {
+		return nil, false, r.routesReadFailure
+	}
 	if r.readFailure != nil {
 		return nil, false, r.readFailure
 	}
@@ -513,9 +521,9 @@ func TestPlanningSettingsReadFailureDoesNotInventEmptyState(t *testing.T) {
 	if page.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("read failure status=%d, want 503", page.StatusCode)
 	}
-	sections := strings.Split(body, "<section>")
+	sections := strings.Split(body, `<section class="planning-settings__section">`)
 	if len(sections) != 4 {
-		t.Fatalf("settings page has %d sections, want 3", len(sections)-1)
+		t.Fatalf("settings page has %d readable-area sections, want 3", len(sections)-1)
 	}
 	for i, section := range sections[1:] {
 		if !strings.Contains(section, "読み込めませんでした") {
@@ -545,6 +553,124 @@ func TestPlanningSettingsReadFailureDoesNotInventEmptyState(t *testing.T) {
 		strings.Contains(failedBody, `name="timezone" value="UTC"`) ||
 		strings.Contains(failedBody, "登録経路はありません。") {
 		t.Fatal("failed POST presented an unreadable separate section as a stored default or empty state")
+	}
+}
+
+// Why: Each settings repository can fail independently while the owner may still edit another readable section.
+// Risk: Treating an unreadable section as empty or hiding unrelated saved values can cause accidental replacement or lost input.
+func TestPlanningSettingsPartialReadFailuresKeepIndependentValuesAndSubmittedInput(t *testing.T) {
+	for _, name := range []string{"preferences", "timezone", "routes"} {
+		t.Run(name, func(t *testing.T) {
+			h := newPlanningSettingsHarness(t)
+			h.loginOwner(t)
+			h.repository.seedRoutes(t, 1)
+			syntheticFailure := errors.New("synthetic unavailable read")
+			switch name {
+			case "preferences":
+				h.repository.mu.Lock()
+				h.repository.preferencesReadFailure = syntheticFailure
+				h.repository.writeFailure = syntheticFailure
+				h.repository.mu.Unlock()
+			case "timezone":
+				h.calendar.mu.Lock()
+				h.calendar.failure = syntheticFailure
+				h.calendar.mu.Unlock()
+			case "routes":
+				h.repository.mu.Lock()
+				h.repository.routesReadFailure = syntheticFailure
+				h.repository.routeFailure = syntheticFailure
+				h.repository.mu.Unlock()
+			}
+
+			body, page := h.settingsPage(t, "/settings/planning")
+			closeBody(t, page.Body)
+			if page.StatusCode != http.StatusServiceUnavailable {
+				t.Fatalf("partial read failure status = %d, want 503", page.StatusCode)
+			}
+			warning := map[string]string{
+				"preferences": "本人設定を読み込めませんでした。",
+				"timezone":    "表示 timezone を読み込めませんでした。",
+				"routes":      "登録経路を読み込めませんでした。",
+			}[name]
+			if !strings.Contains(body, warning) {
+				t.Fatalf("page omitted %s read warning", name)
+			}
+			switch name {
+			case "preferences":
+				if strings.Contains(body, `action="/settings/planning/preferences"`) ||
+					!strings.Contains(body, `name="timezone" value="UTC"`) || !strings.Contains(body, `class="planning-route"`) {
+					t.Fatal("unreadable preferences appeared editable or hid readable timezone/routes")
+				}
+			case "timezone":
+				if strings.Contains(body, `action="/settings/planning/timezone"`) ||
+					!strings.Contains(body, `action="/settings/planning/preferences"`) || !strings.Contains(body, `class="planning-route"`) {
+					t.Fatal("unreadable timezone appeared editable or hid readable preferences/routes")
+				}
+			case "routes":
+				if strings.Contains(body, `class="planning-route"`) || strings.Contains(body, "登録経路はありません。") ||
+					!strings.Contains(body, `action="/settings/planning/preferences"`) || !strings.Contains(body, `name="timezone" value="UTC"`) {
+					t.Fatal("unreadable routes appeared empty or hid readable preferences/timezone")
+				}
+			}
+
+			token := planningCSRFToken(t, body)
+			var path string
+			var values url.Values
+			var retained string
+			switch name {
+			case "preferences":
+				path = "/settings/planning/preferences"
+				values = url.Values{"revision": {"1"}, "preparation": {"73"}, "margin": {"12"}, "travel": {"20"}, "transport": {"transit"}, "origin": {"Home"}, csrfFormField: {token}}
+				retained = `name="preparation" value="73"`
+			case "timezone":
+				path = "/settings/planning/timezone"
+				values = url.Values{"revision": {"1"}, "timezone": {"Asia/Tokyo"}, csrfFormField: {token}}
+				retained = `name="timezone" value="Asia/Tokyo"`
+			case "routes":
+				path = "/settings/planning/routes"
+				values = url.Values{"origin": {"Home"}, "destination": {"Office"}, "transport": {"walk"}, "travel": {"18"}, csrfFormField: {token}}
+				retained = `name="origin" value="Home"`
+			}
+			failed := h.post(t, path, values)
+			failedBody := readResponse(t, failed)
+			closeBody(t, failed.Body)
+			if failed.StatusCode != http.StatusServiceUnavailable || !strings.Contains(failedBody, retained) {
+				t.Fatalf("failed %s submission status=%d did not retain %s", name, failed.StatusCode, retained)
+			}
+		})
+	}
+}
+
+// Why: Each save action must identify its target, while destructive route deletion stays in a final, explicit section.
+// Risk: Ambiguous save scope or a misplaced delete can change unrelated settings or hide a destructive action.
+func TestPlanningSettingsSeparatesSaveScopesAndRouteDeletion(t *testing.T) {
+	h := newPlanningSettingsHarness(t)
+	h.loginOwner(t)
+	h.repository.seedRoutes(t, 1)
+	body, page := h.settingsPage(t, "/settings/planning")
+	closeBody(t, page.Body)
+	if page.StatusCode != http.StatusOK {
+		t.Fatalf("planning settings status = %d, want 200", page.StatusCode)
+	}
+	for _, text := range []string{
+		"このフォームで保存する内容：準備時間・余裕時間・移動時間・移動手段・普段の出発地",
+		"このフォームで保存する内容：表示 timezone のみ",
+		"このフォームは表示 timezone だけを保存します。",
+		"経路を追加すると、この1件だけが保存されます。alias は完全一致で照合します。",
+		"経路の削除",
+		"この経路の履歴もすべて削除され、戻せなくなります",
+	} {
+		if !strings.Contains(body, text) {
+			t.Errorf("settings page omitted save-scope or deletion explanation %q", text)
+		}
+	}
+	deleteSection := strings.Index(body, `<section class="planning-settings__destructive">`)
+	if deleteSection < 0 || deleteSection != strings.LastIndex(body, "<section") {
+		t.Fatal("route deletion was not placed in the final independent section")
+	}
+	if strings.Count(body, `action="/settings/planning/routes/`) < 2 ||
+		!strings.Contains(body, `action="/settings/planning/routes"`) || !strings.Contains(body, `name="confirm" value="yes" required`) {
+		t.Fatal("route add, update, and explicit deletion forms were not separately available")
 	}
 }
 

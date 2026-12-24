@@ -314,6 +314,7 @@ type overrideHistoryPage struct {
 	Savable                   bool
 	Snapshot                  string
 	CurrentRevision           int64
+	Current                   []valueRow
 	Versions                  []overrideVersionView
 }
 
@@ -378,13 +379,13 @@ func (s *server) renderOverride(w http.ResponseWriter, r *http.Request, status i
 		}
 		page.Revision = "0"
 		page.Form = overrideFormOf(planningdomain.OverrideValues{})
+		current := planningdomain.OverrideValues{}
 		if target.Override != nil {
 			page.HasOverride, page.CurrentRevision = true, target.Override.Revision
 			page.Revision, page.Form = strconv.FormatInt(target.Override.Revision, 10), overrideFormOf(target.Override.Values)
-			if posted != nil || !target.Savable {
-				page.Current = overrideValueRows(target.Override.Values)
-			}
+			current = target.Override.Values
 		}
+		page.Current = overrideValueRows(current)
 		if target.Savable {
 			encoded, err := json.Marshal(target.Snapshot)
 			if err != nil {
@@ -518,6 +519,7 @@ func (s *server) renderOverrideHistory(w http.ResponseWriter, r *http.Request, s
 	if history.Override != nil {
 		page.CurrentRevision, current = history.Override.Revision, history.Override.Values
 	}
+	page.Current = overrideValueRows(current)
 	if history.Savable {
 		encoded, err := json.Marshal(history.Snapshot)
 		if err != nil {

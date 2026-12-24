@@ -472,6 +472,16 @@ func TestOverrideFormsSaveResetAndRestoreFromTheCalendarScreen(t *testing.T) {
 	if got := readBack(); got.Get("revision") != "1" || got.Get("travel") != "0" || got.Get("preparation") != "" || got.Get("origin_mode") != "unknown" {
 		t.Fatalf("first save did not read back an explicit zero, an unset value and an unknown origin: %v", got)
 	}
+	_, savedView := h.page(t, editPath)
+	savedView = html.UnescapeString(savedView)
+	for _, text := range []string{"対象の予定", "現在保存されている設定", "保存版 1", "今回の入力", "準備時間", "移動時間", "0 分", "不明に固定"} {
+		if !strings.Contains(savedView, text) {
+			t.Fatalf("override page does not distinguish saved values from the current form: missing %q", text)
+		}
+	}
+	if strings.Index(savedView, "対象の予定") >= strings.Index(savedView, "現在保存されている設定") || strings.Index(savedView, "現在保存されている設定") >= strings.Index(savedView, "今回の入力") {
+		t.Fatal("override page does not order the target, saved values and current input")
+	}
 	save(func(v url.Values) {
 		v.Set("preparation", "20")
 		v.Set("travel", "15")
@@ -502,8 +512,13 @@ func TestOverrideFormsSaveResetAndRestoreFromTheCalendarScreen(t *testing.T) {
 	if strings.Count(history, "class=\"override-version\"") != 4 || len(formsOf(t, history, "/calendar/override/restore", "")) != 3 {
 		t.Fatal("the history did not list four versions with a restore form for each older one")
 	}
-	if !strings.Contains(history, "Google の予定の日時・場所・取消は戻せません") {
-		t.Fatal("the history did not say that external events cannot be restored")
+	for _, text := range []string{"対象の予定", "現在の設定", "現在の設定は版 4 です", "直近 10 版の比較", "現在版（復元対象外）", "復元対象：この版へ戻せます", "Google の予定の日時・場所・取消は戻せません"} {
+		if !strings.Contains(history, text) {
+			t.Fatalf("history page does not distinguish the current version from restore targets: missing %q", text)
+		}
+	}
+	if strings.Index(history, "対象の予定") >= strings.Index(history, "現在の設定") || strings.Index(history, "現在の設定") >= strings.Index(history, "直近 10 版の比較") {
+		t.Fatal("history page does not order the target, current settings and version comparisons")
 	}
 	restore := formOf(t, history, "/calendar/override/restore", `name="target_revision" value="1"`)
 	restore.Set("confirm", "yes")
@@ -545,6 +560,9 @@ func TestOverrideWritesReportEachFailureAndKeepInput(t *testing.T) {
 		}
 		if !strings.Contains(body, `value="`+input+`"`) {
 			t.Fatalf("%s: the response did not give back the typed input %q", label, input)
+		}
+		if !strings.Contains(body, "現在保存されている設定") || !strings.Contains(body, "今回の入力") || !strings.Contains(body, "10 分") {
+			t.Fatalf("%s: the response did not keep the current saved setting separate from the submitted input", label)
 		}
 		alertClass := `ui-alert-warning" role="alert"`
 		if want == http.StatusServiceUnavailable {

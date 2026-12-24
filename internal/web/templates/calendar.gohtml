@@ -1,35 +1,43 @@
-{{define "head"}}<p>{{.Timing}}</p><p>Calendar: {{.CalendarName}} / source: {{.SourceLabel}}</p><p>{{range .Statuses}}{{template "ui.status" .}} {{end}}</p><p>最終確認: {{.ConfirmedAt}}</p>{{end}}
-{{define "plan"}}<div class="plan"><p class="plan-status">{{template "ui.status" .StatusDisplay}}</p>
-{{if .Times}}<ul class="plan-times">{{range .Times}}<li>{{.Label}}: {{.Text}}</li>{{end}}</ul>{{end}}
-{{if .Reasons}}<ul class="plan-reasons">{{range .Reasons}}<li>{{.Text}}{{range .Links}} <a href="{{.URL}}">{{.Text}}</a>{{end}}</li>{{end}}</ul>{{end}}
+{{define "head"}}<p class="calendar-event-timing">{{.Timing}}</p><p>Calendar: {{.CalendarName}} / source: {{.SourceLabel}}</p><p>{{range .Statuses}}{{template "ui.status" .}} {{end}}</p><p>最終確認: {{.ConfirmedAt}}</p>{{end}}
+{{define "plan"}}<div class="calendar-plan"><p class="calendar-plan-status">逆算の可否: {{template "ui.status" .StatusDisplay}}</p>
+{{if .Times}}<ol class="calendar-plan-times">{{range .Times}}<li><span class="calendar-time-label">{{.Label}}:</span> <span class="calendar-time-value">{{.Text}}</span></li>{{end}}</ol>{{end}}
+{{if .Reasons}}<ul class="calendar-plan-reasons">{{range .Reasons}}<li>{{.Text}}{{range .Links}} <a href="{{.URL}}">{{.Text}}</a>{{end}}</li>{{end}}</ul>{{end}}
 {{if .Basis}}<details><summary>計算の根拠</summary><ul>{{range .Basis}}<li>{{.}}</li>{{end}}</ul></details>{{end}}</div>{{end}}
+{{define "event"}}<h3>{{.Summary}}</h3>{{template "head" .}}
+{{if .Plan}}{{template "plan" .Plan}}{{end}}
+<p><a href="{{.EditURL}}">この予定の準備・移動の設定</a> / <a href="{{.HistoryURL}}">設定の履歴・以前の版へ戻す</a></p>{{end}}
 {{define "calendar"}}{{template "ui.head" .Shell}}{{template "ui.start" .Shell}}
 <h1>次の予定</h1>
-<p>最新の取得試行: {{.LatestAttempt}}</p><p>最後に成功した取得: {{.LastSuccess}}</p>
+<section class="calendar-quality">{{template "ui.section-title" (uiSection "取得状態")}}
+<p>最新の取得試行: {{.LatestAttempt}} / 最後に成功した取得: {{.LastSuccess}}</p>
 {{if .FreshnessWarning}}{{template "ui.alert" (uiWarningAlert "取得情報が5分を超えて古いか、まだ成功していません。表示中の予定は最新とは限りません。")}}{{end}}
-{{range .Notices}}<section class="box"><h2>{{.Title}}</h2><p>{{.Detail}}</p></section>{{end}}
-<p>この画面は、開くたびに現在の予定と保存済みの設定から準備開始・出発の時刻を計算し直します（計算時刻 {{.CalculatedAt}}、表示 timezone {{.DisplayTimezone}}）。取得済みの候補の範囲内の次の予定であり、20件より先や未取得の Calendar を含む最短の予定とは限りません。</p>
-<p><a href="/settings/planning">本人設定・登録経路・普段の出発地</a></p>
-{{if or .Changes .ChangesContinued}}<section class="calendar-changes box">{{template "ui.section-title" (uiSection "未確認の予定の変更")}}
+{{range .Notices}}<article class="calendar-notice"><h3>{{.Title}}</h3><p>{{.Detail}}</p></article>{{end}}
+</section>
+{{if or .Changes .ChangesContinued}}<section class="calendar-changes">{{template "ui.section-title" (uiSection "未確認の予定の変更")}}
 <p>予定の開始・終了・場所・日時の種別が変わりました。保存済みの設定は変更後の予定にそのまま適用し、下の計算は変更後の内容によるものです。確認したら「確認したので閉じる」を押してください。押すまでも計算は止まりません。Google の予定そのものの変更は、このアプリでは戻せません。</p>
 {{if .Changes}}<ol>{{range .Changes}}<li class="calendar-change"><h3>{{.Event.Summary}}</h3>{{template "ui.status" .ChangedStatus}}{{template "head" .Event}}
 <p>変更前: {{.Before}}</p><p>変更後: {{.After}}</p><p>検出: {{.ChangedAt}}</p>
 {{if gt .Count 1}}<p>未確認の変更が {{.Count}} 回あります。{{if .Reverted}}途中で変更され、現在は元の内容です。{{else}}途中の変更を含みます。{{end}}</p>{{end}}
 {{if .Retained}}<p>保存済みの設定（{{range $i, $label := .Retained}}{{if $i}}、{{end}}{{$label}}{{end}}）を変更後の予定にそのまま適用しています。変更前の場所などに合わせた値の可能性があります。<a href="{{.Event.EditURL}}">設定を確認・変更</a> / <a href="{{.Event.HistoryURL}}">履歴・以前の版へ戻す</a></p>{{else}}<p>この予定に保存した設定はありません。<a href="{{.Event.EditURL}}">この予定の設定</a></p>{{end}}
-{{template "plan" .Event.Plan}}
+{{if .Event.Plan}}{{template "plan" .Event.Plan}}{{end}}
 <form action="/calendar/changes/ack" method="post">{{$.CSRFField}}{{template "key" .Key}}<input type="hidden" name="notice_revision" value="{{.Revision}}"><input type="hidden" name="return" value="calendar">{{template "ui.action" (uiAction "確認したので閉じる" true)}}</form></li>{{end}}</ol>
 {{else}}<p>このページに未確認の変更はありません。</p>{{end}}
 {{if .NextChanges}}<p><a href="{{.NextChanges}}">次の20件の変更通知</a></p>{{end}}
 {{if .ChangesContinued}}<p><a href="/calendar">最初の変更通知へ戻る</a></p>{{end}}</section>{{end}}
+<section class="calendar-next">{{template "ui.section-title" (uiSection "取得済み候補の先頭")}}
+<p>この画面を計算した時刻: {{.CalculatedAt}}（表示 timezone: {{.DisplayTimezone}}）。候補の並び順は取得済み候補の範囲内です。20件より先や未取得の Calendar を含む最短の予定とは限りません。空き時間の有無を示すものではありません。</p>
+{{if .NextEvent}}<ol class="calendar-events"><li class="calendar-event calendar-event-next">{{template "event" .NextEvent}}</li></ol>
+{{else}}<p>現在表示できる予定はありません。空き時間を示すものではありません。</p>{{end}}
+{{if .More}}<p>DB に21件以上の候補があります。ここでは開始時刻の早い20件だけを表示しています。</p>{{end}}</section>
+{{if .LaterEvents}}<section class="calendar-later">{{template "ui.section-title" (uiSection "その後の予定")}}
+<ol class="calendar-events">{{range .LaterEvents}}<li class="calendar-event">{{template "event" .}}</li>{{end}}</ol></section>{{end}}
+<section class="calendar-support">{{template "ui.section-title" (uiSection "取得詳細・表示設定")}}
+<details><summary>表示 timezone とソースを管理</summary>
 {{if .TimezoneSources}}<form action="/calendar/preferences" method="post">
 {{.CSRFField}}<input type="hidden" name="revision" value="{{.PreferencesRevision}}">
 <label for="timezone-source">変更確認に使う予定ソース</label><div class="select"><select id="timezone-source" name="source" required>{{range .TimezoneSources}}<option value="{{.Value}}">{{.Label}}</option>{{end}}</select></div>
 <label for="display-timezone">表示 timezone (IANA)</label><input class="input" id="display-timezone" name="timezone" value="{{.DisplayTimezone}}" required>
 {{template "ui.action" (uiAction "表示 timezone を保存" true)}}</form>{{else}}<p>予定ソースを接続すると表示 timezone を設定できます。</p>{{end}}
-{{if .Events}}<ol>{{range .Events}}<li class="calendar-event"><div class="box"><h2>{{.Summary}}</h2>{{template "head" .}}
-{{template "plan" .Plan}}
-<p><a href="{{.EditURL}}">この予定の準備・移動の設定</a> / <a href="{{.HistoryURL}}">設定の履歴・以前の版へ戻す</a></p></div></li>{{end}}</ol>
-{{else}}<p>現在表示できる予定はありません。空き時間を示すものではありません。</p>{{end}}
-{{if .More}}<p>DB に21件以上の候補があります。ここでは開始時刻の早い20件だけを表示しています。</p>{{end}}
-<p><a href="/settings/sources">予定ソースの管理</a> / <a href="/captures">思考の退避</a></p>
+<p><a href="/settings/sources">予定ソースの管理</a> / <a href="/settings/planning">本人設定・登録経路・普段の出発地</a> / <a href="/captures">思考の退避</a></p>
+</details></section>
 {{template "ui.end" .Shell}}{{end}}

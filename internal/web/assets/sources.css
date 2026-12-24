@@ -1,1 +1,62 @@
 /* Screen-specific CSS owned by the Sources lane. */
+.source-add,
+.source-list-section,
+.source-empty {
+  margin-block: var(--ui-space-4);
+  padding: var(--ui-space-4);
+  border: var(--ui-border-width) solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+}
+.source-add > .ui-section-title,
+.source-list-section > .ui-section-title {
+  margin-top: 0;
+}
+.source-add-form,
+.source-card,
+.source-statuses,
+.source-next,
+.source-actions,
+.source-action-group {
+  display: grid;
+  gap: var(--ui-space-3);
+}
+.source-add-form {
+  justify-items: start;
+}
+.source-list {
+  display: grid;
+  gap: var(--ui-space-4);
+  margin-block: var(--ui-space-4) 0;
+  padding-inline-start: 0;
+  list-style: none;
+}
+.source-card {
+  margin: 0;
+}
+.source-card h3,
+.source-next h4,
+.source-action-group h4 {
+  margin: 0;
+}
+.source-statuses p,
+.source-next p {
+  margin: 0;
+}
+.source-action-group {
+  align-content: start;
+  padding-block-start: var(--ui-space-3);
+  border-block-start: var(--ui-border-width) solid var(--ui-border);
+}
+.source-action-group form {
+  display: grid;
+  justify-items: start;
+  margin: 0;
+}
+.source-empty p {
+  margin-block: var(--ui-space-2);
+}
+.source-next-page {
+  margin-block: var(--ui-space-4);
+}

@@ -1,11 +1,18 @@
 {{define "history"}}{{template "ui.head" .Shell}}{{template "ui.start" .Shell}}
 <h1>予定別設定の履歴</h1>{{if .Alert.Text}}{{template "ui.alert" .Alert}}{{end}}
+<div class="override-history-page">
 <section class="override-target box">{{template "ui.section-title" (uiSection "対象の予定")}}<p>{{.Summary}}</p><p>{{.Timing}}</p><p>場所: {{.Location}}</p></section>
 <p>戻せるのは、このアプリに保存した設定の以前の版です。Google の予定の日時・場所・取消は戻せません。直近 10 版（現在の版を含む）が残り、戻した結果は現在の版の次の新しい版として保存されます。履歴は消えません。保存当時の予定の内容は説明用で、戻しても現在の予定の内容が使われます。</p>
-{{if not .Savable}}<p>この予定は現在、逆算の対象外のため、以前の版へは戻せません。</p>{{end}}
-{{if .Versions}}<ol>{{range .Versions}}<li class="override-version"><div class="box"><h2>版 {{.Revision}}{{if .Current}}（現在）{{end}}</h2><p>保存: {{.ChangedAt}}</p><p>保存当時の予定: {{.Confirmed}}</p>
-<table><tr><th></th><th>現在</th><th>この版</th></tr>{{range .Rows}}<tr><th>{{.Label}}</th><td>{{.Current}}</td><td>{{.Version}}{{if .Changed}}（現在と異なる）{{end}}</td></tr>{{end}}</table>
-{{if .Restorable}}<form action="/calendar/override/restore" method="post">{{$.CSRFField}}{{template "key" $.Key}}<input type="hidden" name="expected_revision" value="{{$.CurrentRevision}}"><input type="hidden" name="target_revision" value="{{.Revision}}"><input type="hidden" name="snapshot" value="{{$.Snapshot}}"><label class="checkbox"><input type="checkbox" name="confirm" value="yes" required>この版の値を現在の予定に適用する</label>{{template "ui.action" (uiAction "この版へ戻す" true)}}</form>{{end}}</div></li>{{end}}</ol>
-{{else}}<p>この予定に保存された設定の履歴はありません。</p>{{end}}
+{{if not .Savable}}<section class="override-unavailable box">{{template "ui.section-title" (uiSection "保存不可")}}<p>この予定は現在、逆算の対象外のため、以前の版へは戻せません。保存済みの履歴と現在値は確認できます。</p></section>{{end}}
+<section class="override-current box">{{template "ui.section-title" (uiSection "現在の設定")}}
+{{if gt .CurrentRevision 0}}<p>現在の設定は版 {{.CurrentRevision}} です。</p>{{else}}<p>現在の保存版はありません。すべて継承しています。</p>{{end}}
+<dl class="override-values">{{range .Current}}<div><dt>{{.Label}}</dt><dd>{{.Text}} <span class="override-value-source">{{if .Set}}本人指定{{else}}継承{{end}}</span></dd></div>{{end}}</dl></section>
+<section class="override-history box">{{template "ui.section-title" (uiSection "直近 10 版の比較")}}
+{{if .Versions}}<ol>{{range .Versions}}<li class="override-version"><div class="override-version-content"><h3>版 {{.Revision}}{{if .Current}}（現在）{{end}}</h3><p>保存: {{.ChangedAt}}</p><p>保存当時の予定: {{.Confirmed}}</p>
+{{if .Current}}<p class="override-version-state">現在版（復元対象外）</p>{{else if .Restorable}}<p class="override-version-state">復元対象：この版へ戻せます</p>{{else}}<p class="override-version-state">復元対象外：現在この予定は保存不可</p>{{end}}
+<dl class="override-diff">{{range .Rows}}<div><dt>{{.Label}}</dt><dd><dl><div><dt>現在の設定</dt><dd>{{.Current}}</dd></div><div><dt>この版</dt><dd>{{.Version}}{{if .Changed}} <span class="override-diff-changed">現在と異なる</span>{{end}}</dd></div></dl></dd></div>{{end}}</dl>
+{{if .Restorable}}<form action="/calendar/override/restore" method="post">{{$.CSRFField}}{{template "key" $.Key}}<input type="hidden" name="expected_revision" value="{{$.CurrentRevision}}"><input type="hidden" name="target_revision" value="{{.Revision}}"><input type="hidden" name="snapshot" value="{{$.Snapshot}}"><label class="checkbox"><input type="checkbox" name="confirm" value="yes" required>この版の値を現在の予定に適用することを確認します</label>{{template "ui.action" (uiAction "この版へ戻す" true)}}</form>{{end}}</div></li>{{end}}</ol>
+{{else}}<p>この予定に保存された設定の履歴はありません。</p>{{end}}</section>
 <p><a href="{{.EditURL}}">予定別の設定へ戻る</a></p>
+</div>
 {{template "ui.end" .Shell}}{{end}}

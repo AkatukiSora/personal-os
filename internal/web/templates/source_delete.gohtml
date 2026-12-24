@@ -1,5 +1,11 @@
 {{define "source-delete"}}{{template "ui.head" .Shell}}{{template "ui.start" .Shell}}
-<h1>ソース削除の確認</h1><p>{{.Label}} と保存済みの予定を削除します。この操作は取り消せません。</p>
-<form action="/settings/sources/{{.ID}}/delete" method="post">{{.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><label class="checkbox"><input type="checkbox" name="confirm" value="yes" required>このソースと保存済みの予定を削除する</label>{{template "ui.action" (uiAction "削除する" false)}}</form>
-<p>削除・切断は Personal OS 内の資格情報を消します。Google 側の許可は解除しません。解除する場合は <a href="https://myaccount.google.com/connections" rel="noreferrer">Google アカウントの接続管理</a>を開いてください。</p><p><a href="/settings/sources">戻る</a></p>
+<h1>予定ソースの削除</h1>
+<p class="source-delete-return"><a href="/settings/sources">予定ソースへ戻る</a></p>
+<p class="source-delete-target"><strong>対象:</strong> {{.Label}}</p>
+<section class="source-delete-impact">
+{{template "ui.section-title" (uiSection "削除の影響")}}
+<ul><li>保存済みの予定がこのソースと一緒に削除されます。</li><li>この Personal OS 内の接続資格情報が削除されます。</li><li>削除すると元に戻せません。</li></ul>
+<p>Google 側の許可は解除しません。解除する場合は <a href="https://myaccount.google.com/connections" rel="noreferrer">Google アカウントの接続管理</a>を開いてください。</p>
+</section>
+<form class="source-delete-form" action="/settings/sources/{{.ID}}/delete" method="post">{{.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><label class="checkbox source-delete-confirmation"><input type="checkbox" name="confirm" value="yes" required>このソースと保存済みの予定を削除する</label>{{template "ui.action" (uiAction "ソースと予定を削除" false)}}</form>
 {{template "ui.end" .Shell}}{{end}}

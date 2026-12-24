@@ -1,1 +1,26 @@
-/* Screen-specific CSS owned by the Override lane. */
+/* Screen-specific layout for per-event settings. */
+.override-edit-root { min-width: 0; }
+.override-edit-root .override-target p:last-child { margin-block-end: 0; }
+.override-edit-root .override-current, .override-edit-root .override-form, .override-edit-root .override-reset, .override-edit-root .override-unavailable { min-width: 0; }
+.override-edit-root .override-values { display: grid; gap: var(--ui-space-2); margin: 0; }
+.override-edit-root .override-values > div { min-width: 0; padding-block: var(--ui-space-2); border-block-end: 1px solid var(--ui-border); }
+.override-edit-root .override-values dt { font-weight: 700; }
+.override-edit-root .override-values dd { margin: 0; }
+.override-edit-root .override-value-source { display: inline-block; max-width: 100%; padding: .125rem .5rem; border: 1px solid var(--ui-border); border-radius: var(--ui-radius); font-weight: 700; overflow-wrap: anywhere; }
+.override-edit-root .override-unavailable, .override-edit-root .override-reset { border-style: dashed; }
+.override-edit-root .override-form fieldset { min-width: 0; margin-block: var(--ui-space-4); padding: var(--ui-space-4); border: 1px solid var(--ui-border); border-radius: var(--ui-radius); }
+.override-edit-root .override-form legend { padding-inline: var(--ui-space-2); font-weight: 700; }
+.override-edit-root .override-form label { display: block; margin-block: var(--ui-space-2); }
+.override-edit-root .override-form .input, .override-edit-root .override-form .select, .override-edit-root .override-form .select select { width: 100%; }
+.override-edit-root .override-form .select select { padding-inline-end: 2rem; }
+.override-edit-root .override-form .checkbox { display: flex; align-items: flex-start; gap: var(--ui-space-2); }
+.override-edit-root .override-form .checkbox input { flex: 0 0 auto; margin-block-start: .35rem; }
+.override-edit-root .override-field-label { display: block; margin-block: var(--ui-space-2); font-weight: 700; }
+.override-edit-root .override-origin-options { min-width: 0; margin-block-start: var(--ui-space-4); }
+@media (min-width: 48rem) {
+  .override-edit-root .override-values > div { display: grid; grid-template-columns: minmax(9rem, .55fr) minmax(0, 1fr); gap: var(--ui-space-4); }
+  .override-edit-root .override-time-fields .override-input-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--ui-space-4); }
+}
+@media (forced-colors: active) {
+  .override-edit-root .override-value-source { border-color: CanvasText; color: CanvasText; }
+}

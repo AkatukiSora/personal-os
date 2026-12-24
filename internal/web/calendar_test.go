@@ -382,7 +382,7 @@ func TestCalendarPageRendersCachedEvidenceWithLimitsAndEscaping(t *testing.T) {
 	if staleSource.StatusCode != http.StatusConflict {
 		t.Fatalf("timezone save with a stale source revision status = %d, want 409", staleSource.StatusCode)
 	}
-	if got := strings.Count(body, `class="calendar-event"`); got != 20 {
+	if got := strings.Count(body, `class="calendar-event"`) + strings.Count(body, `class="calendar-event calendar-event-next"`); got != 20 {
 		t.Fatalf("rendered events = %d, want 20", got)
 	}
 	for _, expected := range []string{
@@ -403,6 +403,24 @@ func TestCalendarPageRendersCachedEvidenceWithLimitsAndEscaping(t *testing.T) {
 	}
 	if !strings.Contains(body, overnightEnd.Format("2006-01-02 15:04 MST")) {
 		t.Fatal("overnight event end time omitted its local date")
+	}
+}
+
+// Contract: a candidate without a calculation status does not render a plan frame.
+// Why: The frame makes a zero-value calculation look like missing timing evidence.
+// Risk: Blank blocks add visual noise and can imply that the app has meaningful timing evidence.
+func TestCalendarOmitsPlanForZeroValueCalculation(t *testing.T) {
+	event := calendarEvent(planningapplication.PlannedOccurrence{}, time.Date(2030, time.January, 2, 8, 0, 0, 0, time.UTC), time.UTC)
+	data := calendarPageData{
+		Shell:     pageShell{Title: "次の予定", ActiveNav: "calendar", Authenticated: true},
+		NextEvent: &event,
+	}
+	var rendered strings.Builder
+	if err := calendarPageTemplate.ExecuteTemplate(&rendered, "calendar", data); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(rendered.String(), `class="calendar-plan"`) {
+		t.Fatal("an event with a zero-value calculation rendered a plan frame")
 	}
 }
 

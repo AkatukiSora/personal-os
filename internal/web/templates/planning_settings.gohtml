@@ -1,42 +1,67 @@
 {{define "planning"}}{{template "ui.head" .Shell}}{{template "ui.start" .Shell}}
 <h1>本人設定・登録経路</h1>{{if .Alert.Text}}{{template "ui.alert" .Alert}}{{end}}
-<section>{{template "ui.section-title" (uiSection "予定から逆算する時間")}}
+<section class="planning-settings__section">{{template "ui.section-title" (uiSection "時間・普段の出発地")}}
 {{if not .PreferencesReadable}}{{template "ui.alert" (uiWarningAlert "本人設定を読み込めませんでした。")}}{{end}}
 {{if or .PreferencesReadable (eq .SubmittedForm "preferences")}}{{if not .PreferencesReadable}}<p>以下は今回の入力です。保存済みの値は確認できません。</p>{{end}}
+<p class="planning-settings__scope">このフォームで保存する内容：準備時間・余裕時間・移動時間・移動手段・普段の出発地</p>
 <form action="/settings/planning/preferences" method="post">{{.CSRFField}}<input type="hidden" name="revision" value="{{.Preferences.Revision}}">
-<label>準備時間（分）<input class="input" name="preparation" value="{{.Preferences.Preparation}}" inputmode="numeric"></label>
-<label>余裕時間（分）<input class="input" name="margin" value="{{.Preferences.Margin}}" inputmode="numeric"></label>
-<label>移動時間（分）<input class="input" name="travel" value="{{.Preferences.Travel}}" inputmode="numeric"></label>
-<label>移動手段<div class="select"><select name="transport"><option value="">未設定</option><option value="walk" {{if eq .Preferences.Transport "walk"}}selected{{end}}>walk</option><option value="bicycle" {{if eq .Preferences.Transport "bicycle"}}selected{{end}}>bicycle</option><option value="transit" {{if eq .Preferences.Transport "transit"}}selected{{end}}>transit</option><option value="car" {{if eq .Preferences.Transport "car"}}selected{{end}}>car</option><option value="other" {{if eq .Preferences.Transport "other"}}selected{{end}}>other</option></select></div></label>
-<label>普段の出発地 alias<input class="input" name="origin" value="{{.Preferences.Origin}}"></label>
-<p>普段の出発地は「仮定」です。予定ごとの指定が常に優先され、現在地や直前の予定から推定はしません。空欄にすると、予定ごとに指定しない限り出発地は不明として扱います。alias は登録経路の出発地と完全に同じ文字列で照合します。</p>
+<fieldset class="planning-settings__fields"><legend>毎日の標準設定</legend>
+<label class="planning-settings__field">準備時間（分）<input class="input" name="preparation" value="{{.Preferences.Preparation}}" inputmode="numeric"></label>
+<label class="planning-settings__field">余裕時間（分）<input class="input" name="margin" value="{{.Preferences.Margin}}" inputmode="numeric"></label>
+<label class="planning-settings__field">移動時間（分）<input class="input" name="travel" value="{{.Preferences.Travel}}" inputmode="numeric"></label>
+<label class="planning-settings__field">移動手段<div class="select"><select name="transport"><option value="">未設定</option><option value="walk" {{if eq .Preferences.Transport "walk"}}selected{{end}}>walk</option><option value="bicycle" {{if eq .Preferences.Transport "bicycle"}}selected{{end}}>bicycle</option><option value="transit" {{if eq .Preferences.Transport "transit"}}selected{{end}}>transit</option><option value="car" {{if eq .Preferences.Transport "car"}}selected{{end}}>car</option><option value="other" {{if eq .Preferences.Transport "other"}}selected{{end}}>other</option></select></div></label>
+<label class="planning-settings__field">普段の出発地 alias<input class="input" name="origin" value="{{.Preferences.Origin}}"></label>
+</fieldset>
+<p class="planning-settings__hint">普段の出発地は「仮定」です。予定ごとの指定が常に優先され、現在地や直前の予定から推定はしません。空欄にすると、予定ごとに指定しない限り出発地は不明として扱います。alias は登録経路の出発地と完全に同じ文字列で照合します。</p>
 {{if .OriginHasEdgeSpace}}{{template "ui.alert" (uiWarningAlert "普段の出発地の前後に空白があります。空白も含めて、そのまま保存・照合します。")}}{{end}}
-{{template "ui.action" (uiAction "時間設定を保存" true)}}</form>{{end}}</section>
-<section>{{template "ui.section-title" (uiSection "表示 timezone")}}<p>Google Calendar 未接続でも設定できます。</p>
+{{template "ui.action" (uiAction "時間・出発地を保存" true)}}</form>{{end}}</section>
+<section class="planning-settings__section">{{template "ui.section-title" (uiSection "表示 timezone")}}<p>Google Calendar 未接続でも設定できます。</p>
 {{if not .TimezoneReadable}}{{template "ui.alert" (uiWarningAlert "表示 timezone を読み込めませんでした。")}}{{end}}
 {{if or .TimezoneReadable (eq .SubmittedForm "timezone")}}{{if not .TimezoneReadable}}<p>以下は今回の入力です。保存済みの値は確認できません。</p>{{end}}
+<p class="planning-settings__scope">このフォームで保存する内容：表示 timezone のみ</p>
 <form action="/settings/planning/timezone" method="post">{{.CSRFField}}<input type="hidden" name="revision" value="{{.TimezoneRevision}}">
-<label>IANA timezone<input class="input" name="timezone" value="{{.Timezone}}" required></label>{{template "ui.action" (uiAction "timezone を保存" true)}}</form>{{end}}</section>
-<section>{{template "ui.section-title" (uiSection "登録経路")}}
-{{if .RoutesReadable}}{{if .Routes}}<ul>{{range .Routes}}<li class="planning-route"><div class="box"><h3>{{.Origin}} → {{.Destination}}</h3>
+<fieldset class="planning-settings__fields"><legend>表示 timezone</legend>
+<label class="planning-settings__field">IANA timezone<input class="input" name="timezone" value="{{.Timezone}}" required></label>
+</fieldset>
+<p class="planning-settings__hint">このフォームは表示 timezone だけを保存します。予定ソースや Google Calendar 側の設定は変更しません。</p>{{template "ui.action" (uiAction "timezone を保存" true)}}</form>{{end}}</section>
+<section class="planning-settings__section">{{template "ui.section-title" (uiSection "登録経路")}}
+<p class="planning-settings__hint">経路ごとに出発地 alias・目的地 alias・移動手段・移動時間を保存します。alias は空白や大文字小文字も含めて完全一致で照合します。</p>
+{{if .RoutesReadable}}{{if .Routes}}<ul class="planning-settings__route-list">{{range .Routes}}<li class="planning-route"><article class="planning-settings__route"><h3>{{.Origin}} → {{.Destination}}</h3>
+<p class="planning-settings__hint">更新はこの経路1件だけに適用されます。</p>
 <form action="/settings/planning/routes/{{.ID}}" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}">
-<label>出発地 alias<input class="input" name="origin" value="{{.Origin}}" required></label><label>目的地 alias<input class="input" name="destination" value="{{.Destination}}" required></label>
-<label>移動手段<div class="select"><select name="transport"><option value="walk" {{if eq .Transport "walk"}}selected{{end}}>walk</option><option value="bicycle" {{if eq .Transport "bicycle"}}selected{{end}}>bicycle</option><option value="transit" {{if eq .Transport "transit"}}selected{{end}}>transit</option><option value="car" {{if eq .Transport "car"}}selected{{end}}>car</option><option value="other" {{if eq .Transport "other"}}selected{{end}}>other</option></select></div></label>
-<label>移動時間（分）<input class="input" name="travel" inputmode="numeric" value="{{.Travel}}" required></label>{{template "ui.action" (uiAction "更新" false)}}</form>
-<form action="/settings/planning/routes/{{.ID}}/delete" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}"><label class="checkbox"><input type="checkbox" name="confirm" value="yes" required>この経路を削除する（この経路の履歴もすべて削除され、戻せなくなります）</label>{{template "ui.action" (uiAction "削除" false)}}</form>
+<fieldset class="planning-settings__fields"><legend>この経路の設定</legend>
+<label class="planning-settings__field">出発地 alias<input class="input" name="origin" value="{{.Origin}}" required></label>
+<label class="planning-settings__field">目的地 alias<input class="input" name="destination" value="{{.Destination}}" required></label>
+<label class="planning-settings__field">移動手段<div class="select"><select name="transport"><option value="walk" {{if eq .Transport "walk"}}selected{{end}}>walk</option><option value="bicycle" {{if eq .Transport "bicycle"}}selected{{end}}>bicycle</option><option value="transit" {{if eq .Transport "transit"}}selected{{end}}>transit</option><option value="car" {{if eq .Transport "car"}}selected{{end}}>car</option><option value="other" {{if eq .Transport "other"}}selected{{end}}>other</option></select></div></label>
+<label class="planning-settings__field">移動時間（分）<input class="input" name="travel" inputmode="numeric" value="{{.Travel}}" required></label>
+</fieldset>{{template "ui.action" (uiAction "この経路を更新" false)}}</form>
 <p><a href="/settings/planning/routes/{{.ID}}">履歴・以前の版へ戻す</a></p>
-</div></li>{{end}}</ul>{{else}}<p>登録経路はありません。</p>{{end}}
-{{if .Next}}<p><a href="/settings/planning?after={{.Next}}">次の20件</a></p>{{end}}
+</article></li>{{end}}</ul>{{else}}<p>登録経路はありません。</p>{{end}}
+{{if .Next}}<p class="planning-settings__pagination"><a href="/settings/planning?after={{.Next}}">次の20件</a></p>{{end}}
 {{else}}{{template "ui.alert" (uiWarningAlert "登録経路を読み込めませんでした。")}}{{end}}
 {{if or .RoutesReadable (eq .SubmittedForm "route-create")}}{{if not .RoutesReadable}}<p>以下は今回の入力です。保存済みの経路は確認できません。</p>{{end}}
-<h3>経路を追加</h3><form action="/settings/planning/routes" method="post">{{.CSRFField}}
-<label>出発地 alias<input class="input" name="origin" value="{{.CreateOrigin}}" required></label><label>目的地 alias<input class="input" name="destination" value="{{.CreateDestination}}" required></label>
-<label>移動手段<div class="select"><select name="transport"><option value="walk" {{if eq .CreateTransport "walk"}}selected{{end}}>walk</option><option value="bicycle" {{if eq .CreateTransport "bicycle"}}selected{{end}}>bicycle</option><option value="transit" {{if eq .CreateTransport "transit"}}selected{{end}}>transit</option><option value="car" {{if eq .CreateTransport "car"}}selected{{end}}>car</option><option value="other" {{if eq .CreateTransport "other"}}selected{{end}}>other</option></select></div></label>
-<label>移動時間（分）<input class="input" name="travel" inputmode="numeric" value="{{.CreateTravel}}" required></label>{{template "ui.action" (uiAction "経路を追加" true)}}</form>{{end}}
+<h3>経路を追加</h3><p>経路を追加すると、この1件だけが保存されます。alias は完全一致で照合します。</p>
+<form action="/settings/planning/routes" method="post">{{.CSRFField}}
+<fieldset class="planning-settings__fields"><legend>新しい経路</legend>
+<label class="planning-settings__field">出発地 alias<input class="input" name="origin" value="{{.CreateOrigin}}" required></label>
+<label class="planning-settings__field">目的地 alias<input class="input" name="destination" value="{{.CreateDestination}}" required></label>
+<label class="planning-settings__field">移動手段<div class="select"><select name="transport"><option value="walk" {{if eq .CreateTransport "walk"}}selected{{end}}>walk</option><option value="bicycle" {{if eq .CreateTransport "bicycle"}}selected{{end}}>bicycle</option><option value="transit" {{if eq .CreateTransport "transit"}}selected{{end}}>transit</option><option value="car" {{if eq .CreateTransport "car"}}selected{{end}}>car</option><option value="other" {{if eq .CreateTransport "other"}}selected{{end}}>other</option></select></div></label>
+<label class="planning-settings__field">移動時間（分）<input class="input" name="travel" inputmode="numeric" value="{{.CreateTravel}}" required></label>
+</fieldset>{{template "ui.action" (uiAction "経路を追加" true)}}</form>{{end}}
 {{if .SubmittedRoute}}<h3>今回送信した経路の入力（保存状態は確認できません）</h3>
 <form action="/settings/planning/routes/{{.SubmittedRoute.ID}}" method="post">{{.CSRFField}}<input type="hidden" name="revision" value="{{.SubmittedRoute.Revision}}">
-<label>出発地 alias<input class="input" name="origin" value="{{.SubmittedRoute.Origin}}" required></label><label>目的地 alias<input class="input" name="destination" value="{{.SubmittedRoute.Destination}}" required></label>
-<label>移動手段<div class="select"><select name="transport"><option value="walk" {{if eq .SubmittedRoute.Transport "walk"}}selected{{end}}>walk</option><option value="bicycle" {{if eq .SubmittedRoute.Transport "bicycle"}}selected{{end}}>bicycle</option><option value="transit" {{if eq .SubmittedRoute.Transport "transit"}}selected{{end}}>transit</option><option value="car" {{if eq .SubmittedRoute.Transport "car"}}selected{{end}}>car</option><option value="other" {{if eq .SubmittedRoute.Transport "other"}}selected{{end}}>other</option></select></div></label>
-<label>移動時間（分）<input class="input" name="travel" inputmode="numeric" value="{{.SubmittedRoute.Travel}}" required></label>{{template "ui.action" (uiAction "更新" false)}}</form>{{end}}</section>
+<fieldset class="planning-settings__fields"><legend>今回送信した経路</legend>
+<label class="planning-settings__field">出発地 alias<input class="input" name="origin" value="{{.SubmittedRoute.Origin}}" required></label>
+<label class="planning-settings__field">目的地 alias<input class="input" name="destination" value="{{.SubmittedRoute.Destination}}" required></label>
+<label class="planning-settings__field">移動手段<div class="select"><select name="transport"><option value="walk" {{if eq .SubmittedRoute.Transport "walk"}}selected{{end}}>walk</option><option value="bicycle" {{if eq .SubmittedRoute.Transport "bicycle"}}selected{{end}}>bicycle</option><option value="transit" {{if eq .SubmittedRoute.Transport "transit"}}selected{{end}}>transit</option><option value="car" {{if eq .SubmittedRoute.Transport "car"}}selected{{end}}>car</option><option value="other" {{if eq .SubmittedRoute.Transport "other"}}selected{{end}}>other</option></select></div></label>
+<label class="planning-settings__field">移動時間（分）<input class="input" name="travel" inputmode="numeric" value="{{.SubmittedRoute.Travel}}" required></label>
+</fieldset>{{template "ui.action" (uiAction "この経路を更新" false)}}</form>{{end}}</section>
+{{if and .RoutesReadable .Routes}}<section class="planning-settings__destructive">{{template "ui.section-title" (uiSection "登録経路の削除")}}
+<p>削除は取り消せません。対象の経路履歴もすべて削除されます。</p>
+<ul class="planning-settings__delete-list">{{range .Routes}}<li><form action="/settings/planning/routes/{{.ID}}/delete" method="post">{{$.CSRFField}}<input type="hidden" name="revision" value="{{.Revision}}">
+<p><strong>{{.Origin}} → {{.Destination}}</strong></p>
+<label class="checkbox planning-settings__delete-confirm"><input type="checkbox" name="confirm" value="yes" required><span>この経路を削除する（この経路の履歴もすべて削除され、戻せなくなります）</span></label>
+{{template "ui.action" (uiAction "削除" false)}}</form></li>{{end}}</ul>
+</section>{{end}}
 <p><a href="/calendar">次の予定</a> / <a href="/captures">思考の退避へ戻る</a></p>
 {{template "ui.end" .Shell}}{{end}}

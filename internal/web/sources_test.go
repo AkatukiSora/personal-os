@@ -352,6 +352,74 @@ func (h *sourceWebHarness) sourceCSRF(t *testing.T) string {
 	return match[1]
 }
 
+// Contract: The source page names connection, import, and the next operation separately.
+// Why: A stopped or disconnected source must not look like the same state or action.
+// Risk: Confusing connection and import state can offer resume before setup or hide the reconnection action.
+func TestSourceListShowsIndependentStatesAndNextOperation(t *testing.T) {
+	h := newSourceWebHarness(t)
+	closeBody(t, h.login(t).Body)
+
+	connectedCalendarSource(t, h, "取込中のソース")
+	paused := connectedCalendarSource(t, h, "再開できるソース")
+	paused.Enabled = false
+	setup := connectedCalendarSource(t, h, "設定待ちのソース")
+	setup.Enabled = false
+	reauth := connectedCalendarSource(t, h, "再同意が必要なソース")
+	reauth.Connection = sourcedomain.ConnectionReauth
+	reauth.Enabled = false
+	h.sourceRepo.mu.Lock()
+	h.sourceRepo.sources[paused.ID] = paused
+	h.sourceRepo.sources[setup.ID] = setup
+	h.sourceRepo.sources[reauth.ID] = reauth
+	disconnected, err := sourcedomain.NewGoogleCalendarSource(sourcedomain.ID(uuid.New()), "未接続のソース")
+	if err != nil {
+		h.sourceRepo.mu.Unlock()
+		t.Fatal("create disconnected source fixture")
+	}
+	disconnected.Connection = sourcedomain.ConnectionDisconnected
+	h.sourceRepo.sources[disconnected.ID] = disconnected
+	h.sourceRepo.mu.Unlock()
+	h.calendarRepo.setCalendars(uuid.UUID(paused.ID), []calendardomain.Calendar{{
+		SourceID: uuid.UUID(paused.ID), ID: "primary", Selected: true,
+	}}, paused.Revision)
+	h.calendarRepo.mu.Lock()
+	h.calendarRepo.preferences.Revision++
+	h.calendarRepo.mu.Unlock()
+
+	response, err := h.client.Get(h.app.URL + "/settings/sources")
+	if err != nil {
+		t.Fatal("load source settings")
+	}
+	body := readResponse(t, response)
+	closeBody(t, response.Body)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("source settings status = %d, want 200", response.StatusCode)
+	}
+	listHeading := strings.Index(body, "登録済みの予定ソース")
+	addHeading := strings.Index(body, "Google Calendar を追加")
+	if listHeading < 0 || addHeading <= listHeading {
+		t.Fatalf("fresh source HTML heading order = list %d, add %d; want list before add", listHeading, addHeading)
+	}
+	for _, text := range []string{
+		"接続済み", "未接続", "再同意が必要", "取込有効", "取込停止中", "次の操作",
+		"Google に再同意して接続を更新します。", "対象 Calendar と表示 timezone を設定します。",
+		"予定の取込を開始できます。", "Google Calendar に接続します。",
+	} {
+		if !strings.Contains(body, text) {
+			t.Errorf("source settings page does not explain %q", text)
+		}
+	}
+	if !strings.Contains(body, `action="/settings/sources/`+uuid.UUID(paused.ID).String()+`/resume"`) {
+		t.Error("a connected source ready to resume has no import action")
+	}
+	if !strings.Contains(body, `href="/settings/sources/`+uuid.UUID(setup.ID).String()+`/calendars"`) {
+		t.Error("a source waiting for Calendar setup has no settings action")
+	}
+	if strings.Contains(body, `href="/settings/sources/`+uuid.UUID(disconnected.ID).String()+`/calendars"`) {
+		t.Error("a disconnected source offers Calendar settings before reconnection")
+	}
+}
+
 func (h *sourceWebHarness) post(t *testing.T, path string, values url.Values) *http.Response {
 	t.Helper()
 	request, err := http.NewRequest(http.MethodPost, h.app.URL+path, strings.NewReader(values.Encode()))
@@ -801,9 +869,21 @@ func TestSourceLifecycleHTTPRequiresCurrentRevisionAndExplicitDeletion(t *testin
 	if err != nil {
 		t.Fatal("load delete confirmation")
 	}
+	confirmationBody := readResponse(t, confirmation)
 	closeBody(t, confirmation.Body)
 	if confirmation.StatusCode != http.StatusOK {
 		t.Fatalf("delete confirmation status = %d, want 200", confirmation.StatusCode)
+	}
+	for _, text := range []string{
+		"削除の影響", "保存済みの予定", "接続資格情報", "元に戻せません", "Google 側の許可は解除しません",
+		"Google アカウントの接続管理", "このソースと保存済みの予定を削除する",
+	} {
+		if !strings.Contains(confirmationBody, text) {
+			t.Errorf("delete confirmation does not explain %q", text)
+		}
+	}
+	if strings.Index(confirmationBody, "予定ソースへ戻る") > strings.Index(confirmationBody, "method=\"post\"") {
+		t.Fatal("return link appears after the destructive form")
 	}
 	if _, err := h.sourceRepo.GetSource(context.Background(), source.ID); err != nil {
 		t.Fatal("GET delete confirmation removed the source")

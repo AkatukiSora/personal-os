@@ -9,6 +9,7 @@ import (
 	"time"
 
 	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
+	sourcedomain "github.com/AkatukiSora/personal-os/internal/source/domain"
 	"github.com/google/uuid"
 )
 
@@ -32,9 +33,22 @@ func TestCalendarSelectionPageSaveIsScopedAndProtected(t *testing.T) {
 		if i == 0 {
 			name = "<script>calendar-name</script>"
 		}
+		var calendarName = &name
+		if i == 1 {
+			calendarName = nil
+		}
+		zone := "Asia/Tokyo"
+		var timezone = &zone
+		if i == 3 {
+			timezone = nil
+		}
+		access := calendardomain.RoleReader
+		if i == 2 {
+			access = calendardomain.RoleFreeBusyReader
+		}
 		calendars[i] = calendardomain.Calendar{
-			SourceID: uuid.UUID(source.ID), ID: fmt.Sprintf("calendar-%02d", i), Name: &name,
-			AccessRole: calendardomain.RoleReader, Selected: i == 24,
+			SourceID: uuid.UUID(source.ID), ID: fmt.Sprintf("calendar-%02d", i), Name: calendarName,
+			AccessRole: access, TimeZone: timezone, Selected: i == 24,
 			CatalogSeenAt: &catalogSeenAt, LastFullSweepAt: &completedSweepAt,
 		}
 	}
@@ -55,6 +69,19 @@ func TestCalendarSelectionPageSaveIsScopedAndProtected(t *testing.T) {
 	if strings.Contains(body, "<script>calendar-name</script>") || !strings.Contains(body, "&lt;script&gt;calendar-name&lt;/script&gt;") ||
 		strings.Contains(body, "<img src=x onerror=alert(1)>") {
 		t.Fatal("calendar selection page did not escape source and calendar labels")
+	}
+	for _, text := range []string{
+		"このページに表示された20件だけを保存します。",
+		"ほかのページの選択は変わりません。",
+		"名称不明",
+		"タイムゾーン",
+		"不明",
+		"予定の時間と詳細を確認できる権限がありません",
+		"次の20件",
+	} {
+		if !strings.Contains(body, text) {
+			t.Errorf("calendar selection page omitted state or scope explanation %q", text)
+		}
 	}
 	if strings.Contains(body, "一覧での存在をまだ確認できていません") {
 		t.Fatal("a calendar confirmed by the completed catalog sweep was marked unconfirmed")
@@ -177,5 +204,33 @@ func TestCalendarSelectionPageSaveIsScopedAndProtected(t *testing.T) {
 	closeBody(t, stale.Body)
 	if stale.StatusCode != http.StatusConflict {
 		t.Fatalf("stale calendar page save status = %d, want 409", stale.StatusCode)
+	}
+}
+
+// Contract: An unconnected source cannot save calendar selections and the page says why.
+// Why: A visible checkbox must not imply that a pending connection can accept a change.
+// Risk: Misleading save affordances could make the owner believe a selection was persisted.
+func TestCalendarSelectionPageExplainsConnectionWaitWithoutSave(t *testing.T) {
+	h := newSourceWebHarness(t)
+	closeBody(t, h.login(t).Body)
+	source := connectedCalendarSource(t, h, "pending calendar connection")
+	source.Connection = sourcedomain.ConnectionDisconnected
+	h.sourceRepo.mu.Lock()
+	h.sourceRepo.sources[source.ID] = source
+	h.sourceRepo.mu.Unlock()
+
+	path := "/settings/sources/" + uuid.UUID(source.ID).String() + "/calendars"
+	response, err := h.client.Get(h.app.URL + path)
+	if err != nil {
+		t.Fatal("request calendar selection while source is disconnected")
+	}
+	body := readResponse(t, response)
+	closeBody(t, response.Body)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("calendar selection status = %d, want 200", response.StatusCode)
+	}
+	if !strings.Contains(body, "未接続") || !strings.Contains(body, "接続済みになるまで選択内容は保存できません。") ||
+		!strings.Contains(body, `role="alert"`) || strings.Contains(body, "このページの選択を保存") {
+		t.Fatal("disconnected source did not explain unavailable saving through the shared typed alert")
 	}
 }

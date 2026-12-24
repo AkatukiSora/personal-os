@@ -37,18 +37,18 @@ const (
 type sourceRow struct {
 	ID, Label, ConnectLabel                                                       string
 	ConnectionStatus, ImportStatus                                                uiStatusData
+	NextOperation                                                                 string
 	Revision                                                                      int64
 	ShowConnect, ShowPause, ShowResume, ShowResumeSetup, ShowDisconnect           bool
 	ConnectPath, PausePath, ResumePath, DisconnectPath, DeletePath, CalendarsPath string
 }
 
 type sourcePageData struct {
-	Shell                    pageShell
-	Alert                    uiAlertData
-	Sources                  []sourceRow
-	Next                     string
-	CSRFField                template.HTML
-	CalendarScreensAvailable bool
+	Shell     pageShell
+	Alert     uiAlertData
+	Sources   []sourceRow
+	Next      string
+	CSRFField template.HTML
 }
 
 type deletePageData struct {
@@ -103,11 +103,36 @@ func (s *server) sourceList(w http.ResponseWriter, r *http.Request) {
 			}
 			needsResumeSetup = !canResume
 		}
+		nextOperation := ""
+		switch source.Connection {
+		case sourcedomain.ConnectionConnected:
+			switch {
+			case source.Enabled:
+				nextOperation = "予定の取込は有効です。必要に応じて停止できます。"
+			case canResume:
+				nextOperation = "予定の取込を開始できます。"
+			case needsResumeSetup:
+				nextOperation = "対象 Calendar と表示 timezone を設定します。"
+			default:
+				nextOperation = "Calendar 設定画面を利用できないため、予定の取込を再開できません。"
+			}
+		case sourcedomain.ConnectionReauth:
+			nextOperation = "Google に再同意して接続を更新します。"
+		case sourcedomain.ConnectionDisconnected:
+			nextOperation = "Google Calendar に接続します。"
+		default:
+			nextOperation = "接続状態を確認してから予定の取込を設定します。"
+		}
+		calendarsPath := ""
+		if source.Connection == sourcedomain.ConnectionConnected && s.calendarScreens != nil {
+			calendarsPath = "/settings/sources/" + id + "/calendars"
+		}
 		rows = append(rows, sourceRow{
 			ID:               id,
 			Label:            source.Label,
 			ConnectionStatus: sourceConnectionStatus(source.Connection),
 			ImportStatus:     sourceImportStatus(source.Enabled),
+			NextOperation:    nextOperation,
 			Revision:         source.Revision,
 			ConnectLabel:     sourceConnectLabel(source),
 			ShowConnect:      source.Connection != sourcedomain.ConnectionConnected || !source.Enabled,
@@ -120,7 +145,7 @@ func (s *server) sourceList(w http.ResponseWriter, r *http.Request) {
 			ResumePath:       "/settings/sources/" + id + "/resume",
 			DisconnectPath:   "/settings/sources/" + id + "/disconnect",
 			DeletePath:       "/settings/sources/" + id + "/delete",
-			CalendarsPath:    "/settings/sources/" + id + "/calendars",
+			CalendarsPath:    calendarsPath,
 		})
 	}
 	message := s.sessions.PopString(r.Context(), googleMessageKey)
@@ -128,7 +153,6 @@ func (s *server) sourceList(w http.ResponseWriter, r *http.Request) {
 	data := sourcePageData{
 		Shell:   s.uiShell("予定ソース", "sources", true),
 		Sources: rows, CSRFField: csrf.TemplateField(r),
-		CalendarScreensAvailable: s.calendarScreens != nil,
 	}
 	if message != "" {
 		if messageKind == googleMessageSuccess {
