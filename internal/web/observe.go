@@ -52,8 +52,8 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter 
 // observe gives every request a server-generated ID (an incoming X-Request-ID
 // is ignored), writes one completion line when the response is finished, and
 // turns a handler panic into one fixed event. The route is resolved with the
-// mux's own lookup, which runs no handler.
-func observe(logger *diagnostics.Logger, mux *http.ServeMux, next http.Handler) http.Handler {
+// router's own lookup, which runs no handler.
+func observe(logger *diagnostics.Logger, resolveRoute func(*http.Request) diagnostics.Route, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, err := diagnostics.NewRequestID()
 		if err != nil {
@@ -61,8 +61,7 @@ func observe(logger *diagnostics.Logger, mux *http.ServeMux, next http.Handler) 
 			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		_, pattern := mux.Handler(r)
-		observed := &observation{request: diagnostics.NewRequest(id, diagnostics.MethodFor(r.Method), diagnostics.RouteForPattern(pattern))}
+		observed := &observation{request: diagnostics.NewRequest(id, diagnostics.MethodFor(r.Method), diagnostics.RouteUnmatched)}
 		w.Header().Set("X-Request-ID", id.String())
 		recorder := &statusRecorder{ResponseWriter: w}
 		started := time.Now()
@@ -86,6 +85,7 @@ func observe(logger *diagnostics.Logger, mux *http.ServeMux, next http.Handler) 
 				panic(http.ErrAbortHandler)
 			}
 		}()
+		observed.request = diagnostics.NewRequest(id, diagnostics.MethodFor(r.Method), resolveRoute(r))
 		// The request ID also goes into the context so database events caused by
 		// this request carry it.
 		requestCtx := diagnostics.WithRequest(context.WithValue(r.Context(), observationKey{}, observed), observed.request)

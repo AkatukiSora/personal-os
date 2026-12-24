@@ -216,7 +216,9 @@ func TestOIDCLoginRejectionsAreReportedWithDistinctReasons(t *testing.T) {
 // Risk: A panic value can hold a token or a thought, and finishing a broken 200 hides the failure from the client.
 func TestPanicIsReportedWithoutItsValueAndBrokenResponsesAreAborted(t *testing.T) {
 	logs := &logBuffer{}
-	handler := observe(diagnostics.New(logs, diagnostics.LevelDebug), http.NewServeMux(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := observe(diagnostics.New(logs, diagnostics.LevelDebug), func(*http.Request) diagnostics.Route {
+		return diagnostics.RouteUnmatched
+	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/before":
 			panic("marker-panic-value")
@@ -272,6 +274,31 @@ func TestPanicIsReportedWithoutItsValueAndBrokenResponsesAreAborted(t *testing.T
 		t.Fatalf("an abort before any output was reported with a status: %v", completed[2])
 	}
 	logs.requireNoSecrets(t, map[string]string{"panic value": "marker-panic-value", "late panic value": "marker-late-panic-value"})
+}
+
+// Contract: route resolution runs inside the same panic boundary as handler execution.
+// Why: Router matching is part of request handling and can fail before an endpoint is selected.
+// Risk: Resolving before observe installs its defer would leave early router failures unlogged.
+func TestRouteResolverPanicIsObservedOnce(t *testing.T) {
+	logs := &logBuffer{}
+	called := false
+	handler := observe(diagnostics.New(logs, diagnostics.LevelDebug), func(*http.Request) diagnostics.Route {
+		panic("marker-resolver-secret")
+	}, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	if response.Code != http.StatusInternalServerError || response.Header().Get("X-Request-ID") == "" || called {
+		t.Fatalf("resolver panic response = %d, request id present %t, handler called %t", response.Code, response.Header().Get("X-Request-ID") != "", called)
+	}
+	if panics := logs.events(t, "http.panic"); len(panics) != 1 || panics[0]["route"] != "unmatched" {
+		t.Fatalf("resolver panic events = %v", panics)
+	}
+	completed := logs.events(t, "http.completed")
+	if len(completed) != 1 || completed[0]["route"] != "unmatched" || completed[0]["status"] != float64(500) || completed[0]["level"] != "ERROR" {
+		t.Fatalf("resolver panic completion = %v", completed)
+	}
+	logs.requireNoSecrets(t, map[string]string{"resolver panic": "marker-resolver-secret"})
 }
 
 type failingSessionStore struct{ scs.Store }

@@ -57,14 +57,15 @@ func MethodFor(method string) Method {
 
 func (m Method) name() string { return name(methodNames[:], int(m)) }
 
-// Route is a registered ServeMux pattern. Index 0 stands for every request
-// that no registered pattern served (404, 405, a mux redirect, an unknown
-// path); the request path itself is never recorded. web registers its
-// routes through RouteForPattern, so a pattern missing here fails at start.
+// Route is a fixed diagnostic route. Index 0 stands for every request that no
+// registered pattern served; the request path itself is never recorded. web
+// registers application routes through RouteForPattern, so a missing pattern
+// fails at start.
 type Route uint8
 
 var routePatterns = [...]string{
 	"unmatched",
+	"/assets/",
 	"GET /",
 	"GET /login",
 	"GET /auth/callback",

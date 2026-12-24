@@ -95,7 +95,7 @@ func TestRequestEventsUseDocumentedKeysAndLevels(t *testing.T) {
 // Why: Route, method, and OAuth error come from request or provider input and must be reduced to a closed set by exact match.
 // Risk: A prefix or case-insensitive match, or a fallback that keeps the input, would put attacker text or a path in the log.
 func TestRoutesMethodsAndOAuthErrorsAreClassifiedByExactMatch(t *testing.T) {
-	if RouteForPattern("GET /captures") == RouteUnmatched || RouteForPattern("POST /settings/sources/{id}/delete") == RouteUnmatched {
+	if RouteForPattern("GET /captures") == RouteUnmatched || RouteForPattern("POST /settings/sources/{id}/delete") == RouteUnmatched || RouteForPattern("/assets/") == RouteUnmatched {
 		t.Fatal("a registered pattern was not recognized")
 	}
 	for _, pattern := range []string{"", "/captures", "get /captures", "GET /captures/", "GET /captures?x=1", "GET /marker-path"} {

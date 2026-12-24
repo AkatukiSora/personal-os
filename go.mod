@@ -3,6 +3,7 @@ module github.com/AkatukiSora/personal-os
 go 1.27.4
 
 require (
+	github.com/go-chi/chi/v5 v5.5.0
 	github.com/alexedwards/scs/v2 v2.9.0
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/google/uuid v1.6.0

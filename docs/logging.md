@@ -165,7 +165,9 @@ logs --since=30m | jq -c 'select(.component == "fetcher")'
 logs --since=1h | jq -c --arg id "$REQUEST_ID" 'select(.request_id == $id)'
 ```
 
-`http.completed` は request ごとに1行で、`status`、`route`、`authenticated`、`duration_ms` を持つ。5xx と panic は `ERROR`、他は `INFO` である。`route` は登録済みの pattern か `unmatched` で、実際の path と query は出ない。標準でない HTTP method は `OTHER` になる。`http.authorization_rejected`、`http.csrf_rejected`、`http.panic`、`http.session_error` は原因の event で、同じ `request_id` を持つ。`http.server_error` は request に結び付かない失敗（request ID を生成できなかった `random_failed`、net/http の内部エラーの `internal_error`）で、`request_id` がない。
+`http.completed` は request ごとに1行で、`status`、`route`、`authenticated`、`duration_ms` を持つ。5xx と panic は `ERROR`、他は `INFO` である。`route` は登録済みのapplication pattern、固定の公開asset分類、または `unmatched` で、実際の path と query は出ない。標準でない HTTP method は `OTHER` になる。`http.authorization_rejected`、`http.csrf_rejected`、`http.panic`、`http.session_error` は原因の event で、同じ `request_id` を持つ。`http.server_error` は request に結び付かない失敗（request ID を生成できなかった `random_failed`、net/http の内部エラーの `internal_error`）で、`request_id` がない。
+
+公開asset routeは固定 `route=/assets/` で記録し、`authenticated=false` はsessionを評価していないことを示す。asset groupはsessionとCSRFの外側にあり、未接続のasset handlerは404を返す。chiが認識しないmethodは全path共通で501となり、`route=unmatched`、`method=OTHER`、`authenticated=false`、ERRORのcompletionを1行だけ出す。`Allow` は付かず、sessionやCSRFには到達しない。encoded prefixがRawPath上でasset groupに一致しない場合は既存application chainへ渡り、そのroute分類とcookie動作に従う。
 
 ## 出力の形式
 

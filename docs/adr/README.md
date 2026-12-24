@@ -92,6 +92,12 @@
 | 038 | 障害時の Graceful Degradation | 採用方針 | [architecture.md](../architecture.md) |
 | 039 | Architecture Fitness Function による継続的な制約検証 | 採用方針 | [architecture.md](../architecture.md)、[AGENTS.md](../../AGENTS.md) |
 
+## HTTP routing
+
+| ADR | 判断 | 現在の状態 | 文書 |
+|---|---|---|---|
+| 098 | chiを最上位HTTP routerに限定導入し、application ServeMuxと保護chainを維持する | 設計決定。実装候補の独立reviewは未完了 | [0098-chi-top-level-router.md](0098-chi-top-level-router.md) |
+
 ## 技術選定
 
 | ADR | 判断の要約 | 改訂前の扱い | 参照文書 |
