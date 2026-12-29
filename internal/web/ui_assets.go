@@ -34,7 +34,7 @@ func buildUIAssets() map[string]uiAsset {
 	bulmaWithLicense = append(bulmaWithLicense, bulma...)
 
 	assets := map[string][]byte{"bulma-1.0.4": bulmaWithLicense}
-	for _, name := range []string{"ui", "capture", "calendar", "calendar_selection", "planning_settings", "route_history", "override", "override_history", "sources", "source_delete"} {
+	for _, name := range []string{"ui", "capture", "calendar", "calendar_selection", "planning_settings", "route_history", "override", "override_history", "sources", "source_delete", "notifications"} {
 		content, err := fs.ReadFile(uiFiles, "assets/"+name+".css")
 		if err != nil {
 			panic(err)

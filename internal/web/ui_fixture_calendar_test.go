@@ -2,13 +2,19 @@ package web
 
 import (
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
+	calendardomain "github.com/AkatukiSora/personal-os/internal/calendar/domain"
+	planningapplication "github.com/AkatukiSora/personal-os/internal/planning/application"
+	planningdomain "github.com/AkatukiSora/personal-os/internal/planning/domain"
+	sourceapplication "github.com/AkatukiSora/personal-os/internal/source/application"
 	sourcedomain "github.com/AkatukiSora/personal-os/internal/source/domain"
 )
 
 func init() {
-	registerUIFixtureLane("calendar", func(*testing.T) []uiFixtureCase {
+	registerUIFixtureLane("calendar", func(t *testing.T) []uiFixtureCase {
 		shell := uiFixtureShell("次の予定", "calendar")
 		event := func(summary, timing string, statuses []uiStatusData, plan *planView) calendarEventRow {
 			return calendarEventRow{
@@ -86,6 +92,9 @@ func init() {
 			rangeEvents[index] = event(fmt.Sprintf("合成 fixture 候補 %02d", index+2), fmt.Sprintf("2030-01-%02d 09:00 UTC", index+3), []uiStatusData{uiStatus(uiStatusConfirmed, "提供元で確定")}, nil)
 		}
 		rangeFirst := event("合成 fixture 候補 01", "2030-01-02 09:00 UTC", []uiStatusData{uiStatus(uiStatusConfirmed, "提供元で確定")}, nil)
+		zeroNow := time.Date(2026, 12, 28, 8, 0, 0, 0, time.UTC)
+		travelZero := calendarZeroWindowEvent(t, zeroNow, "travel-zero-window", true)
+		noTravelZero := calendarZeroWindowEvent(t, zeroNow, "no-travel-zero-window", false)
 
 		return []uiFixtureCase{
 			{
@@ -153,6 +162,97 @@ func init() {
 				},
 				States: []string{"plan-ready-needs-input-ineligible", "origin-unknown-travel-unknown", "ineligible-reasons-all", "started-past-no-travel-overnight-offset-timezone-diff"},
 			},
+			{
+				Name: "calendar-zero-window", TemplateName: "calendar", Template: calendarPageTemplate,
+				Data: calendarPageData{
+					Shell: shell, LatestAttempt: "2026-12-28 08:00 UTC", LastSuccess: "2026-12-28 08:00 UTC",
+					DisplayTimezone: "Etc/UTC", CalculatedAt: "2026-12-28 08:00 UTC",
+					NextEvent: &travelZero, LaterEvents: []calendarEventRow{noTravelZero},
+				},
+				States: []string{"travel-zero-window-no-notification-rows", "no-travel-zero-window-event-start-remains", "exact-calendar-explanation"},
+			},
 		}
 	})
+}
+
+func calendarZeroWindowEvent(t *testing.T, now time.Time, occurrenceID string, travel bool) calendarEventRow {
+	t.Helper()
+	start, end := now.Add(30*time.Minute), now.Add(90*time.Minute)
+	summary, location := occurrenceID, "Office"
+	occurrence := calendardomain.Occurrence{
+		SourceID: syntheticSourceID, CalendarID: "fixture-calendar", OccurrenceID: occurrenceID,
+		Summary: &summary, Location: &location, StartAt: &start, EndAt: &end,
+		ProviderStatus: calendardomain.ProviderConfirmed, SelfResponse: calendardomain.ResponseAccepted,
+		LookupState: calendardomain.LookupFound,
+	}
+	zero := planningdomain.Minutes(0)
+	values := planningdomain.OverrideValues{PreparationMinutes: &zero, MarginMinutes: &zero, ArrivalAdvanceMinutes: &zero}
+	if travel {
+		origin, destination, transport := "Home", "Office", planningdomain.TransportWalk
+		required := true
+		values.TravelMinutes, values.Transport = &zero, &transport
+		values.OriginAlias, values.DestinationAlias, values.TravelRequired = &origin, &destination, &required
+	} else {
+		required := false
+		values.TravelRequired = &required
+	}
+	validated, err := planningdomain.NewOverrideValues(values)
+	if err != nil {
+		t.Fatalf("validate %s zero-window fixture: %v", occurrenceID, err)
+	}
+	planned := planningapplication.PlannedOccurrence{
+		Occurrence: sourceapplication.CalendarOccurrence{
+			Occurrence: occurrence, SourceLabel: "zero-window fixture source", Connection: sourcedomain.ConnectionConnected, Enabled: true,
+		},
+		Calculation: planningdomain.Calculate(planningdomain.CalculateInput{
+			Occurrence: occurrence, Expanded: true, Now: now, DisplayLocation: time.UTC, Override: &validated,
+		}),
+	}
+	return calendarEvent(planned, now, time.UTC)
+}
+
+// Contract: zero-window fixture text comes from the production calculation and Calendar mapping.
+// Why: an empty notification lane must explain both zero-window variants without inventing delivery history.
+// Risk: hand-authored calendar labels can drift from the calculation shown to the owner.
+func TestCalendarZeroWindowFixtureUsesProductionMapping(t *testing.T) {
+	var fixture *uiFixtureCase
+	for _, candidate := range uiFixtureRegistrations["calendar"](t) {
+		if candidate.Name == "calendar-zero-window" {
+			fixture = &candidate
+			break
+		}
+	}
+	if fixture == nil {
+		t.Fatal("calendar zero-window fixture was not registered")
+	}
+	page := fixture.Data.(calendarPageData)
+	if page.NextEvent == nil || len(page.LaterEvents) != 1 || len(page.Notices) != 0 || len(page.Changes) != 0 {
+		t.Fatalf("zero-window fixture fabricated calendar or notification rows: %#v", page)
+	}
+	travelPlan, noTravelPlan := page.NextEvent.Plan, page.LaterEvents[0].Plan
+	containsReason := func(plan *planView, wanted string) bool {
+		if plan == nil {
+			return false
+		}
+		for _, reason := range plan.Reasons {
+			if reason.Text == wanted {
+				return true
+			}
+		}
+		return false
+	}
+	if !containsReason(travelPlan, "開始前の通知時間なし（準備・出発）") ||
+		!containsReason(noTravelPlan, "開始前の通知時間なし（準備）") ||
+		!containsReason(noTravelPlan, "予定開始の通知は残ります。") {
+		t.Fatalf("production plan mapping omitted a zero-window explanation: travel=%#v no-travel=%#v", travelPlan, noTravelPlan)
+	}
+	var rendered strings.Builder
+	if err := fixture.Template.ExecuteTemplate(&rendered, fixture.TemplateName, page); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"開始前の通知時間なし（準備・出発）", "開始前の通知時間なし（準備）", "予定開始の通知は残ります。"} {
+		if !strings.Contains(rendered.String(), text) {
+			t.Errorf("calendar fixture HTML omitted %q", text)
+		}
+	}
 }

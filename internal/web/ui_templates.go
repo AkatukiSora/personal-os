@@ -18,15 +18,17 @@ var (
 	overrideTemplates         = uiTemplate("edit", []string{"override", "override_history"}, "occurrence_key.gohtml", "override.gohtml", "override_history.gohtml")
 	sourcePageTemplate        = uiTemplate("sources", []string{"sources"}, "sources.gohtml")
 	sourceDeleteTemplate      = uiTemplate("source-delete", []string{"source_delete"}, "source_delete.gohtml")
+	notificationsTemplate     = uiTemplate("notifications", []string{"notifications"}, "notifications.gohtml")
 )
 
 type pageShell struct {
-	Title             string
-	ActiveNav         string
-	Authenticated     bool
-	SourcesAvailable  bool
-	CalendarAvailable bool
-	PlanningAvailable bool
+	Title                  string
+	ActiveNav              string
+	Authenticated          bool
+	SourcesAvailable       bool
+	CalendarAvailable      bool
+	PlanningAvailable      bool
+	NotificationsAvailable bool
 }
 
 type uiStatusKind uint8
@@ -252,6 +254,6 @@ func (s *server) uiShell(title, active string, authenticated bool) pageShell {
 	return pageShell{
 		Title: title, ActiveNav: active, Authenticated: authenticated,
 		SourcesAvailable: s.sources != nil, CalendarAvailable: s.calendarScreens != nil,
-		PlanningAvailable: s.planning != nil,
+		PlanningAvailable: s.planning != nil, NotificationsAvailable: s.notifications != nil,
 	}
 }

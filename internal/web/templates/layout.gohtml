@@ -11,6 +11,7 @@
 {{if .Shell.Authenticated}}
 <a href="/" {{if eq .Shell.ActiveNav "capture"}}aria-current="page"{{end}}>思考の退避</a>
 {{if .Shell.CalendarAvailable}}<a href="/calendar" {{if eq .Shell.ActiveNav "calendar"}}aria-current="page"{{end}}>次の予定</a>{{end}}
+{{if .Shell.NotificationsAvailable}}<a href="/notifications" {{if eq .Shell.ActiveNav "notifications"}}aria-current="page"{{end}}>通知</a>{{end}}
 {{if .Shell.PlanningAvailable}}<a href="/settings/planning" {{if eq .Shell.ActiveNav "planning"}}aria-current="page"{{end}}>本人設定・登録経路</a>{{end}}
 {{if .Shell.SourcesAvailable}}<a href="/settings/sources" {{if eq .Shell.ActiveNav "sources"}}aria-current="page"{{end}}>予定ソース</a>{{end}}
 {{else}}<a href="/login">ログイン</a>{{end}}

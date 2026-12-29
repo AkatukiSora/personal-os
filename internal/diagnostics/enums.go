@@ -87,6 +87,7 @@ const (
 	OperationCaptureDB
 	OperationSourceDB
 	OperationPlanningDB
+	OperationNotificationDB
 	OperationCalendarScreens
 	OperationGoogleOAuth
 	OperationGoogleConnections
@@ -137,6 +138,7 @@ var operationNames = [...]string{
 	OperationCaptureDB:         "capture_db",
 	OperationSourceDB:          "source_db",
 	OperationPlanningDB:        "planning_db",
+	OperationNotificationDB:    "notification_db",
 	OperationCalendarScreens:   "calendar_screens",
 	OperationGoogleOAuth:       "google_oauth",
 	OperationGoogleConnections: "google_connections",

@@ -99,6 +99,48 @@ func TestLoadRejectsShortCSRFKey(t *testing.T) {
 	}
 }
 
+// Contract: legacy configuration remains valid with delivery disabled, and restore mode is preserved without reading a webhook file.
+// Why: the core notification UI must start before an adapter is approved, while a restore must suppress background work.
+// Risk: requiring a new field or reading an optional secret could break old installs or expose credentials unnecessarily.
+func TestLoadKeepsLegacyNotificationDefaultsWithoutReadingWebhook(t *testing.T) {
+	configFixture(t, make([]byte, 32))
+	configPath := os.Getenv("PERSONAL_OS_CONFIG_FILE")
+	legacy := `{"listen_addr":"127.0.0.1:8080","database_url_file":"secrets/database-url","issuer":"https://idp.example.test/","client_id":"personal-os-web","redirect_url":"https://personal-os.example.test/auth/callback","owner_subject":"owner-subject","client_secret_file":"secrets/client-secret","csrf_key_file":"secrets/csrf-key","google_calendar_enabled":false}`
+	if err := os.WriteFile(configPath, []byte(legacy), 0o600); err != nil {
+		t.Fatal("write legacy configuration")
+	}
+	got, err := Load()
+	if err != nil {
+		t.Fatal("load legacy configuration")
+	}
+	if got.NotificationDeliveryEnabled || got.NotificationWebhookFile != "" || got.RestoreMode {
+		t.Fatal("legacy notification settings must remain disabled and unset")
+	}
+	withRestore := strings.TrimSuffix(legacy, "}") + `,"restore_mode":true}`
+	if err := os.WriteFile(configPath, []byte(withRestore), 0o600); err != nil {
+		t.Fatal("write restore-mode configuration")
+	}
+	got, err = Load()
+	if err != nil || !got.RestoreMode {
+		t.Fatal("restore mode must be preserved")
+	}
+}
+
+// Contract: enabling delivery is rejected until a production sender exists.
+// Why: this stage intentionally has no sender or destination secret.
+// Risk: accepting the flag could display false readiness or imply that a notification was sent.
+func TestLoadRejectsDeliveryEnablementWithoutSender(t *testing.T) {
+	configFixture(t, make([]byte, 32))
+	path := os.Getenv("PERSONAL_OS_CONFIG_FILE")
+	data := `{"listen_addr":"127.0.0.1:8080","database_url_file":"secrets/database-url","issuer":"https://idp.example.test/","client_id":"personal-os-web","redirect_url":"https://personal-os.example.test/auth/callback","owner_subject":"owner-subject","client_secret_file":"secrets/client-secret","csrf_key_file":"secrets/csrf-key","notification_delivery_enabled":true,"notification_webhook_file":"secrets/not-installed"}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal("write delivery-enabled configuration")
+	}
+	if _, err := Load(); !errors.Is(err, ErrInvalid) {
+		t.Fatal("Load must reject delivery enablement before reading an unavailable webhook secret")
+	}
+}
+
 // Contract: Google credentials are loaded only from the configured private files.
 // Why: The optional integration must not expose secrets through configuration values or environment variables.
 // Risk: An unsafe or malformed client/key file could expose credentials or make tokens unrecoverable.

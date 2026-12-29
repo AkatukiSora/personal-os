@@ -6,6 +6,27 @@ import { mkdtemp, readFile, readdir, rm, mkdir, writeFile } from 'node:fs/promis
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+export function screenshotClips(width, height) {
+  if (!Number.isInteger(width) || width < 1 || !Number.isInteger(height) || height < 1) throw new Error('screenshot dimensions must be positive integers');
+  const whole = { x: 0, y: 0, width, height, scale: 1 };
+  const chunks = [];
+  if (height > 16000) {
+    for (let y = 0; y < height;) {
+      const chunkHeight = Math.min(12000, height - y);
+      chunks.push({ x: 0, y, width, height: chunkHeight, scale: 1 });
+      if (y + chunkHeight >= height) break;
+      y += chunkHeight - 200;
+    }
+  }
+  return { whole, chunks };
+}
+
+function pngDimensions(image) {
+  if (image.length < 24 || image.toString('hex', 0, 8) !== '89504e470d0a1a0a') throw new Error('captured screenshot is not a PNG');
+  return { width: image.readUInt32BE(16), height: image.readUInt32BE(20) };
+}
 
 function parseArgs(argv) {
   const options = { widths: [360, 768, 1024, 1440], scheme: 'light', textScale: 1, reducedMotion: false };
@@ -217,6 +238,49 @@ function startFixtureServer(pages, assets) {
   return server;
 }
 
+async function verifyNotificationTabFocus(cdp, pageURL, textScale) {
+  const loaded = cdp.once('Page.loadEventFired');
+  await cdp.send('Page.navigate', { url: pageURL });
+  await loaded;
+  await cdp.send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `(async () => {
+    await document.fonts.ready;
+    const elements = [...document.querySelectorAll('*')];
+    const fontSizes = elements.map((element) => [element, Number.parseFloat(getComputedStyle(element).fontSize)]);
+    for (const [element, fontSize] of fontSizes) {
+      if (Number.isFinite(fontSize) && fontSize > 0) element.style.setProperty('font-size', String(fontSize * ${textScale}) + 'px', 'important');
+    }
+    await document.fonts.ready;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  })()` });
+  const tab = async () => {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    const result = await cdp.send('Runtime.evaluate', { returnByValue: true, expression: `(() => {
+      const element = document.activeElement;
+      const style = getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return { skipLink: element.matches('.ui-skip-link'), seenButton: element.matches('.notification-action-list button') && element.textContent.trim() === '見た',
+        label: element.textContent.trim(), outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth,
+        visible: rect.width > 0 && rect.height > 0 };
+    })()` });
+    return result.result.value;
+  };
+  const first = await tab();
+  if (!first.skipLink || first.outlineStyle === 'none' || Number.parseFloat(first.outlineWidth) < 2 || !first.visible) {
+    throw new Error(`first real Tab did not focus the visible skip link: ${JSON.stringify(first)}`);
+  }
+  for (let index = 0; index < 100; index += 1) {
+    const current = await tab();
+    if (current.seenButton) {
+      if (current.outlineStyle === 'none' || Number.parseFloat(current.outlineWidth) < 2 || !current.visible) {
+        throw new Error(`real Tab focused the seen button without a visible focus indicator: ${JSON.stringify(current)}`);
+      }
+      return { skipLink: first, seenButton: current, tabSteps: index + 2 };
+    }
+  }
+  throw new Error('real Tab did not reach the first notification seen button within 100 steps');
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.axe && !path.isAbsolute(options.axe)) throw new Error('--axe must be an absolute path');
@@ -316,6 +380,7 @@ async function main() {
             footerPosition: footer ? getComputedStyle(footer).position : null,
             mainBottom: main ? main.getBoundingClientRect().bottom : null,
             footerTop: footer ? footer.getBoundingClientRect().top : null,
+            scrollHeight: root.scrollHeight,
             scale, scaledElements: scale > 1 ? originalFontSizes.length : 0,
             fontSizeBeforeMin: originalFontSizes.reduce((min, [, value]) => Math.min(min, value), Infinity),
             fontSizeBeforeMax: originalFontSizes.reduce((max, [, value]) => Math.max(max, value), 0),
@@ -333,7 +398,6 @@ async function main() {
         if (expectedEndDisplay === 'grid' && (endNavigation.columns !== 2 || endNavigation.gap < 8 || endNavigation.links.some((link) => link.width < 48 || link.height < 48))) throw new Error(`${page.name} at ${width}px violates the end-navigation target grid: ${JSON.stringify(endNavigation)}`);
         if (result.innerWidth !== width || result.scrollWidth > result.clientWidth || result.inlineStyles !== 0 || !result.focusTarget || result.clipping.length) throw new Error(`${page.name} at ${width}px scale ${options.textScale} failed DOM/layout checks: ${JSON.stringify(result)}`);
         if (result.stylesheets.length !== page.asset_urls.length || result.stylesheets.some((sheet, index) => !sheet.loaded || sheet.href !== `${origin}${page.asset_urls[index]}`)) throw new Error(`${page.name} at ${width}px has missing or out-of-order CSS: ${JSON.stringify(result.stylesheets)}`);
-        measurements.push({ page: page.name, lane: page.lane, width, ...result });
         const foreignRequests = requests.filter((url) => new URL(url).origin !== origin);
         if (foreignRequests.length) throw new Error(`${page.name} made external requests: ${foreignRequests.join(', ')}`);
         const missingAssetResponses = page.asset_urls.filter((url) => !responses.some((response) => response.url === `${origin}${url}` && response.status === 200));
@@ -342,10 +406,44 @@ async function main() {
         if (reusedCandidates.length && !reusedCandidates.some((url) => cachedAssets.has(`${origin}${url}`))) throw new Error(`${page.name} did not reuse any fresh immutable CSS response from browser cache`);
         if (responses.some((response) => page.asset_urls.includes(new URL(response.url).pathname) && response.status === 304)) throw new Error(`${page.name} revalidated a fresh immutable CSS response instead of reusing it`);
         page.asset_urls.forEach((url) => previouslyLoadedAssets.add(url));
-        const image = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
-        const screenshot = path.join(screenshotDir, `${page.lane}-${page.name}-${options.scheme}-${width}px-text-${options.textScale}x.png`);
-        await writeFile(screenshot, Buffer.from(image.data, 'base64'));
+        const layout = await cdp.send('Page.getLayoutMetrics');
+        const contentWidth = Math.ceil(layout.cssContentSize.width);
+        const cssContentHeight = Math.ceil(layout.cssContentSize.height);
+        const contentHeight = cssContentHeight;
+        const clipSet = screenshotClips(contentWidth, contentHeight);
+        const wholeImage = Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: clipSet.whole })).data, 'base64');
+        const wholeDimensions = pngDimensions(wholeImage);
+        if (wholeDimensions.width !== contentWidth || wholeDimensions.height !== contentHeight) {
+          throw new Error(`${page.name} at ${width}px full PNG dimensions ${wholeDimensions.width}x${wholeDimensions.height} differ from ${contentWidth}x${contentHeight}`);
+        }
+        const screenshotBase = `${page.lane}-${page.name}-${options.scheme}-${width}px-text-${options.textScale}x`;
+        const wholeFile = `${screenshotBase}-full.png`;
+        await writeFile(path.join(screenshotDir, wholeFile), wholeImage);
         screenshotCount += 1;
+        const chunkReports = [];
+        let coverEnd = 0;
+        for (const [index, clip] of clipSet.chunks.entries()) {
+          if (clip.y > coverEnd) throw new Error(`${page.name} at ${width}px screenshot chunks have a gap before y=${clip.y}`);
+          const image = Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip })).data, 'base64');
+          const dimensions = pngDimensions(image);
+          if (dimensions.width !== clip.width || dimensions.height !== clip.height) {
+            throw new Error(`${page.name} at ${width}px chunk ${index + 1} PNG dimensions ${dimensions.width}x${dimensions.height} differ from ${clip.width}x${clip.height}`);
+          }
+          const file = `${screenshotBase}-part-${String(index + 1).padStart(3, '0')}.png`;
+          await writeFile(path.join(screenshotDir, file), image);
+          screenshotCount += 1;
+          chunkReports.push({ clip, png: dimensions, file });
+          coverEnd = Math.max(coverEnd, clip.y + clip.height);
+        }
+        if (clipSet.chunks.length && coverEnd < contentHeight) throw new Error(`${page.name} at ${width}px screenshot chunks end at ${coverEnd}, before document end ${contentHeight}`);
+        const screenshotCoverage = {
+          document: { width: contentWidth, height: contentHeight, cssContentSize: { width: contentWidth, height: cssContentHeight }, domScrollHeight: result.scrollHeight },
+          whole: { clip: clipSet.whole, png: wholeDimensions, file: wholeFile },
+          chunks: chunkReports,
+          coverEnd: clipSet.chunks.length ? coverEnd : contentHeight,
+          chunkCoverageComplete: clipSet.chunks.length === 0 || coverEnd >= contentHeight,
+        };
+        measurements.push({ page: page.name, lane: page.lane, width, ...result, screenshotCoverage });
         if (axeSource) {
           const audit = await cdp.send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `axe.run(document, { runOnly: { type: 'tag', values: ${JSON.stringify(options.tags)} } }).then((result) => ({ violations: result.violations.map((item) => ({ id: item.id, impact: item.impact, nodes: item.nodes.map((node) => node.target) })), incomplete: result.incomplete.map((item) => ({ id: item.id, nodes: item.nodes.map((node) => node.target) })) }))` });
           const report = audit.result.value;
@@ -354,10 +452,16 @@ async function main() {
         }
       }
     }
+    const notificationPage = pages.find((page) => page.lane === 'notifications' && page.name === 'mixed-20-with-next');
+    let tabFocus = null;
+    if (notificationPage) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: options.widths[0], height: 900, deviceScaleFactor: 1, mobile: false });
+      tabFocus = await verifyNotificationTabFocus(cdp, `${origin}/${notificationPage.path}`, options.textScale);
+    }
     const expectedAxeRuns = pages.length * options.widths.length;
     if (axeCount !== expectedAxeRuns) throw new Error(`axe coverage mismatch: completed ${axeCount} runs, expected ${expectedAxeRuns}`);
     console.log(JSON.stringify({ pages: pages.length, widths: options.widths, screenshots: screenshotCount, axeRuns: axeCount,
-      expectedAxeRuns, tags: options.tags, scheme: options.scheme,
+      expectedAxeRuns, tabFocusChecks: tabFocus ? 2 : 0, tabFocus, tags: options.tags, scheme: options.scheme,
       reducedMotion: options.reducedMotion, textScale: options.textScale, measurements }, null, 2));
   } finally {
     if (socket && socket.readyState === WebSocket.OPEN) socket.close();
@@ -371,7 +475,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.stack : error);
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.stack : error);
+    process.exitCode = 1;
+  });
+}

@@ -99,6 +99,10 @@ var routePatterns = [...]string{
 	"POST /calendar/changes/ack",
 	"GET /settings/planning/routes/{id}",
 	"POST /settings/planning/routes/{id}/restore",
+	"GET /notifications",
+	"POST /notifications/{id}/response",
+	"POST /notifications/pause",
+	"POST /notifications/resume",
 }
 
 // RouteUnmatched is the zero value.
