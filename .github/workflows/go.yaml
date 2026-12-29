@@ -80,6 +80,22 @@ jobs:
             exit 1
           fi
 
+      - name: Test notification outbox persistence against PostgreSQL
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/notification-postgres.log"
+          go test -race -p 1 -count=1 -v ./internal/notification/postgres | tee "$log"
+          for name in TestRepositoryDeliveryCASRetryUnknownAndRestore TestRepositoryPersistsResponsesSnoozesAndLogicalIdentity TestRepositoryInheritsStoppedResponseAtNewStageRevisionZero TestRepositoryReplansCancelledSequenceZeroAndContinuesScan TestRepositoryReplanPreservesTerminalAndSuppressedDeliveries TestRepositoryBlockedUnknownAllowsAcknowledgementButNotSnooze TestRepositoryScansMoreThanOneHundredOccurrences TestRepositoryInheritsStopOnProductionExpiredStageAndContinuesScan TestRepositoryInheritedStopMatrixRoundTrip TestRepositoryReleaseUnsentReturnsAttemptBeforeReeligibility TestRepositoryReplanPreservesRetryAndSnoozeTerminalReason TestRepositoryNotificationPageUsesReadOnlyCurrentPlan; do
+            if ! grep -q -- "^--- PASS: $name " "$log"; then
+              printf '%s did not run and pass\n' "$name" >&2
+              exit 1
+            fi
+          done
+          if grep -q -- '--- SKIP' "$log"; then
+            printf 'a notification PostgreSQL persistence test was skipped\n' >&2
+            exit 1
+          fi
+
       - name: Test startup and serve diagnostics against PostgreSQL
         shell: bash
         env:
