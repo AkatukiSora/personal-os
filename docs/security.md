@@ -1,6 +1,6 @@
 # セキュリティ
 
-この文書は Personal OS の脅威モデルと保護境界を定める。段階1の Web OIDC ログイン、session/CSRF 保護、Capture の PostgreSQL 保存と、段階2の Google Calendar 接続・取得・対象選択・表示は実装済みである。実 Google 接続による本人利用と配備環境の確認は未完了である。段階3のコードは、本人設定と登録経路、普段の出発地と予定別の指定の入力、予定行への逆算結果と根拠の表示、予定変更の検出と画面内の通知・既読、予定別上書きと登録経路の以前の版への復元まで実装済みである。配備環境での確認は未完了である。
+この文書は Personal OS の脅威モデルと保護境界を定める。段階1の Web OIDC ログイン、session/CSRF 保護、Capture の PostgreSQL 保存と、段階2の Google Calendar 接続・取得・対象選択・表示は実装済みである。実 Google 接続による本人利用と配備環境の確認は未完了である。段階3のコードは、本人設定と登録経路、普段の出発地と予定別の指定の入力、予定行への逆算結果と根拠の表示、予定変更の検出と画面内の通知・既読、予定別上書きと登録経路の以前の版への復元まで実装済みである。配備環境での確認は未完了である。段階4Aの配送設計は文書化済みだが、コード実装・配備・本人受入は未完了である。
 
 ## 保護する資産
 
@@ -9,6 +9,7 @@
 - 予定の開始・終了・場所の変更前後を示す画面内の通知
 - Google OAuth client、refresh token、token 暗号化鍵
 - Capture の原文、本人設定、通知停止
+- サーバ配送用の通知状態と固定 webhook credential
 - Android の場所設定、端末と provider の資格情報
 - PC の生存・session 状態
 
@@ -20,6 +21,7 @@
 | 盗難端末、token・原文の回収 | Android credential-encrypted app storage、OS ロック、backup 除外、PC OS keyring、紛失時の API 拒否と IdP 失効 | unlock 済み端末、root/OS 侵害、backup 等からの既存データ回収、offline 遠隔消去 |
 | 偽・古い位置や PC 観測、snapshot の巻き戻し | client に結び付けた端末参照、観測時刻・連番・generation を検査し、古い値を拒否する | 盗まれた有効 token による失効前の偽観測 |
 | 悪意ある予定、Calendar の場所文字列、Capture、共有文字列 | HTML escape、任意 URL 取得・command 実行禁止、本人が設定した alias との完全一致、Webhook の mention 無効化 | 外部サービス自体の侵害、場所文字列が実際の場所や本人の行動を示すこと |
+| 固定 webhook の不正応答、redirect、環境 proxy | 4Aは固定先へのHTTPSだけを使い、redirectとproxyを無効にする。送信後の結果不明を自動再送しない | U1の受信先と公式status契約が決まるまで、provider固有の受付保証は未確認 |
 | CSRF、秘密・個人情報のログ漏えい | Web 更新操作で CSRF を検査し、request/header/token/payload をログに出さない。ログは event ごとの固定の語と数だけを標準出力に書く（[運用ログ](logging.md)） | 稼働基盤の管理者によるログ・DB 閲覧 |
 | Web Pod の任意コード実行による Calendar 資格情報の漏えい | Refresh token を標準 AEAD で暗号化し、暗号化鍵を 1Password 経由の Kubernetes Secret として DB から分離する | Web Pod は鍵と復号処理を持つため、侵害されると Google Calendar の read-only 権限を使われ得る。Calendar cache と Capture は DB 上で暗号化されない |
 
@@ -57,6 +59,22 @@ Calendar の場所文字列はデータとして表示し、HTML escape する�
 経路を削除するとその履歴も削除する。backup には削除前のデータが残り得る。
 外部地図 API が必要になった場合は、送信する個人情報、費用、資格情報、失敗時の扱いを別途設計し、
 利用者の判断を得る。これらは段階3の設計上の制御であり、コードには実装済みだが、配備環境での動作確認は未完了である。
+
+## 段階4Aの通知配送
+
+段階4Aは段階4全体ではない。4Aの通知配送と未配送状態の管理は設計済みだが、コード実装・配備・本人受入は未完了である。段階3の予定変更通知は画面内だけに表示し、4Aの配送対象へ変換しない。
+
+4Aは予定行自身の Calendar 最終確認時刻と取得世代を送信直前に検査する。最終確認から5分以内は許し、5分ちょうども含める。未来の確認時刻、世代不一致、取得不明は送信しない。位置・PC 観測の10分の鮮度規則は別であり、4Aの判定には使わない。
+
+配送先は単一の固定 webhook とし、URLを予定、Web入力、DB payload から受け取らない。U1で受信先と公式 wire 契約を決めるまで、providerは採用済みと扱わない。設計上のpayloadは固定文面と固定の `/calendar` リンクだけを含み、予定名、場所、日時、source/Calendar/予定ID、Capture本文を含めない。受信サービスは通信元と受信時刻を観測できる。
+
+Webhook の署名 header は採用しない。独自署名、独自HMAC、独自暗号は作らず、選定したproviderの既製credentialと標準TLSを使う。providerがこの契約で動かない場合はadapterを拡張せず、設計を見直す。
+
+`notification_delivery_enabled` の既定値は false である。受信先の選択（U1）、外部送信への同意（U2）、公開・配備の許可（U3）は独立して未決であり、どれか1つの決定で他の許可を代用しない。未決の間は外部送信しない。
+
+配送済みはprovider受付を表し、本人の閲覧や行動完了を表さない。確実に未送信と分かる失敗だけを初回を含め最大3試行まで再試行する。送信後のtimeout、応答喪失、5xx、受付後のDB保存失敗などは `unknown` として保存し、自動再送しない。外部到達や exactly-once は保証しない。
+
+通知の一覧・応答・停止操作は既存のowner session、CSRF、revision照合の境界を使う。匿名callbackやWebhookからの応答APIを設けない。DB復元ではWebを停止し、backup外のrestore設定とDB内の停止状態を保ってから手動確認へ進む。
 
 ## 認証と権限
 
