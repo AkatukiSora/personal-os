@@ -105,6 +105,7 @@ func TestStartupSchemaDiagnostics(t *testing.T) {
 			"db.connected/capture_db", "db.schema_checked/capture_db",
 			"db.connected/source_db", "db.schema_checked/source_db",
 			"db.connected/planning_db", "db.schema_checked/planning_db",
+			"db.connected/notification_db", "db.schema_checked/notification_db",
 			"http.listening", "shutdown.started", "shutdown.completed",
 		}, ""},
 		{"capture table absent", "DROP TABLE public.captures", []string{

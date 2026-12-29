@@ -252,7 +252,7 @@ func TestNewAppLogsEveryRequestAndTheFetchCycleThroughTheProcessLogger(t *testin
 			parsed, _ := diagnostics.ParseLevel(level)
 			out := &output{}
 			logger := diagnostics.New(out, parsed)
-			built, ok := newApp(context.Background(), logger, cfg, fakeCaptures{}, &fakeSources{cleaned: make(chan struct{}, 1)}, fakePlanning{}, provider.Client())
+			built, ok := newApp(context.Background(), logger, cfg, fakeCaptures{}, &fakeSources{cleaned: make(chan struct{}, 1)}, fakePlanning{}, &fakeNotifications{}, provider.Client())
 			if !ok {
 				t.Fatal("newApp refused a valid configuration")
 			}

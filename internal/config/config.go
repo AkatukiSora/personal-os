@@ -36,34 +36,40 @@ const GoogleCalendarRedirectURL = "https://personal-os.sora-lab.dev/settings/sou
 const maxGoogleSecretFileBytes = 16 * 1024
 
 type Runtime struct {
-	ListenAddr              string
-	DatabaseURL             string
-	Issuer                  string
-	ClientID                string
-	RedirectURL             string
-	OwnerSubject            string
-	ClientSecret            string
-	CSRFKey                 [32]byte
-	GoogleCalendarEnabled   bool
-	GoogleOAuthClientID     string
-	GoogleOAuthClientSecret string
-	GoogleRedirectURL       string
-	GoogleTokenKeyring      *sourcedomain.Keyring
+	ListenAddr                  string
+	DatabaseURL                 string
+	Issuer                      string
+	ClientID                    string
+	RedirectURL                 string
+	OwnerSubject                string
+	ClientSecret                string
+	CSRFKey                     [32]byte
+	GoogleCalendarEnabled       bool
+	GoogleOAuthClientID         string
+	GoogleOAuthClientSecret     string
+	GoogleRedirectURL           string
+	GoogleTokenKeyring          *sourcedomain.Keyring
+	NotificationDeliveryEnabled bool
+	NotificationWebhookFile     string
+	RestoreMode                 bool
 }
 
 type fileConfig struct {
-	ListenAddr             string `json:"listen_addr"`
-	DatabaseURLFile        string `json:"database_url_file"`
-	Issuer                 string `json:"issuer"`
-	ClientID               string `json:"client_id"`
-	RedirectURL            string `json:"redirect_url"`
-	OwnerSubject           string `json:"owner_subject"`
-	ClientSecretFile       string `json:"client_secret_file"`
-	CSRFKeyFile            string `json:"csrf_key_file"`
-	GoogleCalendarEnabled  bool   `json:"google_calendar_enabled"`
-	GoogleOAuthClientFile  string `json:"google_oauth_client_file"`
-	GoogleTokenKeyringFile string `json:"google_token_keyring_file"`
-	GoogleRedirectURL      string `json:"google_redirect_url"`
+	ListenAddr                  string `json:"listen_addr"`
+	DatabaseURLFile             string `json:"database_url_file"`
+	Issuer                      string `json:"issuer"`
+	ClientID                    string `json:"client_id"`
+	RedirectURL                 string `json:"redirect_url"`
+	OwnerSubject                string `json:"owner_subject"`
+	ClientSecretFile            string `json:"client_secret_file"`
+	CSRFKeyFile                 string `json:"csrf_key_file"`
+	GoogleCalendarEnabled       bool   `json:"google_calendar_enabled"`
+	GoogleOAuthClientFile       string `json:"google_oauth_client_file"`
+	GoogleTokenKeyringFile      string `json:"google_token_keyring_file"`
+	GoogleRedirectURL           string `json:"google_redirect_url"`
+	NotificationDeliveryEnabled bool   `json:"notification_delivery_enabled"`
+	NotificationWebhookFile     string `json:"notification_webhook_file"`
+	RestoreMode                 bool   `json:"restore_mode"`
 }
 
 // Load returns the first failure in a fixed order (location, read, JSON,
@@ -103,6 +109,9 @@ func Load() (Runtime, error) {
 		if err != nil {
 			return Runtime{}, Error{diagnostics.ConfigItemGoogleCalendarEnabled, diagnostics.ValidationEnvironment, diagnostics.ReasonInvalidBoolean}
 		}
+	}
+	if file.NotificationDeliveryEnabled {
+		return Runtime{}, Error{diagnostics.ConfigItemRuntimeConfig, diagnostics.ValidationShape, diagnostics.ReasonInvalidEnum}
 	}
 	for _, required := range [...]struct {
 		item  diagnostics.ConfigItem
@@ -183,7 +192,8 @@ func Load() (Runtime, error) {
 		OwnerSubject: file.OwnerSubject, ClientSecret: strings.TrimSpace(string(clientSecret)), CSRFKey: key,
 		GoogleCalendarEnabled: file.GoogleCalendarEnabled, GoogleOAuthClientID: googleClientID,
 		GoogleOAuthClientSecret: googleClientSecret, GoogleRedirectURL: file.GoogleRedirectURL,
-		GoogleTokenKeyring: tokenKeyring,
+		GoogleTokenKeyring: tokenKeyring, NotificationDeliveryEnabled: file.NotificationDeliveryEnabled,
+		NotificationWebhookFile: file.NotificationWebhookFile, RestoreMode: file.RestoreMode,
 	}, nil
 }
 

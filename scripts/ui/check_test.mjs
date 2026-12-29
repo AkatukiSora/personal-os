@@ -5,10 +5,28 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { screenshotClips } from './check.mjs';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const checker = path.join(repositoryRoot, 'scripts/ui/check.mjs');
 const chrome = '/opt/hermes/tools/chromium-1254/chrome-linux64/chrome';
+
+test('full-page screenshot clips preserve exact tall-page coverage boundaries', () => {
+  for (const [height, chunkCount] of [[15999, 0], [16000, 0], [16001, 2], [48000, 5]]) {
+    const { whole, chunks } = screenshotClips(320, height);
+    assert.deepEqual(whole, { x: 0, y: 0, width: 320, height, scale: 1 });
+    assert.equal(chunks.length, chunkCount, `${height}px chunk count`);
+    let coverEnd = 0;
+    for (const clip of chunks) {
+      assert.equal(clip.x, 0);
+      assert.equal(clip.width, 320);
+      assert.ok(clip.height > 0 && clip.height <= 12000);
+      assert.ok(clip.y <= coverEnd, `gap before y=${clip.y}`);
+      coverEnd = Math.max(coverEnd, clip.y + clip.height);
+    }
+    assert.equal(chunks.length ? coverEnd : height, height, `${height}px coverage end`);
+  }
+});
 
 test('CLI detects an overflow introduced only by 200% text scaling', async () => {
   assert.ok(process.env.AXE_SOURCE, 'AXE_SOURCE must point to the pinned axe-core file');

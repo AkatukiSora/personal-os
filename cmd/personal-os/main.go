@@ -15,6 +15,7 @@ import (
 	"github.com/AkatukiSora/personal-os/internal/capture/postgres"
 	"github.com/AkatukiSora/personal-os/internal/config"
 	"github.com/AkatukiSora/personal-os/internal/diagnostics"
+	notificationpostgres "github.com/AkatukiSora/personal-os/internal/notification/postgres"
 	planningpostgres "github.com/AkatukiSora/personal-os/internal/planning/postgres"
 	sourcepostgres "github.com/AkatukiSora/personal-os/internal/source/postgres"
 	"github.com/AkatukiSora/personal-os/internal/version"
@@ -142,16 +143,30 @@ func serve() (ok bool) {
 		return false
 	}
 	defer planningRepository.Close()
+
+	notificationObserver := logger.Database(diagnostics.OperationNotificationDB)
+	notificationRepository, opened := openDatabase(ctx, logger, diagnostics.OperationNotificationDB, notificationpostgres.OpenObserved, cfg.DatabaseURL, notificationObserver)
+	if !opened {
+		return false
+	}
+	defer notificationRepository.Close()
 	// Startup is reported by its own events; from here on a slow or failed
 	// statement and a lost connection are reported as database events.
 	captureObserver.Start()
 	sourceObserver.Start()
 	planningObserver.Start()
+	notificationObserver.Start()
 
-	application, built := newApp(ctx, logger, cfg, repository, sourceRepository, planningRepository, nil)
+	application, built := newApp(ctx, logger, cfg, repository, sourceRepository, planningRepository, notificationRepository, nil)
 	if !built {
 		return false
 	}
+	stopNotifications, err := application.startNotifications(ctx)
+	if err != nil {
+		logger.StartupFailed(diagnostics.OperationUnknown, diagnostics.ReasonInitializationFailed)
+		return false
+	}
+	defer stopNotifications()
 	server := &http.Server{
 		Handler:           application.handler,
 		ErrorLog:          logger.ServerErrorLog(),

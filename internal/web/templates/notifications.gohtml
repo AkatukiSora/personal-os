@@ -1,0 +1,35 @@
+{{define "notifications"}}{{template "ui.head" .Shell}}{{template "ui.start" .Shell}}
+<h1>通知</h1>
+<section class="notification-control">
+{{template "ui.section-title" (uiSection "通知状態")}}
+<p class="notification-state">{{.ControlText}}</p>
+<p>走査: {{.ScanText}}</p>
+{{if .ScanStale}}{{template "ui.alert" (uiWarningAlert "走査完了から60秒以上経過しています。通知処理が遅延している可能性があります。")}}{{end}}
+{{if .Paused}}
+{{if .CanResume}}<form action="/notifications/resume" method="post">{{.CSRFField}}<input type="hidden" name="expected_control_revision" value="{{.ControlRevision}}"><input type="hidden" name="confirm" value="yes">{{template "ui.action" (uiAction "走査・処理を再開" true)}}</form>
+{{else}}<p>配送設定が無効、または復元モードのため再開できません。走査は main の worker が継続します。</p>{{end}}
+{{else}}<form action="/notifications/pause" method="post">{{.CSRFField}}<input type="hidden" name="expected_control_revision" value="{{.ControlRevision}}">{{template "ui.action" (uiAction "全体を停止" false)}}</form>{{end}}
+<p>「配送済み」は provider の受付結果です。本人が確認したことを意味しません。</p>
+{{if not .DeliveryEnabled}}<p>現在は配送設定が無効のため、未配送項目は送信されません。</p>{{end}}
+<p>停止が成功した後は新しい送信を開始しません。すでに開始した1件は届く可能性があります。</p>
+</section>
+<section class="notification-list">
+{{template "ui.section-title" (uiSection "通知一覧")}}
+{{if .Cards}}<ol class="notification-cards">{{range .Cards}}<li><article class="notification-card" aria-labelledby="notification-{{.ID}}">
+<h3 id="notification-{{.ID}}">{{if .Summary}}{{.Summary}}{{else}}予定名なし{{end}}</h3>
+{{if .ZeroWindowExplanation}}<p>{{.ZeroWindowExplanation}}</p>{{end}}
+<dl class="notification-details">
+<div><dt>段階</dt><dd>{{.Stage}}</dd></div><div><dt>計算</dt><dd>{{.PlanState}}{{if .BlockedReason}}（{{.BlockedReason}}）{{end}}</dd></div>
+<div><dt>配送状態</dt><dd>{{.DeliveryState}}</dd></div><div><dt>本人応答</dt><dd>{{.Response}}</dd></div>
+<div><dt>予定時刻</dt><dd>{{.DueAt}}</dd></div><div><dt>期限</dt><dd>{{.ExpiresAt}}</dd></div>
+<div><dt>試行回数</dt><dd>{{.AttemptCount}} / 3</dd></div><div><dt>配送 sequence</dt><dd>{{.Sequence}}</dd></div>
+<div><dt>最後の試行</dt><dd>{{.LastAttempt}}</dd></div><div><dt>次回試行</dt><dd>{{.NextAttempt}}</dd></div>
+<div><dt>結果</dt><dd>{{.DeliveryResult}}</dd></div>
+</dl>
+{{if .Actions}}<div class="notification-actions"><h4>本人の応答</h4><div class="notification-action-list">{{$card := .}}{{range .Actions}}<form action="/notifications/{{$card.ID}}/response" method="post">{{$.CSRFField}}
+<input type="hidden" name="action" value="{{.Action}}"><input type="hidden" name="expected_response_revision" value="{{$card.ResponseRevision}}"><input type="hidden" name="expected_plan_revision" value="{{$card.PlanRevision}}"><input type="hidden" name="expected_delivery_sequence" value="{{$card.Sequence}}">
+{{template "ui.action" (uiAction .Label false)}}</form>{{end}}</div></div>{{end}}
+</article></li>{{end}}</ol>{{else}}<p>表示できる通知はありません。個別の予定に通知時間がない理由は<a href="/calendar">予定一覧</a>で確認できます。</p>{{end}}
+{{if .NextURL}}<p><a href="{{.NextURL}}">次の20件</a></p>{{end}}
+</section>
+{{template "ui.end" .Shell}}{{end}}

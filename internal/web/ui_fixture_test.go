@@ -34,7 +34,7 @@ func registerUIFixtureLane(lane string, registrar uiFixtureRegistrar) {
 }
 
 func uiFixtureShell(title, active string) pageShell {
-	return pageShell{Title: title, ActiveNav: active, Authenticated: true, SourcesAvailable: true, CalendarAvailable: true, PlanningAvailable: true}
+	return pageShell{Title: title, ActiveNav: active, Authenticated: true, SourcesAvailable: true, CalendarAvailable: true, PlanningAvailable: true, NotificationsAvailable: true}
 }
 
 type uiFixtureLaneManifest struct {
@@ -75,8 +75,8 @@ func TestUIFixtureExport(t *testing.T) {
 	if root == "" {
 		t.Skip("PERSONAL_OS_UI_FIXTURE_DIR is not set")
 	}
-	if len(uiFixtureRegistrations) != 7 {
-		t.Fatalf("registered %d fixture lanes, want 7", len(uiFixtureRegistrations))
+	if len(uiFixtureRegistrations) != 8 {
+		t.Fatalf("registered %d fixture lanes, want 8", len(uiFixtureRegistrations))
 	}
 	for _, directory := range []string{"pages", "manifests", "assets"} {
 		if err := os.RemoveAll(filepath.Join(root, directory)); err != nil {

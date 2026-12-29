@@ -191,5 +191,20 @@ func describePlan(planned planningapplication.PlannedOccurrence, editURL string)
 		{Label: "計算時刻", Text: result.CalculatedAt.Format(offsetLayout) + "（表示 timezone: " + result.DisplayTimezone + "）"},
 	}
 	view.Basis = planBasis(result)
+	if result.Status == planningdomain.CalculationReady && result.EventStart != nil {
+		preparationZero := result.PreparationStart != nil && !result.PreparationStart.Before(*result.EventStart)
+		departureZero := result.TravelRequired && result.Departure != nil && !result.Departure.Before(*result.EventStart)
+		switch {
+		case preparationZero && departureZero:
+			view.Reasons = append(view.Reasons, planReason{Text: "開始前の通知時間なし（準備・出発）"})
+		case preparationZero:
+			view.Reasons = append(view.Reasons, planReason{Text: "開始前の通知時間なし（準備）"})
+		case departureZero:
+			view.Reasons = append(view.Reasons, planReason{Text: "開始前の通知時間なし（出発）"})
+		}
+		if preparationZero && !result.TravelRequired {
+			view.Reasons = append(view.Reasons, planReason{Text: "予定開始の通知は残ります。"})
+		}
+	}
 	return view
 }

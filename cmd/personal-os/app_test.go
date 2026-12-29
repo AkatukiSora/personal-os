@@ -12,6 +12,7 @@ import (
 	captureapplication "github.com/AkatukiSora/personal-os/internal/capture/application"
 	"github.com/AkatukiSora/personal-os/internal/config"
 	"github.com/AkatukiSora/personal-os/internal/diagnostics"
+	notificationapplication "github.com/AkatukiSora/personal-os/internal/notification/application"
 	planningapplication "github.com/AkatukiSora/personal-os/internal/planning/application"
 	sourceapplication "github.com/AkatukiSora/personal-os/internal/source/application"
 	sourcedomain "github.com/AkatukiSora/personal-os/internal/source/domain"
@@ -56,19 +57,48 @@ type fakePlanning struct {
 	planningapplication.SnapshotRepository
 }
 
-// Contract: docs/security.md / production-wiring; Issue #53 / planning-production-factory.
-// Why: serve builds every service through newApp, so this runs that same factory with Google Calendar off and no Google credential (an older configuration) and on, and checks that it builds in both (the web constructor refuses planning services that are only half supplied), that the planning routes are registered, that only the "on" case has a fetch loop, and that the loop starts and stops.
-// Risk: A wiring miss would leave the planning routes unregistered or fail start-up when Google is off, or leave the fetch loop un-started or un-stoppable when it is on, and no handler-level test would notice.
-func TestNewAppWiresPlanningAndTheFetchLoopForGoogleOffAndOn(t *testing.T) {
+type fakeNotifications struct {
+	notificationapplication.Repository
+	recoverCalls int
+	expireCalls  int
+	planCalls    int
+	restoreCalls int
+}
+
+func (f *fakeNotifications) RecoverSending(context.Context, time.Time) error {
+	f.recoverCalls++
+	return nil
+}
+
+func (f *fakeNotifications) ExpireDue(context.Context, time.Time) error {
+	f.expireCalls++
+	return nil
+}
+
+func (f *fakeNotifications) ApplyNextPlanPage(context.Context, time.Time, int, func([]notificationapplication.PlanCandidate, time.Time) ([]notificationapplication.OccurrencePlan, error)) (notificationapplication.ScanProgress, error) {
+	f.planCalls++
+	return notificationapplication.ScanProgress{}, nil
+}
+
+func (f *fakeNotifications) ReconcileRestore(context.Context, time.Time) error {
+	f.restoreCalls++
+	return nil
+}
+
+// Contract: docs/security.md / production-wiring; the notification worker stays disabled from external delivery.
+// Why: serve builds through newApp, so this checks owner-only route registration, Google on/off construction, scan-loop startup/shutdown, and restore-mode loop suppression through the production factory.
+// Risk: a route-only test cannot catch a missing factory dependency, a restore loop, or a stop path that returns before its work is quiescent.
+func TestNewAppWiresPlanningAndNotificationLoopsForGoogleAndRestoreModes(t *testing.T) {
 	provider, _ := tlsDiscoveryProvider(t)
 	keyring, err := sourcedomain.NewKeyring("synthetic-key", map[string][32]byte{"synthetic-key": {1}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name   string
-		google bool
-	}{{"Google Calendar off with no Google credential", false}, {"Google Calendar on", true}} {
+		name        string
+		google      bool
+		restoreMode bool
+	}{{"Google Calendar off with no Google credential", false, false}, {"Google Calendar on", true, false}, {"restore mode suppresses both loops", true, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.Runtime{
 				Issuer: provider.URL, ClientID: "personal-os-web", ClientSecret: "synthetic-client-secret",
@@ -81,16 +111,18 @@ func TestNewAppWiresPlanningAndTheFetchLoopForGoogleOffAndOn(t *testing.T) {
 				cfg.GoogleCalendarEnabled, cfg.GoogleOAuthClientID, cfg.GoogleOAuthClientSecret = true, "synthetic-google-client", "synthetic-google-secret"
 				cfg.GoogleRedirectURL, cfg.GoogleTokenKeyring = config.GoogleCalendarRedirectURL, keyring
 			}
+			cfg.RestoreMode = tc.restoreMode
 			sources := &fakeSources{cleaned: make(chan struct{}, 1)}
+			notifications := &fakeNotifications{}
 			logger := diagnostics.New(&bytes.Buffer{}, diagnostics.LevelDebug)
-			built, ok := newApp(context.Background(), logger, cfg, fakeCaptures{}, sources, fakePlanning{}, provider.Client())
+			built, ok := newApp(context.Background(), logger, cfg, fakeCaptures{}, sources, fakePlanning{}, notifications, provider.Client())
 			if !ok {
 				t.Fatal("newApp refused a valid configuration")
 			}
 			if (built.fetcher != nil) != tc.google {
 				t.Fatalf("fetch loop present = %t, want %t", built.fetcher != nil, tc.google)
 			}
-			for _, path := range []string{"/calendar", "/settings/planning", "/calendar/override?source=" + uuid.NewString() + "&calendar=c&occurrence=o"} {
+			for _, path := range []string{"/calendar", "/settings/planning", "/calendar/override?source=" + uuid.NewString() + "&calendar=c&occurrence=o", "/notifications"} {
 				recorder := httptest.NewRecorder()
 				built.handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
 				if recorder.Code != http.StatusUnauthorized {
@@ -98,20 +130,33 @@ func TestNewAppWiresPlanningAndTheFetchLoopForGoogleOffAndOn(t *testing.T) {
 				}
 			}
 
+			stopNotifications, err := built.startNotifications(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
 			stop := built.startFetching(context.Background(), logger)
-			if tc.google {
+			if tc.google && !tc.restoreMode {
 				select {
 				case <-sources.cleaned:
 				case <-time.After(10 * time.Second):
 					t.Fatal("the fetch loop did not start")
 				}
 			}
+			stop()
+			stopNotifications()
 			stopped := make(chan struct{})
-			go func() { stop(); close(stopped) }()
+			close(stopped)
 			select {
 			case <-stopped:
 			case <-time.After(10 * time.Second):
 				t.Fatal("the fetch loop did not stop")
+			}
+			if tc.restoreMode {
+				if notifications.restoreCalls != 1 || notifications.recoverCalls != 0 || notifications.expireCalls != 0 || notifications.planCalls != 0 || len(sources.cleaned) != 0 {
+					t.Fatal("restore mode started a scan or Google fetch loop")
+				}
+			} else if notifications.restoreCalls != 0 || notifications.recoverCalls != 1 || notifications.expireCalls != 1 || notifications.planCalls != 1 {
+				t.Fatal("notification cycle did not run exactly once with sender disabled")
 			}
 		})
 	}

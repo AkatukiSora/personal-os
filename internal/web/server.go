@@ -13,6 +13,7 @@ import (
 	"github.com/AkatukiSora/personal-os/internal/capture/domain"
 	"github.com/AkatukiSora/personal-os/internal/config"
 	"github.com/AkatukiSora/personal-os/internal/diagnostics"
+	notificationapplication "github.com/AkatukiSora/personal-os/internal/notification/application"
 	planningapplication "github.com/AkatukiSora/personal-os/internal/planning/application"
 	sourceapplication "github.com/AkatukiSora/personal-os/internal/source/application"
 	"github.com/alexedwards/scs/v2"
@@ -40,19 +41,27 @@ type systemClock struct{}
 
 func (systemClock) Now() time.Time { return time.Now() }
 
+type NotificationService interface {
+	Page(context.Context, *notificationapplication.PageCursor) (notificationapplication.NotificationPage, error)
+	Pause(context.Context, int64) (notificationapplication.Control, error)
+	Resume(context.Context, int64, bool) (notificationapplication.Control, error)
+	ApplyAction(context.Context, notificationapplication.ActionRequest) (notificationapplication.ActionResult, error)
+}
+
 type pageData struct {
-	Shell             pageShell
-	Authenticated     bool
-	CaptureID         string
-	Body              string
-	Alert             uiAlertData
-	InboxAlert        uiAlertData
-	InboxReadable     bool
-	Captures          []domain.Capture
-	SourcesAvailable  bool
-	CalendarAvailable bool
-	PlanningAvailable bool
-	CSRFField         template.HTML
+	Shell                  pageShell
+	Authenticated          bool
+	CaptureID              string
+	Body                   string
+	Alert                  uiAlertData
+	InboxAlert             uiAlertData
+	InboxReadable          bool
+	Captures               []domain.Capture
+	SourcesAvailable       bool
+	CalendarAvailable      bool
+	PlanningAvailable      bool
+	NotificationsAvailable bool
+	CSRFField              template.HTML
 }
 
 type server struct {
@@ -62,17 +71,31 @@ type server struct {
 	planner         *planningapplication.CalendarPlanner
 	sources         *sourceapplication.Connections
 	calendarScreens *sourceapplication.CalendarScreens
+	notifications   NotificationService
 	oidc            oidcProvider
 	sessions        *scs.SessionManager
 	clock           clock
 	issuer          string
 	ownerSubject    string
+	deliveryEnabled bool
+	restoreMode     bool
 	oauthSessionMu  sync.Mutex
 }
 
 // NewHandlerWithSettings builds the web handler. planning and planner are the
 // two halves of the planning screens and are supplied together or not at all.
 func NewHandlerWithSettings(ctx context.Context, logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, planning *planningapplication.Planning, planner *planningapplication.CalendarPlanner, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens, oidcClient *http.Client) (http.Handler, error) {
+	return newConfiguredHandler(ctx, logger, cfg, repo, planning, planner, sources, calendarScreens, nil, oidcClient)
+}
+
+func NewHandlerWithNotifications(ctx context.Context, logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, planning *planningapplication.Planning, planner *planningapplication.CalendarPlanner, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens, notifications NotificationService, oidcClient *http.Client) (http.Handler, error) {
+	if notifications == nil {
+		return nil, errors.New("notification service unavailable")
+	}
+	return newConfiguredHandler(ctx, logger, cfg, repo, planning, planner, sources, calendarScreens, notifications, oidcClient)
+}
+
+func newConfiguredHandler(ctx context.Context, logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, planning *planningapplication.Planning, planner *planningapplication.CalendarPlanner, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens, notifications NotificationService, oidcClient *http.Client) (http.Handler, error) {
 	provider, err := newOIDCRP(ctx, cfg, oidcClient)
 	if err != nil {
 		return nil, err
@@ -86,7 +109,7 @@ func NewHandlerWithSettings(ctx context.Context, logger *diagnostics.Logger, cfg
 	if !cfg.GoogleCalendarEnabled {
 		sources = nil
 	}
-	return newHandlerWithAssetHandler(logger, cfg, repo, provider, newSessionManager(memstore.New()), systemClock{}, planning, planner, sources, calendarScreens, http.HandlerFunc(serveUIAsset)), nil
+	return newHandlerWithAssetHandler(logger, cfg, repo, provider, newSessionManager(memstore.New()), systemClock{}, planning, planner, sources, calendarScreens, http.HandlerFunc(serveUIAsset), notifications), nil
 }
 
 func newSessionManager(store scs.Store) *scs.SessionManager {
@@ -108,8 +131,12 @@ func newHandlerWithSettings(logger *diagnostics.Logger, cfg config.Runtime, repo
 	return newHandlerWithAssetHandler(logger, cfg, repo, provider, sessions, clock, planning, planner, sources, calendarScreens, nil)
 }
 
-func newHandlerWithAssetHandler(logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, planning *planningapplication.Planning, planner *planningapplication.CalendarPlanner, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens, assetHandler http.Handler) http.Handler {
-	s := &server{logger: logger, captures: captureapplication.NewCaptures(repo), planning: planning, planner: planner, sources: sources, calendarScreens: calendarScreens, oidc: provider, sessions: sessions, clock: clock, issuer: cfg.Issuer, ownerSubject: cfg.OwnerSubject}
+func newHandlerWithAssetHandler(logger *diagnostics.Logger, cfg config.Runtime, repo captureapplication.Repository, provider oidcProvider, sessions *scs.SessionManager, clock clock, planning *planningapplication.Planning, planner *planningapplication.CalendarPlanner, sources *sourceapplication.Connections, calendarScreens *sourceapplication.CalendarScreens, assetHandler http.Handler, notificationServices ...NotificationService) http.Handler {
+	var notifications NotificationService
+	if len(notificationServices) > 0 {
+		notifications = notificationServices[0]
+	}
+	s := &server{logger: logger, captures: captureapplication.NewCaptures(repo), planning: planning, planner: planner, sources: sources, calendarScreens: calendarScreens, notifications: notifications, oidc: provider, sessions: sessions, clock: clock, issuer: cfg.Issuer, ownerSubject: cfg.OwnerSubject, deliveryEnabled: cfg.NotificationDeliveryEnabled, restoreMode: cfg.RestoreMode}
 	// SCS logs its store errors through the standard logger by default; send
 	// them to a fixed event and keep its 500 response.
 	sessions.ErrorFunc = s.sessionError
@@ -153,6 +180,10 @@ func newHandlerWithAssetHandler(logger *diagnostics.Logger, cfg config.Runtime, 
 	handle("POST /settings/planning/routes/{id}", s.updatePlanningRoute)
 	handle("POST /settings/planning/routes/{id}/delete", s.deletePlanningRoute)
 	handle("POST /settings/planning/routes/{id}/restore", s.restorePlanningRoute)
+	handle("GET /notifications", s.notificationsPage)
+	handle("POST /notifications/{id}/response", s.notificationResponse)
+	handle("POST /notifications/pause", s.pauseNotifications)
+	handle("POST /notifications/resume", s.resumeNotifications)
 
 	csrfHandler := csrf.Protect(cfg.CSRFKey[:],
 		csrf.Secure(true),
