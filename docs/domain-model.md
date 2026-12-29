@@ -10,10 +10,10 @@ Personal OS は本人1人の予定、通知、設定、Capture を扱う。論�
 | Calendar occurrence | Calendar ID、occurrence ID、時刻、参加状態、更新・取消情報 | Calendar が予定を所有する。Personal OS は逆算に必要な最小キャッシュを持つ |
 | Source status | 取得開始・完了時刻、成功・失敗・打切り、generation | Calendar ごとの取得完全性を表す。取得失敗は予定取消ではない |
 | Reminder plan | 到着目標、準備・移動・マージン、計算結果と各値の供給元 | 本人設定と確定予定から表示要求ごとに計算する。段階3では結果を保存しない。未確定値を0で埋めない |
-| Notification | 論理 ID、stage、期限、配送状態、本人応答 | 送信・端末予約・表示・本人応答・行動完了を区別する |
+| Reminder delivery | `(source_id, calendar_id, occurrence_id, stage)` の論理 ID、plan revision、期限、配送sequence・試行・結果、本人応答 | 段階4Aのサーバ配送用状態。単一固定 webhook の outbox として管理する。配送・表示・本人応答・行動完了を区別する |
 | Capture | UUID、本文、作成時刻、inbox/archive、削除 tombstone | 同期済み原文を Personal OS が保持する。実行タスクはタスク管理サービスが所有する |
 | Preferences / device sync | 準備・移動・マージン時間、手段、普段の出発地、経路、予定別上書き、設定履歴（直近10版）、停止状態、generation、端末予約集合 | 本人が設定する。端末は自分の同期状態だけを送受信する |
-| Occurrence change notice | 開始・終了・場所・日時種別の変更前後、通知 revision、既読 revision、検出時刻 | 取込が予定を保存するときに作る画面内の表示用データ。予定ごとに1件で、予定の保持期限に従って削除する。検出・保存・表示・既読はコードに実装済み。配送用の Notification とは別 |
+| Occurrence change notice | 開始・終了・場所・日時種別の変更前後、通知 revision、既読 revision、検出時刻 | 取込が予定を保存するときに作る画面内の表示用データ。予定ごとに1件で、予定の保持期限に従って削除する。検出・保存・表示・既読はコードに実装済み。段階4Aの Reminder delivery とは別で、Webhookへ配送しない |
 | Ephemeral observation | 位置の意味的な場所 ID または unknown、PC の生存・session hint | 座標は端末内に留める。サーバは通知判断に必要な最新値だけを短期保持する |
 
 ## 主な関係
@@ -39,9 +39,11 @@ PC observer → alive/session observation
 - 確定した時刻付き予定だけを逆算する。辞退、仮予定、終日は通知計算の対象外とする。
 - Reminder plan は予定の計算根拠を持つ。本人指定、登録済み経路、既定値の優先順位を保つ。
 - Occurrence change notice は Calendar occurrence の変更前後を本人へ示す。Reminder plan の入力ではなく、未読でも計算を止めない。
-- Notification は同一論理 ID で冪等に扱う。延期、取消、停止、期限切れを記録し、同じ段階の再計算だけでは再通知しない。
+- Reminder delivery は予定3要素とstageで論理通知を一意にする。延期、取消、全体停止、期限切れ、本人応答を記録し、同じstageの再計算だけでは配送済み・`unknown` を復活させない。明示的な延期だけが新しい配送sequenceを作る。送信結果が不明な配送は `unknown` に隔離し、自動再送しない。
 - Capture はタスクではない。本人がタスク管理サービスへ転記したときだけ、その URL を任意で記録する。
 - PC と位置の観測は事実の断定ではない。欠損、古さ、曖昧さは unknown として表す。
+
+4Aの送信直前判定では、予定行自身が現世代で確認済みで、Calendar 最終確認から5分以内であることを要求する。5分ちょうどは許す。未来の確認時刻、世代不一致、取得不明は送信しない。位置・PC 観測の10分の鮮度規則は別の契約であり、4Aは観測値を使わない。4Aの配送状態は設計済みだが、実装・配備・本人受入は未完了である（[ADR-0099](adr/0099-server-managed-reminder-delivery.md)）。
 
 ## 準備・出発時刻の逆算
 
@@ -140,6 +142,8 @@ reset は計算対象外の予定にもできる。Google の予定、全体設�
 ## 整合性と更新
 
 PostgreSQL transaction は Personal OS 内の状態更新と通知再計算をまとめる。外部 HTTP を待つ間は transaction を保持しない。外部送信結果が不明なら `unknown` と記録し、自動再送で重複送信しない。
+
+4Aの固定 webhook は結果照会による収束を前提にできない。送信後の結果不明は `unknown` のまま保持し、自動再送しない。再試行するのは送信前に未送信と確認できる失敗だけで、初回を含め最大3試行とする。
 
 Calendar は取得 generation ごとに更新し、古い取得結果で新しい状態を上書きしない。端末 snapshot は generation と完全性を持つ。複数ページの取得が完了するまで Room の現行 snapshot を置き換えない。端末の未同期応答は古い snapshot で消さない。
 
